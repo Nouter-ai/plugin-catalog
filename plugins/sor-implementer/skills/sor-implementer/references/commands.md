@@ -39,7 +39,21 @@ mano.
 | `70` | una falla interna de la CLI |
 
 Un comando de operación **exige `--reason "…"`**: el motivo llega al verbo y queda en su evento. Uno sin motivo (o en
-blanco) sale `64` antes de mirar la sesión y sin llamar a la API. Las lecturas no lo piden.
+blanco) sale `64` antes de mirar la sesión y sin llamar a la API. Las lecturas puras no lo llevan —pasarlo es `64`—;
+`model status` lo pide en el verbo y manda un motivo fijo si no lo pasás.
+
+**Los números se pisan a propósito, y lo que desambigua es el `--json`.** Los veredictos de `model check` y de `mcp check`
+usan dos de esos números: `history_stale` sale `3` (el mismo `3` de una conexión cortada) y `HISTORY_DRIFT`, `breaking` o
+`invalid`, `4` (el mismo `4` de un login vencido). Es la práctica de las CLI grandes: `gh` distingue cuatro casos —éxito,
+error, cancelado, y `4` sin login— y deja el detalle para el `--json`
+([la tabla](https://cli.github.com/manual/gh_help_exit-codes)); `gcloud` solo promete cero o distinto de cero y manda a
+parsear el log estructurado para saber qué pasó
+([scripting](https://docs.cloud.google.com/sdk/docs/scripting-gcloud)); la CLI de Salesforce reserva los números `3` a `9`
+para lo que agregue y da el detalle en un sobre `{status, result}`
+([patrones](https://developer.salesforce.com/docs/platform/salesforce-cli-plugin/guide/common-coding-patterns.html)).
+Por eso **un pipeline no ramifica por el número**: con `--json` el sobre trae `record.verdict` —cuando el servicio
+contestó— o `error` —cuando no—, **nunca los dos**, y el veredicto es el de `record.verdict`. El número es para `set -e` y
+para el ojo humano; la causa, para el `--json`.
 
 ## Las globales
 
@@ -75,7 +89,7 @@ Sirven en cualquier comando: `--json`, `--api <url>` (a qué servicio ir), `--re
 | `nouter-sor site publish <empresa> <ambiente> <sitio> --from <dir> --reason "…"` | publica el sitio armado en un ambiente |
 | `nouter-sor model publish --commit <sha> [--dir <ruta>] [--dry-run] --reason "…"` | publica el modelo de un commit (con `--dry-run`, solo el archivo y el digest) |
 | `nouter-sor model check --commit <sha> [--dir <ruta>] [--write] --reason "…"` | ensaya el modelo del commit en el servidor y dice si el historial commiteado es el que la plataforma emite (con `--write`, el historial al día queda en `modules/ext/schema-history.json`) |
-| `nouter-sor model status <empresa> [--commit <sha>] [--metadata-ref] --reason "…"` | cómo salió el build de una publicación: si salió (`0`), si falló (`3`, con el diagnóstico) o si sigue en vuelo (`75`); con `--metadata-ref`, solo el `<commit>+<plataforma>` que se promueve |
+| `nouter-sor model status <empresa> [--commit <sha>] [--metadata-ref]` | cómo salió el build de una publicación: si salió (`0`), si falló (`3`, con el diagnóstico) o si sigue en vuelo (`75`); con `--metadata-ref`, solo el `<commit>+<plataforma>` que se promueve |
 | `nouter-sor tenant pin --commit <sha> [--dir <ruta>] [--check] --reason "…"` | mueve el `sor` del `tenant.json` al `platform_sha` de la publicación de ese commit (con `--check`, no escribe y sale `1` si está atrás) |
 
 ## Instalar
@@ -83,19 +97,37 @@ Sirven en cualquier comando: `--json`, `--api <url>` (a qué servicio ir), `--re
 La CLI sale de npm público y no se configura: no hay archivo de credenciales, ni clave de GCP, ni repo de la plataforma que
 clonar. Va con **Node 24** (el paquete de la CLI acepta desde 22; la guía y la prueba usan 24).
 
+**Se instala en el repo, no en la máquina**: el `package.json` de la empresa la lleva como dependencia de desarrollo
+exacta, al lado de `@nouter/sor-dsl`, y se usa con el ejecutor del gestor que tenga el repo (el de su lockfile), desde
+su raíz:
+
 ```sh
-npm i -g @nouter/sor-cli
-nouter-sor --version
+npm install   && ./node_modules/.bin/nouter-sor --version   # la primera vez: escribe el package-lock.json
+npm ci        && ./node_modules/.bin/nouter-sor --version   # con el lockfile ya en el repo: lo que corre la CI
+pnpm install  && pnpm exec nouter-sor --version          # pnpm-lock.yaml
+yarn          && yarn nouter-sor --version               # yarn.lock
 ```
 
-`--version` dice la versión del paquete y la API que habla (`nouter-sor 0.4.2 (API 2026-11-01, 3f2a1c9)`). Si el servicio
+**La primera vez es `npm install`**: un repo recién creado no tiene `package-lock.json` y `npm ci` sin lockfile falla sin
+hacer nada. Desde el primer commit, `npm ci`. Con npm se corre el binario por su ruta, `./node_modules/.bin/nouter-sor`:
+`npx` usa el local, pero si falta lo baja del registro, y el alias `--no-install` de npm 11 solo saltea la pregunta («The
+`--no-install` option is deprecated, and will be converted to `--no`», npm); la ruta no consulta el registro. Y
+`bump-sor.sh` sube la dependencia y el lockfile en el mismo commit.
+
+Es la recomendación de Wrangler («installing Wrangler locally in your project (rather than globally)», Cloudflare) y
+Prisma: la herramienta viaja con el proyecto y la CI usa la misma versión. `npm i -g @nouter/sor-cli` es **solo** para
+operar fuera de un repo, donde no hay dónde fijarla.
+
+`--version` dice la versión del paquete, la API que habla y el commit del build, con esta forma:
+`nouter-sor <versión> (API <versión de la API>, <7 hex del commit>)`. Si el servicio
 sirve otra menor, la CLI avisa y sigue; si la mayor es otra —y alguna de las dos es 1 o más—, corta con `65` y pide
-actualizar. Se actualiza con el mismo `npm i -g @nouter/sor-cli`.
+actualizar: el install del lockfile trae la que el repo fija.
 
 **La CLI y el `sor` del repo son el mismo commit.** El SHA corto de `--version` es el que tiene que estar en el campo `sor`
-del `tenant.json` de la empresa: si no coincide, `model check` y `model publish` se niegan con un `64` que dice los dos SHAs.
-Cuando el repo cambia de `sor`, se actualiza la CLI con el mismo `npm i -g @nouter/sor-cli` (el `nouter.platformRef` del
-paquete publicado dice sobre qué commit se construyó: `npm view @nouter/sor-cli nouter.platformRef`).
+del `tenant.json` de la empresa, y la dependencia del repo es la versión cuyo `nouter.platformRef` es ese SHA
+(`npm view @nouter/sor-cli@<versión> nouter.platformRef`). Si no coinciden, `model check` y `model publish` se niegan con
+un `64` que dice los dos SHAs y cómo emparejarlos; el mismo PR que cambia `sor` sube la dependencia, así que no hay nada
+que hacer a mano salvo un repo que se quedó sin el pin.
 
 ## Credenciales de agente
 
@@ -180,8 +212,13 @@ menos de lo que debería, se piden a tu contacto de Nouter: no se arreglan desde
 atiende antes; su forma es la de siempre.
 
 - **`login`** abre la sesión con PKCE y la vuelta escuchada en `127.0.0.1:53682`; si el puerto está ocupado, o no hay
-  navegador, `--paste` imprime el link y pide pegar la URL de vuelta.
+  navegador, `--paste` imprime el link y pide pegar la URL de vuelta. Son **dos pasos**: el primero no espera la sesión, y el
+  segundo recibe la dirección a la que volvió el navegador (`nouter-sor login --paste 'http://127.0.0.1:53682/callback?code=…'`).
+  **Esa página no carga en tu máquina** —no hay nadie escuchando ahí, o el login todavía no escucha—: se copia su dirección
+  de la barra del navegador y se pega. Vale igual para `claude mcp login … --no-browser`.
 - **El servicio** sale de `--api`, después de `SOR_API`, después del que quedó en la sesión y, al final, de producción.
+  **Mientras tu acceso esté en la instalación de prueba, `SOR_API` es obligatorio**: sin él la CLI va a producción, que
+  todavía no tiene habilitado el login de delegados, y el error no lo dice.
 - **La sesión** dura 12 h desde el login o 2 h sin uso; cada pedido renueva el token si le quedan menos de 30 s, y pasadas
   las 12 h no renueva: sale `4` y pide entrar de nuevo.
 - **El login fresco** (10 minutos) lo piden `credential issue`, `environment refresh`, `environment promote`,
@@ -237,7 +274,9 @@ registró: no se arma a mano, sale de `model status <empresa> --commit <sha> --m
 `--commit`, o la más reciente de la empresa si no lo pasás. Sin `--json`, cuatro líneas —el estado, el paso, el diagnóstico
 con su `path:line` y el `metadata_ref` del promote—; con `--json`, el registro de la publicación tal cual.
 `--metadata-ref` imprime solo el ref pelado —`<commit>+<plataforma>`, sin rótulo, que es el posicional de
-`environment promote`—, sin las otras líneas, y sale con el mismo código; con `--json` es uso inválido (64). **El código de salida es el veredicto**: `0` si
+`environment promote`—, sin las otras líneas, y sale con el mismo código; con `--json` es uso inválido (64). **Es una
+lectura y no lo pide**: si no lo pasás, la CLI manda uno fijo —«lectura de model status»— porque el verbo lo exige y
+queda en su evento; si lo pasás, **viaja tal cual** y es el que queda. **El código de salida es el veredicto**: `0` si
 el build salió (`success`), `3` si falló —el mismo `3` de un `model check` que no da verde, porque es la misma
 pregunta— y `75` (`EX_TEMPFAIL`) mientras sigue en vuelo, que no es un error sino «volvé a preguntar»: la CI lo usa para
 esperar entre intentos. Un diagnóstico `unavailable` —el bucket de la empresa no contestó— también se reintenta, y no es
