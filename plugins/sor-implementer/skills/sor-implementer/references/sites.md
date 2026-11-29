@@ -18,7 +18,9 @@ sites: [site({
 - **`slug`** es un slug (`^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$`, de 3 a 63) y no se repite en el módulo.
 - **`audience`** es la que el sitio sirve, y **`expose` no puede salirse del techo que la plataforma declara en cada entidad
   para esa audiencia** (`external.<audiencia>`): una entidad sin bloque de esa audiencia no se puede exponer, y un campo
-  fuera de su techo hace fallar el build.
+  fuera de su techo hace fallar el build. **La extensión no suma a ese techo**: un `ext_` no se expone, y una entidad propia
+  no declara `external` —la empresa no crea bloques de audiencia—, así que lo que el sitio muestra es lo que el núcleo
+  publica. Un campo propio en el portal se pide al núcleo.
 - **`roles`** son los del sitio: cada scope tiene que salir de los verbos que el sitio expone.
 - **`public_flags`** (hasta 30) es lo que el `/config.json` del sitio entrega **al navegador**: claves y valores escalares,
   nada con aspecto de secreto. El runtime lo arma desde la declaración.
@@ -53,8 +55,10 @@ agents: [agent({
   llamada cuando un lookup de la plataforma contesta.
 - Los canales y el traspaso a una persona todavía no están.
 
-**El portal del aprendiz no existe todavía**: la audiencia `learner` se puede declarar y el bloque de esa audiencia es del
-24/02. Si el negocio pide un portal de alumnos el 15/12, se dice que no llega, con la fecha.
+**El portal del aprendiz es un sitio de audiencia `learner`, y el bloque de esa audiencia existe** desde L2-1 sobre
+`learning.learner_session`, `learning.enrollment` y `learning.attendance`: el aprendiz entra con una invitación y lee su
+agenda, su inscripción y su asistencia. Lo que la plataforma no trae es la aplicación: la armás vos con `site build` y la
+publicás con `site publish`; tu contacto la da de alta y despliega el runtime.
 
 ## Lo que hacés vos y lo que hace tu contacto
 
@@ -70,9 +74,10 @@ nouter-sor site build <dir> --entry <archivo> --out <dir>
 nouter-sor site publish <empresa> <ambiente> <sitio> --from <dir> --reason "…"
 ```
 
-`site build` no usa sesión ni red: arma los archivos en tu máquina. `site publish` los sube al ambiente, y **no pide login
-fresco** (no es destructivo). El alta y el despliegue no son del delegado: hasta que tu contacto los corre, el sitio está
-declarado y publicado, pero no se sirve.
+`site build` no usa sesión ni red: arma los archivos en tu máquina. `site publish` los sube al ambiente y **pide un login de
+los últimos 10 minutos** —`platform.site.publish` está entre los verbos que lo exigen—, igual que promover: si la sesión
+venció, se vuelve a entrar y se repite. El alta y el despliegue no son del delegado: hasta que tu contacto los corre, el sitio
+está declarado y publicado, pero no se sirve.
 
 Cada cambio de superficie externa —un sitio, un rol suyo, un agente, un `frame_src`— aparece como una fila en el informe de
 permisos del PR, y desde la declaración hasta la ejecución lo impone el servidor.
