@@ -8,11 +8,12 @@ del sistema *Nouter Directory*, en el release que fija el plano de control.
 | Plugin | Qué es |
 |---|---|
 | `delivery-salesforce` | Delivery for Salesforce, el primer stack de la línea de entrega: la plantilla de proceso «Delivery order» y las skills de cada etapa. |
+| `sor-implementer` | La guía del implementador del Nouter SOR: la CLI `nouter-sor` (npm `@nouter/sor-cli`), el modelo de la empresa, el CRM, el LMS y los sitios. La fuente canónica es `Nouter-ai/sor` (`skills/sor-implementer/`); cada actualización es un PR con el commit nuevo. |
 | los 15 de Anthropic | Los plugins propios de [`anthropics/knowledge-work-plugins`](https://github.com/anthropics/knowledge-work-plugins) (`sales`, `finance`, `legal`, …), copiados. |
 
 Además, 17 skills sueltas de [`anthropics/skills`](https://github.com/anthropics/skills) (`.nouter/directory.json`).
 
-Los editores son `Nouter` (para `delivery-salesforce`) y `Anthropic` (para los otros 15 plugins y las 17 skills); la lista
+Los editores son `Nouter` (para `delivery-salesforce` y `sor-implementer`) y `Anthropic` (para los otros 15 plugins y las 17 skills); la lista
 está en [`schema/editors.json`](schema/editors.json).
 
 ## Qué entra

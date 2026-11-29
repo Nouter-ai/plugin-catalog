@@ -382,6 +382,32 @@
           "commit": "877a617b435ee2edfb002d9a3703c0a1a03aa1ba"
         }
       }
+    },
+    {
+      "name": "sor-implementer",
+      "source": "./plugins/sor-implementer",
+      "description": "The guide for a partner who implements a company on the Nouter SOR: sign in with the nouter-sor CLI, read and promote environments, configure the CRM and the LMS through the MCP, extend the company's model in its repo and declare a site.",
+      "version": "0.1.0",
+      "license": "Apache-2.0",
+      "keywords": [
+        "nouter",
+        "sor",
+        "crm",
+        "lms",
+        "implementation"
+      ],
+      "category": "engineering",
+      "author": {
+        "name": "Nouter"
+      },
+      "x-nouter": {
+        "verified": true,
+        "tagline": "Implement a company on the Nouter SOR: CLI, model, CRM, LMS and sites",
+        "source": {
+          "repo": "Nouter-ai/sor",
+          "commit": "20d74fc9fc3f79c2b5778844d9092eaf96a9c124"
+        }
+      }
     }
   ]
 }

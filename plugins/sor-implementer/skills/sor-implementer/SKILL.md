@@ -1,0 +1,206 @@
+---
+name: sor-implementer
+description: Implementar, configurar o extender una empresa del SOR desde un partner delegado: entrar con `nouter-sor`, leer y promover ambientes, configurar el CRM y el LMS con el MCP, extender el modelo de la empresa en su repo y declarar un sitio. Usar cuando alguien de un partner delegado implementa una empresa de Nouter —su CRM, su LMS, su modelo y su sitio— desde su propia terminal.
+---
+
+# Implementar una empresa del SOR
+
+Sos el implementador de una empresa en el SOR (el sistema de registro de Nouter para tu cliente). Trabajás desde tu
+máquina, con tu identidad y el repo de tu org: Nouter te delega lo que podés hacer y lo impone del lado del servidor, así
+que la guía es el recorrido, no la regla. Lo que el servidor no te delega no está en esta guía.
+
+El centro del trabajo es **el modelo**: lo que el negocio de la empresa pide y el núcleo no tiene se escribe como extensión
+en el repo de la empresa, se publica y se promueve. El CRM, el LMS y el sitio son la primera vuelta de ese mismo ciclo.
+
+## Antes de empezar
+
+Tenés que tener, de tu lado:
+
+- **Node 24** y npm (`node --version` contesta `v24…`; el paquete acepta desde 22, y la guía y la prueba van con 24).
+- **git**, con acceso al repo de la empresa en la org de tu partner.
+- **Claude Code**, para trabajar con el agente y para el MCP del ambiente.
+
+Y tiene que haberte dado **tu contacto de Nouter**:
+
+- una **delegación** sobre la empresa, con nivel `operate`;
+- tu persona como **miembro** de la empresa;
+- el **repo de la empresa**, creado desde el template, con su `tenant.json`;
+- tu usuario en el **AuthKit** de la plataforma, que es la persona con cuyo login entra el MCP.
+
+Si falta alguno, se pide antes de seguir: sin la delegación no ves la empresa, y sin el usuario en el AuthKit el MCP no te
+deja entrar. **No necesitás nada de GCP, ni el repo de la plataforma, ni una clave de Nouter**: lo único que Nouter te da
+es tu login.
+
+## El mapa
+
+| Si vas a… | Leé |
+| --- | --- |
+| correr comandos: instalar, entrar, mirar, promover, cerrar | [los comandos](references/commands.md) |
+| escribir el modelo: el mapeo, los `ext_`, los roles y la publicación | [el modelo](references/model.md) |
+| configurar el LMS: el corte, el orden y lo que todavía no | [el LMS](references/lms.md) |
+| declarar y publicar un sitio | [el sitio](references/sites.md) |
+
+## 1. Instalar la CLI
+
+```sh
+npm i -g @nouter/sor-cli
+nouter-sor --version
+```
+
+La versión dice también la API que habla la CLI: si el servicio sirve otra menor, la CLI avisa y sigue; si la mayor es otra,
+corta con un `65` y pide actualizar.
+
+**La CLI y el `sor` de tu repo son el mismo commit.** `--version` muestra la versión y los primeros siete hex del SHA con
+el que se construyó (`nouter-sor 0.1.0 (API 0.1.0, 3f2a1c9)`), y ese SHA es el del campo `sor` del `tenant.json` (que va
+completo, 40 hex). No hace falta compararlos a mano: si no coinciden, `model check` y `model publish` se niegan con un
+`64` que dice los dos. Cuando tu repo cambia de `sor`, se instala la CLI nueva con el mismo `npm i -g @nouter/sor-cli`. El
+paquete sale de npm público y no se configura: no hay archivo de credenciales ni clave que copiar.
+
+## 2. Entrar
+
+```sh
+nouter-sor login --api <la URL del servicio>
+```
+
+El servicio sale de `--api`; si no lo pasás, de la variable `SOR_API`; si tampoco, del que quedó en la sesión y, al final,
+de producción. La URL del servicio de cada instalación (la de prueba y la de producción) te la da tu contacto de Nouter.
+
+Si la terminal no tiene navegador (una VM, un SSH), el login imprime un link y se abre en la máquina donde sí lo tenés:
+
+```sh
+nouter-sor login --paste --api <la URL del servicio>
+```
+
+**La sesión dura 12 h desde el login o 2 h sin uso, lo primero que pase**, y se corta con `logout`. Lo que **concede
+acceso** —emitir una credencial, refrescar, promover, hacer rollback, reanudar un procedimiento— pide además un **login de
+los últimos 10 minutos**: si el servicio contesta que no es fresco, se vuelve a entrar y se repite. **Publicar el modelo no
+lo pide**: no es destructivo y tiene que poder correr desde una integración.
+
+Los detalles, los plazos y la trampa del `auth_time` están en [los comandos](references/commands.md#entrar).
+
+## 3. Saber quién sos y qué te delegaron
+
+```sh
+nouter-sor access
+```
+
+Dice tu identidad, tu partner y cada delegación con su empresa, su nivel y su vencimiento, sin tokens. Es lo primero que se
+mira cuando algo da `NOT_FOUND`: si la empresa no está ahí, no hay delegación vigente sobre ella.
+
+```sh
+nouter-sor tenant list
+nouter-sor tenant show <empresa>
+```
+
+`tenant list` da solo las empresas sobre las que tenés delegación. `tenant show` da los ambientes de una: la producción y
+el sandbox. **Lo ajeno da `NOT_FOUND`, no `FORBIDDEN`**: una empresa que no existe y una sobre la que no tenés delegación dan
+lo mismo, y es a propósito.
+
+## 4. El sandbox
+
+Cada empresa tiene dos ambientes: `prod` y `sbx-1`. **Se trabaja en `sbx-1`**: ahí se configura, se extiende el modelo y se
+prueba. `prod` recibe lo que antes pasó por el sandbox, con una promoción (paso 9 de
+[los comandos](references/commands.md#ambientes-y-promoción)).
+
+`sbx-1` puede ser una **copia anonimizada** de producción o un sandbox **vacío**; lo fija el alta y lo dice `environment
+status`. Si es una copia, `environment refresh` la vuelve a copiar desde producción —pisando lo del sandbox— y `rollback`
+vuelve atrás a una entrega que el ambiente ya sirvió. Los dos piden **login fresco**: `refresh` copia datos de producción y
+`rollback` cambia lo que corre.
+
+## 5. Conectar Claude Code al MCP de un ambiente
+
+El MCP es lo que le da al agente las dos herramientas del SOR —`search` para leer el modelo y `execute` para correr los
+verbos—, y va **por OAuth**: el agente entra con tu login, sin token pegado a mano.
+
+Antes de conectarlo, el preflight dice si el ambiente va a aceptar el login y, si no, qué le falta y qué tiene que pedirle
+tu contacto de Nouter (la política de clientes del ambiente, con el CIMD de Claude Code y sus scopes):
+
+```sh
+nouter-sor mcp check <empresa> <ambiente>
+```
+
+Sale 0 si todo está, 3 con el `fix` exacto si hay algo que arreglar y 69 si el ambiente no contesta. No escribe nada.
+
+La dirección y la línea para copiar las imprime la CLI, con el ambiente que te toca (no se arman a mano):
+
+```sh
+nouter-sor mcp <empresa> <ambiente>
+claude mcp add --transport http sor-<empresa>-<ambiente> <la dirección que imprime>/mcp
+claude mcp login sor-<empresa>-<ambiente>
+```
+
+En una máquina sin navegador, el login imprime la URL de autorización para abrirla en otra y pegar la vuelta:
+
+```sh
+claude mcp login sor-<empresa>-<ambiente> --no-browser
+```
+
+Si el reenvío de puertos no alcanza, `claude mcp add` acepta `--callback-port <puerto>` y se reenvía ese. Después del
+login, Claude Code refresca el token solo (el `offline_access` de la política), así que el token de una hora no se renueva a
+mano. **El token de un ambiente no abre otro**: contra `sbx-1` con un token de `prod` el MCP da `audience_mismatch`.
+
+El camino del token —`claude mcp add … --header "Authorization: Bearer <token>"`— queda como respaldo para una máquina sin
+navegador ni reenvío, y ahí la renovación es a mano.
+
+## 6. Extender el modelo (el centro)
+
+El recorrido completo está en [el modelo](references/model.md). En corto: se anota el mapeo de lo que el negocio pide, se
+escriben los `ext_` y los roles en `modules/ext/module.ts` del repo de la empresa, se ensaya el modelo con
+`nouter-sor model check --commit <sha> --write --reason "…"`, que deja el historial al día en el repo, se commitean **los dos archivos
+juntos** y se publica con `nouter-sor model publish`.
+
+## 7. Configurar el CRM y el LMS
+
+Los dos se configuran **desde el agente**, con `search` y `execute` del MCP, y en un orden que no deja callejones.
+
+**El CRM**, en la primera semana: la **parte** —la empresa o la persona, sobre `party`—, después la **cuenta** sobre esa
+parte, los **contactos**, el **pipeline**, la **oportunidad** con sus líneas y, al final, el **catálogo** con lo que se
+cotiza. La oportunidad toma el dueño y la unidad de la cuenta: por eso la cuenta va antes.
+
+**El LMS** tiene su corte, su orden y lo que todavía no puede en [el LMS](references/lms.md).
+
+**Lo que el negocio pide y no está** —un campo, un rol, una regla— se anota en el mapeo y es el paso 6: la configuración
+carga datos; el modelo declara lo que falta.
+
+## 8. El sitio
+
+`site()` y `agent()` en el `module.ts`, dentro de lo que el techo `external.<audiencia>` deja exponer; los archivos se arman
+y se publican con la CLI. El alta en el ambiente la corre tu contacto de Nouter: **no es del delegado**. La declaración, el
+techo, el `config.json` y lo que se provisiona están en [el sitio](references/sites.md).
+
+## 9. Publicar y promover
+
+```sh
+nouter-sor model publish --commit <commit> --reason "…"
+nouter-sor environment promote <empresa> <ambiente> <commit>+<sha de la plataforma> --reason "…"
+```
+
+La publicación compila el modelo en el build de Nouter y deja la imagen del commit; la promoción la lleva al ambiente y pide
+**login fresco**. El `metadata_ref` es `<commit>+<sha de la plataforma>`: el `sha` es el `sor` del `tenant.json` que compiló
+ese commit. Un commit sin publicar da `not_published`, y un `metadata_ref` que no es `<commit>+<sha>` da `no_ci_release`. Los
+detalles, el piso de la plataforma y los otros rechazos, en [los comandos](references/commands.md#ambientes-y-promoción).
+
+## 10. Cerrar
+
+```sh
+nouter-sor logout
+claude mcp logout sor-<empresa>-<ambiente>
+```
+
+`logout` revoca la sesión en WorkOS y borra el archivo local, aunque esté vencida. **Cerrá la sesión antes de las 12 h**: una
+sesión que se deja vencer sin `logout` deja el consentimiento en WorkOS, y el login siguiente puede nacer vencido.
+
+## Lo que no hacés
+
+| Lo que | Quién |
+| --- | --- |
+| El alta del partner y de la empresa, la delegación, el directorio y la membresía | tu contacto de Nouter |
+| La política de clientes del ambiente (los `client_id` y sus scopes) | tu contacto de Nouter |
+| Crear, pausar o borrar ambientes; el `restore` y el `drop-backup` | tu contacto de Nouter |
+| Provisionar el sitio y desplegar su runtime | tu contacto de Nouter |
+| Promover a producción de una empresa real, y el kill switch de la plataforma | tu contacto de Nouter |
+| Ver el archivo de la plataforma: el repo del SOR y su plano de control | nunca: el ensayo lo corre el servidor |
+| Una credencial de GCP, una clave de servicio, un token de Nouter | nunca: se usa tu login |
+
+Un comando que no es del delegado no existe para la CLI: sale `64` con «no es un comando» y la lista de los que sí. Si la
+guía te manda a uno, es un error de la guía: avisá.
