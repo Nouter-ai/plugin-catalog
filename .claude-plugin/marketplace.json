@@ -405,7 +405,7 @@
         "tagline": "Implement a company on the Nouter SOR: CLI, model, CRM, LMS and sites",
         "source": {
           "repo": "Nouter-ai/sor",
-          "commit": "20d74fc9fc3f79c2b5778844d9092eaf96a9c124"
+          "commit": "f9b147c7570e79ddc6e5ea04458a042a82a0346d"
         }
       }
     }
