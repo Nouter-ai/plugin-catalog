@@ -42,19 +42,43 @@ es tu login.
 
 ## 1. Instalar la CLI
 
+**La CLI va en el repo de la empresa, no en la máquina.** El `package.json` del repo la fija como dependencia de
+desarrollo, exacta y al lado de `@nouter/sor-dsl`; se instala con el gestor del repo (el de su lockfile) y se usa con su
+ejecutor, desde la raíz:
+
 ```sh
-npm i -g @nouter/sor-cli
-nouter-sor --version
+npm install   && ./node_modules/.bin/nouter-sor --version   # la primera vez: escribe el package-lock.json
+npm ci        && ./node_modules/.bin/nouter-sor --version   # con el lockfile ya en el repo: lo que corre la CI
+pnpm install  && pnpm exec nouter-sor --version          # pnpm-lock.yaml
+yarn          && yarn nouter-sor --version               # yarn.lock
 ```
 
-La versión dice también la API que habla la CLI: si el servicio sirve otra menor, la CLI avisa y sigue; si la mayor es otra,
-corta con un `65` y pide actualizar.
+**La primera vez es `npm install`**: un repo recién creado no tiene `package-lock.json`, y `npm ci` sin lockfile falla sin
+hacer nada. Desde el primer commit, `npm ci`. Con npm se corre el binario por su ruta, `./node_modules/.bin/nouter-sor`:
+`npx` usa el local, pero si falta lo baja del registro, y el alias `--no-install` de npm 11 solo saltea la pregunta («The
+`--no-install` option is deprecated, and will be converted to `--no`», npm); la ruta no consulta el registro. Y
+`bump-sor.sh` sube la dependencia y el lockfile en el mismo commit: después de un bump, `npm ci` trae la versión nueva sin
+más.
 
-**La CLI y el `sor` de tu repo son el mismo commit.** `--version` muestra la versión y los primeros siete hex del SHA con
-el que se construyó (`nouter-sor 0.1.0 (API 0.1.0, 3f2a1c9)`), y ese SHA es el del campo `sor` del `tenant.json` (que va
-completo, 40 hex). No hace falta compararlos a mano: si no coinciden, `model check` y `model publish` se niegan con un
-`64` que dice los dos. Cuando tu repo cambia de `sor`, se instala la CLI nueva con el mismo `npm i -g @nouter/sor-cli`. El
-paquete sale de npm público y no se configura: no hay archivo de credenciales ni clave que copiar.
+Es lo que recomiendan Wrangler («installing Wrangler locally in your project (rather than globally)», Cloudflare) y
+Prisma: la herramienta viaja con el proyecto, dos repos de plataformas distintas no se pelean por un binario global, y la
+CI usa la misma versión que vos. `npm i -g @nouter/sor-cli` es solo para operar fuera de un repo, donde no hay dónde
+fijarla.
+
+**La CLI y el `sor` de tu repo son el mismo commit.** `--version` muestra la versión, la API y los primeros siete hex del
+SHA con el que se construyó, con esta forma:
+
+```
+nouter-sor <versión> (API <versión de la API>, <7 hex del commit>)
+```
+
+Ese SHA —completo, 40 hex— es el del campo `sor` del `tenant.json`, y es el `nouter.platformRef` de la versión que tenés
+fijada: `npm view @nouter/sor-cli@<versión> nouter.platformRef` lo dice para una versión, y `npm view @nouter/sor-cli
+nouter.platformRef` para la última. La relación va en las dos direcciones: **cuando el repo sube de versión de la
+plataforma, `sor` en `tenant.json` pasa a ser el `platformRef` de esa versión**, y el mismo PR sube la dependencia. No
+hace falta compararlos a mano: si no coinciden, `model check` y `model publish` se niegan con un `64` que dice los dos y
+el comando que los empareja. El paquete sale de npm público y no se configura: no hay archivo de credenciales ni clave
+que copiar.
 
 ## 2. Entrar
 
@@ -65,10 +89,22 @@ nouter-sor login --api <la URL del servicio>
 El servicio sale de `--api`; si no lo pasás, de la variable `SOR_API`; si tampoco, del que quedó en la sesión y, al final,
 de producción. La URL del servicio de cada instalación (la de prueba y la de producción) te la da tu contacto de Nouter.
 
-Si la terminal no tiene navegador (una VM, un SSH), el login imprime un link y se abre en la máquina donde sí lo tenés:
+**Mientras tu acceso esté en la instalación de prueba, `SOR_API` es obligatorio.** Sin él, la CLI va a la de producción,
+donde el login de delegados todavía no está habilitado: el `login` no te va a dejar entrar, o te va a fallar el primer
+comando con un error que no habla de esto. La forma segura es exportarlo una vez por terminal:
+
+```sh
+export SOR_API=<la URL del servicio de prueba>
+```
+
+Si la terminal no tiene navegador (una VM, un SSH, Claude Code), el login va en **dos pasos**: el primero abre el link en
+la máquina donde sí lo tenés y no espera nada; el segundo recibe de vuelta la dirección a la que te llevó el navegador:
 
 ```sh
 nouter-sor login --paste --api <la URL del servicio>
+# 1. abre el link en tu navegador, entrás con tu usuario y el navegador vuelve a http://127.0.0.1:53682/callback?code=…
+# 2. esa página NO carga en tu máquina —no hay nadie escuchando ahí—; copiá su dirección de la barra y pegala:
+nouter-sor login --paste 'http://127.0.0.1:53682/callback?code=…&state=…' --api <la URL del servicio>
 ```
 
 **La sesión dura 12 h desde el login o 2 h sin uso, lo primero que pase**, y se corta con `logout`. Lo que **concede
@@ -129,7 +165,9 @@ claude mcp add --transport http sor-<empresa>-<ambiente> <la dirección que impr
 claude mcp login sor-<empresa>-<ambiente>
 ```
 
-En una máquina sin navegador, el login imprime la URL de autorización para abrirla en otra y pegar la vuelta:
+En una máquina sin navegador, `claude mcp login … --no-browser` funciona igual que el `login --paste` de la CLI: imprime
+la URL de autorización para abrirla en otra máquina, y la página a la que vuelve el navegador (127.0.0.1:53682) **no
+carga**: se copia su dirección de la barra y se pega en la terminal que espera.
 
 ```sh
 claude mcp login sor-<empresa>-<ambiente> --no-browser
@@ -196,7 +234,8 @@ sesión que se deja vencer sin `logout` deja el consentimiento en WorkOS, y el l
 | --- | --- |
 | El alta del partner y de la empresa, la delegación, el directorio y la membresía | tu contacto de Nouter |
 | La política de clientes del ambiente (los `client_id` y sus scopes) | tu contacto de Nouter |
-| Crear, pausar o borrar ambientes; el `restore` y el `drop-backup` | tu contacto de Nouter |
+| Pausar o borrar un ambiente, crear `prod`, `staging` o `dev`, y el `restore` y el `drop-backup` | tu contacto de Nouter |
+| **Un sandbox `sbx-<n>` sí es tuyo**: se crea con `environment create`, hasta 3 vivos por empresa | vos |
 | Provisionar el sitio y desplegar su runtime | tu contacto de Nouter |
 | Promover a producción de una empresa real, y el kill switch de la plataforma | tu contacto de Nouter |
 | Ver el archivo de la plataforma: el repo del SOR y su plano de control | nunca: el ensayo lo corre el servidor |

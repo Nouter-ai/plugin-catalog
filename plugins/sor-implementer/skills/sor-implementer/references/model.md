@@ -16,9 +16,74 @@ genérico. Es el centro del trabajo: el CRM y el LMS se configuran con datos, y 
 symlink, o si falta alguno. Lo demás del repo —el `README`, el `model-change.json`, lo que quieras— no viaja al build.
 
 `sor` lo fija la plataforma cuando sube a la empresa una versión nueva; no se cambia a mano salvo el caso del piso, que está
-en [los comandos](commands.md#el-piso-de-la-plataforma). Los `import` del `module.ts` apuntan al DSL de la plataforma por
-ruta relativa (`../../api/kernel/dsl/module.ts`): **resuelven cuando el build de la plataforma compone la extensión, no en tu
-editor**, y es a propósito —el DSL es el de la plataforma en ese SHA—.
+en [los comandos](commands.md#el-piso-de-la-plataforma). Los `import` del `module.ts` son del paquete publicado
+`@nouter/sor-dsl`, no una ruta del repo de la plataforma: el build lo resuelve al DSL de la plataforma en el `sor` de tu
+`tenant.json`, así que el `.d.ts` del paquete es la superficie contra la que escribís, y la implementación no viaja a tu
+repo.
+
+### El `tenant.json` y el `module.ts`, mínimos
+
+**El `tenant.json` lo crea el alta de la empresa**, desde el template (`templates/tenant-repo/`), cuando tu contacto de
+Nouter te entrega el repo: no lo escribís vos, y el `sor` lo mueve la plataforma. Para revisarlo, es esto:
+
+```json
+{
+  "tenant": "acme",
+  "sor": "<los 40 hex del SHA de la plataforma>",
+  "modules": [
+    { "name": "core", "requires": [] },
+    { "name": "crm", "requires": ["party"] },
+    { "name": "party", "requires": [] }
+  ],
+  "extension": "ext"
+}
+```
+
+- `modules` es **una lista de objetos**, no un objeto: cada módulo con su `name` y, en `requires`, los que necesita. Los del
+  template son los que la imagen sirve —`core`, `crm`, `party`, `site` y, si tu imagen lo trae, `learning`—; un nombre que la
+  plataforma no tiene frena el build.
+- `extension` es el nombre de la carpeta bajo `modules/` donde vive la extensión: `ext`, o sea `modules/ext/`. Tiene que
+  coincidir con el `name` del `module.ts`.
+
+Y el `module.ts` mínimo, el que el ensayo acepta sin declarar nada:
+
+```ts
+import { module } from "@nouter/sor-dsl";
+
+export const ext = module({
+  name: "ext",
+  version: "0.1.0",
+  enums: [],
+  entities: [],
+  extends: [],
+});
+
+export default ext;
+```
+
+`extends` dice a qué módulos de la plataforma se engancha la extensión —los que sus campos `ext_` tocan—; vacío, la
+extensión no toca entidades de la plataforma y solo puede declarar las propias (`entity`) y roles (XP1A).
+
+**De dónde sale el `sor`**: del `platformRef` del paquete que tenés instalado, el mismo commit que imprime
+`nouter-sor --version`; `npm view @nouter/sor-cli nouter.platformRef` lo contesta sin instalar nada. El `tenant.json` lo
+lleva completo (40 hex) y `model check` y `model publish` salen `64` si no coincide con tu CLI.
+
+### El modelo en una subcarpeta del repo
+
+El repo del proyecto puede tener el modelo en una subcarpeta —`sor/`, por ejemplo, con `sor/tenant.json` y
+`sor/modules/ext/{module.ts,schema-history.json}`— y el resto del proyecto al lado. Todo manda `--dir <esa carpeta>`:
+
+```sh
+nouter-sor model check --commit $(git rev-parse HEAD) --dir sor --write --reason "…"
+nouter-sor model publish --commit $(git rev-parse HEAD) --dir sor --reason "…"
+```
+
+- **El `tenant.json` y el archivo del modelo se leen de esa carpeta del commit**, no de la raíz del repo; y lo que se
+  publica es el contenido de esa carpeta, no el repo entero: los archivos del resto del proyecto no viajan al build.
+- **El árbol sucio se mira en esa carpeta**: un archivo sin commitear de otro proyecto del monorepo no frena el publish; uno
+  del modelo sí, y se lista.
+- **El `import` es el mismo**, `@nouter/sor-dsl`: no se vuelve relativo por estar en una subcarpeta.
+- **El tope de 10 MiB es del archivo comprimido del modelo**, no del repo: lo de afuera no cuenta.
 
 ## El mapeo, antes de escribir nada
 
@@ -93,7 +158,8 @@ directorio actual. El ensayo no pide un login fresco, pero sí sesión (`login`)
   `HISTORY_DRIFT`, el historial commiteado se editó y se repone sobre la base correcta (`--write` no lo escribe); con
   `breaking` o `invalid`, se corrige la declaración.
 - **Se niega con `64` si el `sor` del `tenant.json` no es el SHA con el que se construyó la CLI**: los dos tienen que ser el
-  mismo commit. Se actualiza la CLI con `npm i -g @nouter/sor-cli` (ver [los comandos](commands.md#instalar)).
+  mismo commit. La CLI del repo la fija su `package.json` (ver [los comandos](commands.md#instalar)): cuando el repo cambia
+  de `sor`, el mismo PR sube la dependencia a la versión cuyo `nouter.platformRef` es ese SHA, y el install la trae.
 - **Se commitean los dos archivos juntos**, `module.ts` y `schema-history.json`, en el mismo commit. El build compara el
   historial con el que compone: uno que no coincide lo frena.
 
@@ -130,3 +196,26 @@ esos bytes lo afirma tu repo.
 
 Promover es el paso siguiente y está en [los comandos](commands.md#ambientes-y-promoción), con el `metadata_ref` que la
 publicación registró y el piso de la plataforma.
+
+## El primer ciclo, de punta a punta
+
+La primera vez no hay historial commiteado, así que el ciclo tiene un paso más. Los comandos van con `--dir <ruta>` si el
+modelo no está en la raíz del repo, y con `SOR_API` exportado mientras tu acceso esté en la instalación de prueba.
+
+1. Editás el módulo (`modules/ext/…`) y commiteás **el cambio del modelo**: el `tenant.json` con el `sor` nuevo —si el
+   repo recién se da de alta— y el `module.ts`. **El ensayo lee el commit, no el árbol**: lo que no esté commiteado no
+   existe para él.
+2. `nouter-sor model check --commit <sha> --write --reason "primer ensayo"`: sin `schema-history.json` en el commit no
+   hace falta un archivo inicial: sale `3` (`history_stale`), devuelve el historial que emitió la plataforma y lo deja en
+   `modules/ext/schema-history.json`.
+3. Commiteás los dos archivos juntos: el módulo y el historial.
+4. `nouter-sor model check --commit <sha> --reason "ensayo del commit"`: sale `0`.
+5. `nouter-sor model publish --commit <sha> --reason "primer publish"`.
+6. `nouter-sor model status <empresa> --commit <sha>`: mientras el build corre sale `75` (se vuelve a preguntar); al
+   terminar sale `0` si salió o `3` si falló, con el diagnóstico y su `path:line`.
+7. Con `0`, `nouter-sor model status <empresa> --commit <sha> --metadata-ref` imprime el `<commit>+<plataforma>` del
+   promote.
+8. `nouter-sor login` **de nuevo** —el promote pide un login de los últimos 10 minutos— y
+   `nouter-sor environment promote <empresa> sbx-1 <metadata_ref> --reason "primer promote al sandbox"`.
+
+Si el build falla, se corrige en el repo y se publica **otro commit**: el mismo commit no se republica con otro contenido.
