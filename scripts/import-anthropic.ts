@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import type { DirectoryCategory } from "./categories.ts";
 import { parseFrontmatter } from "./frontmatter.ts";
 import { licenseOf } from "./marketplace.ts";
+import { bumpPatch, hashDir, isGreater, parseSemver } from "./versions.ts";
 
 export const KWP_REPO = "anthropics/knowledge-work-plugins";
 export const SKILLS_REPO = "anthropics/skills";
@@ -92,6 +93,21 @@ export interface ImportOptions {
   lock?: string; // el archivo del que salen los pins si no se pasan `commits` (default: scripts/anthropic-lock.json)
   tables?: { plugins: PluginRow[]; skills: SkillRow[] };
   excluded?: Excluded[];
+  /** Dónde dejar los bumps que escribió, para que el informe del sync diga de dónde salió cada uno. */
+  bumps?: VersionBump[];
+}
+
+export interface VersionBump { name: string; from: string; to: string; reason: "upstream" | "contenido" }
+
+// CV5: la versión que corresponde a nuestra copia. La mayor entre la del upstream y la anterior más un patch si los
+// bytes cambiaron; si solo subió la versión del upstream, gana la del upstream sin sumar un patch de más.
+export function resolverVersion(o: { upstream?: unknown; anterior?: string; cambioBytes: boolean }):
+  { version: string | null; motivo?: VersionBump["reason"] } {
+  const upstream = typeof o.upstream === "string" ? o.upstream : null;
+  if (!o.anterior || !parseSemver(o.anterior)) return { version: upstream };
+  if (isGreater(upstream, o.anterior)) return { version: upstream, motivo: "upstream" };
+  if (o.cambioBytes) return { version: bumpPatch(o.anterior), motivo: "contenido" };
+  return { version: o.anterior };
 }
 
 const readJson = async (file: string): Promise<any> => JSON.parse(await readFile(file, "utf8"));
@@ -171,16 +187,29 @@ export async function importAnthropic(o: ImportOptions): Promise<number> {
     }
     const manifest = await readJson(join(from, ".claude-plugin/plugin.json"));
     const to = join(o.out, "plugins", row.name);
+    const previa = (marketplace.plugins as any[]).find((x) => x.name === row.name);
+    const anterior = typeof previa?.version === "string" ? previa.version : undefined;
+    // La huella antes de copiar: si los bytes de nuestra copia cambian (el filtro de stdio, la LICENSE, los textos OFL),
+    // la versión del upstream ya no describe lo que el tenant recibe.
+    const antes = await hashDir(to);
     copyDir(from, to);
     await dropStdioServers(to);
     if (!(await readdir(to)).some((f) => /^LICENSE/i.test(f))) {
       if (licenseOf(await readFile(rootLicense, "utf8")) !== "Apache-2.0") throw new Error(`${KWP_REPO}: la licencia del root no es Apache-2.0`);
       cpSync(rootLicense, join(to, "LICENSE"));
     }
+    const { version, motivo } = resolverVersion({ upstream: manifest.version, anterior, cambioBytes: antes !== await hashDir(to) });
+    const versionFinal = version ?? manifest.version;
+    if (versionFinal && versionFinal !== manifest.version) {
+      await write(join(to, ".claude-plugin/plugin.json"), { ...manifest, version: versionFinal });
+    }
+    if (anterior && versionFinal && versionFinal !== anterior && motivo) {
+      o.bumps?.push({ name: row.name, from: anterior, to: versionFinal, reason: motivo });
+    }
     const display = (origin.plugins as any[]).find((x) => x.name === row.name && typeof x.source === "string")?.displayName;
     const tagline = row.tagline ?? (marketplace.plugins as any[]).find((x) => x.name === row.name)?.["x-nouter"]?.tagline;
     imported.set(row.name, { name: row.name, ...(typeof display === "string" ? { displayName: display } : {}), source: `./plugins/${row.name}`,
-      description: manifest.description, version: manifest.version, license: "Apache-2.0", category: row.category, tags: row.tags,
+      description: manifest.description, version: versionFinal, license: "Apache-2.0", category: row.category, tags: row.tags,
       author: { name: "Anthropic" }, "x-nouter": { verified: true, ...(tagline ? { tagline } : {}),
         ...(row.licenses ? { licenses: row.licenses } : {}), source: { repo: KWP_REPO, commit: commits.kwp } } });
     count++;

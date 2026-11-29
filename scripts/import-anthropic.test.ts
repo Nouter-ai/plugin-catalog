@@ -250,3 +250,61 @@ test("el tagline curado va a la entrada y se conserva si la tabla no lo trae; lo
   await assert.rejects(stat(join(out, "plugins/sales")));
   await assert.rejects(stat(join(out, "skills/alpha")));
 });
+
+// CV5: el importador deja de copiar manifest.version a ciegas. La versión resultante es la mayor entre la del upstream
+// y la anterior más un patch cuando los bytes de nuestra copia cambiaron; si solo subió la versión, toma la del upstream.
+const versionEntrada = async (out: string, name: string) => (await json(join(out, MARKETPLACE))).plugins.find((p: any) => p.name === name).version;
+const versionManifiesto = async (out: string, name: string) => (await json(join(out, `plugins/${name}/.claude-plugin/plugin.json`))).version;
+
+test("si el filtro de stdio cambia los bytes con el upstream igual, sube un patch sobre la anterior", async () => {
+  const fx = await anthropicFixtures();
+  const out = await destino();
+  await importAnthropic({ kwp: fx.kwp, skills: fx.skills, out, commits: COMMITS, tables: TABLAS });
+  // El catálogo anterior tenía el servidor stdio que el filtro quita: mismos pines, bytes viejos.
+  const mcp = join(out, "plugins/sales/.mcp.json");
+  const j = await json(mcp);
+  j.mcpServers.local = { command: "x" };
+  await writeFile(mcp, JSON.stringify(j));
+  const bumps: any[] = [];
+  await importAnthropic({ kwp: fx.kwp, skills: fx.skills, out, commits: COMMITS, tables: TABLAS, bumps });
+  assert.equal(await versionEntrada(out, "sales"), "2.1.1");
+  assert.equal(await versionManifiesto(out, "sales"), "2.1.1", "el plugin.json copiado dice lo mismo que la entrada");
+  assert.deepEqual(bumps.find((b) => b.name === "sales"), { name: "sales", from: "2.1.0", to: "2.1.1", reason: "contenido" });
+  assert.deepEqual(await validateRepo(out), []);
+});
+
+test("un upstream que sube la versión y cambia bytes toma la mayor: la del upstream", async () => {
+  const fx = await anthropicFixtures();
+  const out = await destino();
+  await importAnthropic({ kwp: fx.kwp, skills: fx.skills, out, commits: COMMITS, tables: TABLAS });
+  await writeFile(join(fx.kwp, "sales/.claude-plugin/plugin.json"),
+    JSON.stringify({ name: "sales", version: "2.2.0", description: "Sell more. Close faster." }));
+  await writeFile(join(fx.kwp, "sales/skills/forecast/SKILL.md"), "---\nname: forecast\ndescription: Forecast the quarter.\n---\n# Forecast v2\n");
+  const bumps: any[] = [];
+  await importAnthropic({ kwp: fx.kwp, skills: fx.skills, out, commits: COMMITS, tables: TABLAS, bumps });
+  assert.equal(await versionEntrada(out, "sales"), "2.2.0");
+  assert.equal(await versionManifiesto(out, "sales"), "2.2.0");
+  assert.equal(bumps.find((b) => b.name === "sales").reason, "upstream");
+});
+
+test("un upstream que solo sube la versión no suma un patch de más", async () => {
+  const fx = await anthropicFixtures();
+  const out = await destino();
+  await importAnthropic({ kwp: fx.kwp, skills: fx.skills, out, commits: COMMITS, tables: TABLAS });
+  await writeFile(join(fx.kwp, "sales/.claude-plugin/plugin.json"),
+    JSON.stringify({ name: "sales", version: "2.2.0", description: "Sell more. Close faster." }));
+  const bumps: any[] = [];
+  await importAnthropic({ kwp: fx.kwp, skills: fx.skills, out, commits: COMMITS, tables: TABLAS, bumps });
+  assert.equal(await versionEntrada(out, "sales"), "2.2.0", "1.1.0 del upstream, no 2.1.1");
+  assert.equal(bumps.find((b) => b.name === "sales").reason, "upstream");
+});
+
+test("sin cambios de bytes ni de versión la versión queda igual y no hay bump", async () => {
+  const fx = await anthropicFixtures();
+  const out = await destino();
+  await importAnthropic({ kwp: fx.kwp, skills: fx.skills, out, commits: COMMITS, tables: TABLAS });
+  const bumps: any[] = [];
+  await importAnthropic({ kwp: fx.kwp, skills: fx.skills, out, commits: COMMITS, tables: TABLAS, bumps });
+  assert.equal(await versionEntrada(out, "sales"), "2.1.0");
+  assert.equal(bumps.find((b) => b.name === "sales"), undefined);
+});
