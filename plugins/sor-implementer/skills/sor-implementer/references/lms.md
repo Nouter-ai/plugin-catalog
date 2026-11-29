@@ -14,7 +14,7 @@ Esto es lo que se puede modelar y configurar; el resto está diseñado y todaví
 | El nivel de una persona | `learning.LearnerLevel`: la competencia, la escala, el nivel, desde cuándo y con qué evidencia |
 | Los cursos y sus versiones | `learning.Course` y `learning.CourseVersion`: la versión es lo que se ofrece y lo que se dicta |
 | La oferta y los grupos | `learning.Offering` —formato, grupo, capacidad y fechas— con `learning.Group` y su roster |
-| Las clases y la recurrencia | `learning.Session` y `learning.Series`: una serie semanal genera sus ocurrencias de una vez y por encima de un tope quedan en `draft` |
+| Las clases y la recurrencia | `learning.Session` y `learning.Series`: la serie declara su regla semanal (el subconjunto de RFC 5545) y **en este corte nada la materializa** —no genera sesiones; las ocurrencias llegan con T11b (C1970)—, así que cada clase se da de alta con `session.create` |
 | Los instructores | `learning.SessionInstructor` en cada sesión |
 | La asistencia | `learning.AttendancePolicy` y `learning.Attendance`, con el conjunto cerrado de estados y la corrección con motivo |
 | La inscripción | `learning.Enrollment`, hija de la oferta, con el cupo por rollup y el retiro |
@@ -37,18 +37,29 @@ procedimiento es el de arriba, y lo que la empresa pida de distinto va al mapeo 
 
 Está diseñado y no implementado; si el negocio lo pide el 15/12, se dice que no se puede, con nombre y apellido:
 
-- **La superficie del aprendiz**: no hay portal, ni login de alumnos, ni bloque externo `learner`. El aprendiz no entra al
-  sistema.
+- **Un portal armado por la plataforma**: no lo hay. El bloque externo `learner` **sí existe** desde L2-1 sobre
+  `learning.learner_session`, `learning.enrollment` y `learning.attendance`: el aprendiz entra por un sitio de audiencia
+  `learner` con una invitación y lee lo suyo —su agenda, su inscripción, su asistencia—; la aplicación del sitio la armás
+  vos ([el sitio](sites.md)).
 - **La lista de espera, la promoción y el traslado** entre ofertas o grupos, y **el cupo por cuenta** patrocinante.
 - **La evaluación** (banco de preguntas, intentos, notas) y **la credencial** (Open Badges): no entran en este corte.
 - **La aprobación de la corrección de una sesión cerrada**, la **excepción de una ocurrencia** (cancelar o mover una clase de
   la serie) y la **disponibilidad del instructor**.
-- **Extender las entidades del LMS con campos propios más allá de los escalares**: la extensión de una empresa agrega campos
-  `ext_` escalares; no agrega `ref`, ni datos personales, ni entidades. Un campo que no sea escalar es una petición al
-  núcleo, no una configuración.
+- **Extender el LMS más allá de un campo**: los derivados sobre una entidad de `learning`, los adjuntos, los punteros a
+  secretos, los renombres y las transiciones o reglas sobre una entidad ajena. Eso es una petición al núcleo, no una
+  configuración: una entidad propia **no puede ser hija** de una de `learning` (el `hasMany` y el `rollup` solo valen dentro
+  de `ext`).
 
-Lo que sí se puede: un `ext_` escalar sobre las entidades del LMS —un código de aula, una sede, una bandera— con el mismo
-recorrido de [el modelo](model.md), y un rol `ext.<rol>` que ajuste quién ve qué.
+Lo que sí se puede: un `ext_` sobre las entidades del LMS —un código de aula, una sede, una bandera, un dato personal donde
+haya sujeto— con el mismo recorrido de [el modelo](model.md); una entidad propia (`entity("ext", "LessonNote", …)`) que
+cuelgue de una de `learning` con una `ref` (`on_delete` `restrict` o `nullify`, nunca `cascade`), con su tabla y su migración
+`xNNNN`, y con `rule`, `formula` y `rollup` (`transactional`) sobre ella desde XP1B; y un rol `ext.<rol>` que ajuste quién ve
+qué.
+
+Un `ext_` admite escalares, `enum`, `ref`, `money`, `pii`/`sensitive` con su `pii_shape` y `searchable`, pero un `pii` o
+`sensitive` solo va donde la entidad tenga sujeto —`Enrollment`, `Attendance`, `GroupMembership`, `LearnerLevel` y
+`LearnerSession` declaran su `data_subject_ref`—; en `Lesson`, `Course`, `Session`, `Series` y las demás, solo `public` o
+`internal` ([el modelo](model.md) tiene la regla entera).
 
 ## Cómo se corre
 

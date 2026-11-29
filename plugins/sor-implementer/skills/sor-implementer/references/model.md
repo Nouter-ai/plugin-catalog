@@ -91,18 +91,22 @@ El mapeo es una tabla y es lo primero que se escribe, porque decide dónde va ca
 
 | Lo que el negocio pide | Entidad | Campo | Tipo | Clase | Quién lo escribe |
 | --- | --- | --- | --- | --- | --- |
-| la industria de la cuenta | `crm.Account` | `ext_industry` | `enum` | `public` | el agente, por `surface.editable` |
+| el color con que se pinta el embudo | `crm.PipelineStage` | `ext_tone` | `enum` | `public` | el administrador del catálogo, por `surface.editable` |
 | el documento del contacto | `party.Person` | `ext_document` | `string` | `pii` | una persona, por `update` |
 
 - **Si la plataforma ya lo tiene, es configuración, no modelo**: un pipeline, un estado, un catálogo, una cuenta. Eso se
   carga por el MCP y no toca el repo.
 - **Si no lo tiene y es un dato de la empresa, es un campo `ext_`** sobre la entidad que corresponda.
 - **Si es un permiso, es un rol `ext.<rol>`.**
-- **Si es una pantalla para gente de afuera, es un sitio** ([el sitio](sites.md)).
+- **Si es una pantalla para gente de afuera, es un sitio** ([el sitio](sites.md)) — y **la extensión no llega ahí**: los
+  bloques `external` son de los módulos de la plataforma y la empresa no los declara, así que un `ext_` o una entidad propia
+  no aparecen en el sitio ni en el agente que lo atiende.
 
-La clase no es un detalle: un dato personal mal clasificado se guarda en claro. **`pii` y `sensitive` solo sobre los
-subtipos de la parte** (`party.Person`, `party.Account`), porque necesitan un sujeto al que sellar; una entidad sin sujeto,
-como `crm.Opportunity`, no los admite.
+La clase no es un detalle: un dato personal mal clasificado se guarda en claro. **`pii` y `sensitive` solo van sobre una
+entidad con sujeto** —la que declara `data_subject: true` o un `data_subject_ref` a una `ref` de `party.Party`—, porque
+necesitan un sujeto al que sellar. Los subtipos de la parte (`party.Person`, `party.Account`), `party.ContactPoint` y, en
+`learning`, `Enrollment`, `Attendance`, `GroupMembership`, `LearnerLevel` y `LearnerSession` lo tienen; `crm.Account`,
+`crm.Opportunity` y `learning.Lesson`, que no, no los admiten: el build falla.
 
 ## Los campos
 
@@ -126,7 +130,9 @@ declara `on_deactivate`) y un `money` en las monedas que publica la plataforma.
 **Lo que el agente ve y puede escribir se declara en `surface`**, por entidad: `fields` publica un campo (`hidden` lo declara
 sin publicarlo), `filters` suma filtros al `query`, `create` lista los campos publicados que toma el alta y `editable` lista,
 por estado del destino, los que edita el `update`. Un estado que la plataforma cierra no se abre, y un campo que entra a
-`create` es opcional para quien llama.
+`create` es opcional para quien llama. **`editable` pide que el destino publique `update`**, y `create` que publique
+`create`: sobre una entidad que no lo hace —hoy `crm.Account` no tiene `update`— el campo se declara y se lee, pero no se
+publica para escribir.
 
 ## Los roles de la empresa
 
@@ -151,7 +157,16 @@ directorio actual. El ensayo no pide un login fresco, pero sí sesión (`login`)
   el historial commiteado quedó atrás; `4` `HISTORY_DRIFT`, `breaking` o `invalid`, el historial no es una versión anterior
   del que la plataforma compone (o la declaración no se puede aplicar). Con `--json`, el veredicto viene en
   `record.verdict` y `record.diagnostics`, que es **texto**: las líneas que escribió la composición (el final del codegen o
-  un `diff -u`), una por renglón, sin campos estructurados. **El `4` también es el de una sesión vencida o
+  un `diff -u`), una por renglón, sin campos estructurados. Cuando la declaración no construye por una condición de §4.11
+  (por ejemplo, un sitio que expone un campo de texto sin `trust`), `invalid` trae esa lista —`la build falla por N
+  condición(es) de §4.11:` y una línea por condición—, recalculada por la plataforma y no copiada del log; una línea que
+  nombra algo con forma de dirección o de secreto sale tapada. Una clave de prototipo en la spec del `ext` —`__proto__`,
+  `constructor` o `prototype`, a cualquier profundidad— también da `invalid`: el diagnóstico nombra la ruta de cada una, una
+  por renglón, y pide renombrarla. **No escribas `__proto__` en una spec:** un literal en el `module.ts` fija el prototipo
+  del objeto, el build local ve una clave que hereda (por ejemplo `pii`) y el publicado no la ve porque no se serializa, así
+  que ese campo queda como si no lo hubieras declarado —y no hay ruta que el ensayo pueda nombrarte—. Si no se pudo
+  recalcular (el `module.ts` no carga, por
+  ejemplo), queda la línea genérica de que el modelo no compuso. **El `4` también es el de una sesión vencida o
   ausente** (el mismo número, a propósito): el mensaje —y el `record.verdict` del `--json`— dicen cuál de los dos.
 - **Con `3` y `--write`**, el historial emitido por la plataforma queda en `modules/ext/schema-history.json` del repo: es lo
   que se commitea. El remedio depende del veredicto: con `history_stale`, `--write` repone el historial; con
@@ -162,6 +177,11 @@ directorio actual. El ensayo no pide un login fresco, pero sí sesión (`login`)
   de `sor`, el mismo PR sube la dependencia a la versión cuyo `nouter.platformRef` es ese SHA, y el install la trae.
 - **Se commitean los dos archivos juntos**, `module.ts` y `schema-history.json`, en el mismo commit. El build compara el
   historial con el que compone: uno que no coincide lo frena.
+- **El historial no se formatea.** `schema-history.json` no sale con el formato de Prettier, y el build lo compara tal
+  como lo emitió la plataforma: un formateador que lo reescribe lo deja distinto del que compone. Si el repo corre Prettier
+  en la CI o al guardar, sumalo a `.prettierignore` («To exclude files from formatting, create a `.prettierignore` file in
+  the root of your project», https://prettier.io/docs/ignore), con la ruta del repo: `modules/ext/schema-history.json`, o
+  `sor/modules/ext/schema-history.json` si el modelo vive en una subcarpeta.
 
 ## Publicar el modelo
 
@@ -186,8 +206,18 @@ Lo que pasa después:
 
 **Tu repo no tiene la CI de Nouter.** El trigger de los PR es de las empresas cuyo repo vive en `Nouter-ai`; uno que publica
 no lo tiene, así que la puerta es el build de publicación, y lo que corre ahí es la composición y la comparación del
-historial, no `typecheck` ni los tests de la plataforma. Si el build falla, el log dice por qué; se corrige en el repo y se
-publica **otro commit**.
+historial, no `typecheck` ni los tests de la plataforma. Si el build falla, `model status` dice el paso y el diagnóstico; se
+corrige en el repo y se publica **otro commit**.
+
+**Volver a publicar el mismo commit, si lo que falló fue el build.** Un build `failed` no es un commit publicado (D13), así
+que el mismo commit se puede publicar de nuevo. Pero la clave derivada `model-publish:<empresa>:<commit>:<digest>` ya está
+usada: repetirla devuelve la respuesta guardada y **no dispara un build**. El reintento es una intención nueva y lleva su
+propia clave, que no choca con la derivada; `model status` con el build en `failed` dice la que toca, y si el registro no
+trae la clave que se usó, dice `:retry-1` y que subas el sufijo. Si el reintento vuelve a fallar, el número sube
+—`:retry-1`, después `:retry-2`, `:retry-3`…—: repetir el anterior devuelve otra vez la respuesta guardada. Un
+`model publish` que repite una clave guardada avisa y manda a `model status`, que ve el estado. **Es provisorio, hasta que el servidor reintente con la misma clave** (`sor-mp-publish-retry`): entonces alcanza con repetir el mismo `model publish`.
+
+`nouter-sor model publish --commit <sha> --reason "reintento" --idempotency-key model-publish:<empresa>:<commit>:<digest>:retry-1`
 
 Los topes de hoy: 10 MiB de archivo, 600 s de vigencia de la URL de subida, 20 publicaciones por hora y 2 builds sin
 terminar por empresa (`429` con `Retry-After`). Cada publicación deja su evento, y la marca de la promoción prueba que
@@ -218,4 +248,5 @@ modelo no está en la raíz del repo, y con `SOR_API` exportado mientras tu acce
 8. `nouter-sor login` **de nuevo** —el promote pide un login de los últimos 10 minutos— y
    `nouter-sor environment promote <empresa> sbx-1 <metadata_ref> --reason "primer promote al sandbox"`.
 
-Si el build falla, se corrige en el repo y se publica **otro commit**: el mismo commit no se republica con otro contenido.
+Si el build falla: se corrige en el repo y se publica **otro commit** (o se vuelve a publicar el mismo con una clave de
+reintento, si lo que falló fue el build, D13). El mismo commit no se republica con otro contenido.

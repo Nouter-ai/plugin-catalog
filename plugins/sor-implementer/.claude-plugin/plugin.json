@@ -1,6 +1,6 @@
 {
   "name": "sor-implementer",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "The guide for a partner who implements a company on the Nouter SOR: sign in with the nouter-sor CLI, read and promote environments, configure the CRM and the LMS through the MCP, extend the company's model in its repo and declare a site.",
   "author": { "name": "Nouter" },
   "license": "Apache-2.0",

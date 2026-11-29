@@ -60,6 +60,14 @@ para el ojo humano; la causa, para el `--json`.
 Sirven en cualquier comando: `--json`, `--api <url>` (a qué servicio ir), `--reason "…"` y `--idempotency-key <clave>`.
 `--help` (o `help`) imprime el uso de la audiencia, sin sesión; `--version` da la versión del paquete y la API.
 
+La misma `--idempotency-key` repite la respuesta guardada; **una intención nueva lleva una clave distinta**. Volver a
+publicar un commit cuyo build quedó en `failed` es una intención nueva: la clave derivada
+`model-publish:<empresa>:<commit>:<digest>` ya está usada, y el reintento lleva
+`model-publish:<empresa>:<commit>:<digest>:retry-1`; si vuelve a fallar, subí el sufijo (`:retry-2`, …), porque repetir
+el anterior devuelve otra vez la respuesta guardada (ver [el modelo](model.md#publicar-el-modelo)). `model status` con el
+build en `failed` dice la clave que toca, y un `model publish` que repite una clave guardada avisa y manda a `model status`.
+**Es provisorio, hasta que el servidor reintente con la misma clave** (`sor-mp-publish-retry`): entonces alcanza con repetir el mismo `model publish`.
+
 ## La tabla
 
 | Comando | Qué hace |
@@ -90,6 +98,7 @@ Sirven en cualquier comando: `--json`, `--api <url>` (a qué servicio ir), `--re
 | `nouter-sor model publish --commit <sha> [--dir <ruta>] [--dry-run] --reason "…"` | publica el modelo de un commit (con `--dry-run`, solo el archivo y el digest) |
 | `nouter-sor model check --commit <sha> [--dir <ruta>] [--write] --reason "…"` | ensaya el modelo del commit en el servidor y dice si el historial commiteado es el que la plataforma emite (con `--write`, el historial al día queda en `modules/ext/schema-history.json`) |
 | `nouter-sor model status <empresa> [--commit <sha>] [--metadata-ref]` | cómo salió el build de una publicación: si salió (`0`), si falló (`3`, con el diagnóstico) o si sigue en vuelo (`75`); con `--metadata-ref`, solo el `<commit>+<plataforma>` que se promueve |
+| `nouter-sor model pull <empresa> [--commit <sha>] [--dir <ruta>] [--force] --reason "…"` | baja el archivo del modelo publicado (el de la última publicación exitosa, o el del commit), verifica el sha256 contra el digest y lo extrae en `--dir`; el `tenant.json` que baja es el publicado, con su `sor`; sin `--force` no pisa un archivo distinto |
 | `nouter-sor tenant pin --commit <sha> [--dir <ruta>] [--check] --reason "…"` | mueve el `sor` del `tenant.json` al `platform_sha` de la publicación de ese commit (con `--check`, no escribe y sale `1` si está atrás) |
 
 ## Instalar
@@ -113,6 +122,21 @@ hacer nada. Desde el primer commit, `npm ci`. Con npm se corre el binario por su
 `npx` usa el local, pero si falta lo baja del registro, y el alias `--no-install` de npm 11 solo saltea la pregunta («The
 `--no-install` option is deprecated, and will be converted to `--no`», npm); la ruta no consulta el registro. Y
 `bump-sor.sh` sube la dependencia y el lockfile en el mismo commit.
+
+**Con `minimumReleaseAge` de pnpm, cada versión de la CLI pide su excepción.** La CLI y el DSL se publican el mismo día en
+que el repo los necesita, y `minimumReleaseAge` frena toda versión más nueva que su plazo, en minutos, 1440 por defecto
+(https://pnpm.io/settings/dependency-resolution). La excepción es `minimumReleaseAgeExclude`, en `pnpm-workspace.yaml`, y
+acepta versiones exactas («nx@21.6.5», «webpack@4.47.0 || 5.102.1», la misma página). Exceptuá la versión, no el paquete
+entero, así el resto de las versiones sigue con el plazo:
+
+```yaml
+minimumReleaseAgeExclude:
+  - "@nouter/sor-cli@<nueva> || <anterior>"
+  - "@nouter/sor-dsl@<nueva> || <anterior>"
+```
+
+**Mientras dura el bump conviven las dos versiones**: la nueva, que sube el PR, y la anterior, que el lockfile todavía
+resuelve hasta que se reinstala. La anterior se saca en el commit siguiente, cuando el lockfile ya la dejó.
 
 Es la recomendación de Wrangler («installing Wrangler locally in your project (rather than globally)», Cloudflare) y
 Prisma: la herramienta viaja con el proyecto y la CI usa la misma versión. `npm i -g @nouter/sor-cli` es **solo** para
@@ -172,6 +196,13 @@ nouter-sor control-credential issue <empresa> --scope model.publish --scope envi
   su vencimiento; los tokens ya pedidos dejan de valer con ella. Se da de baja con
   `control-credential revoke <credential_id> --reason "…"`.
 
+**El alta de la empresa no es tuya.** Lo que hacés, y es todo lo que la CI necesita de tu lado: si el modelo vive en una
+subcarpeta del repo, el `tenant.json` lleva `"model": { "dir": "fine-and-flow" }` —opcional, y ausente es la raíz— y la
+receta lo pasa a `model check` y `model publish`; los dos secretos (`SOR_CLIENT_ID` y `SOR_CLIENT_SECRET`) van en los
+secretos del repo. Lo demás lo hace el operador de la plataforma con `sor tenant onboard <empresa> --repo <org>/<repo>`,
+que no está en tu CLI: la GitHub App en la organización del partner, la entrada en `tenant_repos` y el
+`model_source = 'publish'`.
+
 ## El MCP
 
 El MCP del ambiente implementa el flujo estándar: un pedido sin token contesta `401` con el `resource_metadata` del ambiente
@@ -222,7 +253,7 @@ atiende antes; su forma es la de siempre.
 - **La sesión** dura 12 h desde el login o 2 h sin uso; cada pedido renueva el token si le quedan menos de 30 s, y pasadas
   las 12 h no renueva: sale `4` y pide entrar de nuevo.
 - **El login fresco** (10 minutos) lo piden `credential issue`, `environment refresh`, `environment promote`,
-  `environment rollback` y `environment resume`; **`model publish` no**. Si el servicio contesta `FRESH_LOGIN_REQUIRED`, la
+  `environment rollback`, `environment resume` y `site publish`; **`model publish` no**. Si el servicio contesta `FRESH_LOGIN_REQUIRED`, la
   CLI lo dice y no reintenta sola: se vuelve a entrar y se repite.
 - **La trampa del `auth_time`**: el instante fresco lo pone AuthKit, no la CLI. Un login que AuthKit resolvió con una
   autorización vieja (por ejemplo, la sesión del navegador ya abierta) puede volver sin ser fresco; en ese caso la CLI
