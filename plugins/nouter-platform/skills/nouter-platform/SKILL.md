@@ -14,6 +14,10 @@ calls to run work on the user's behalf. It is not the Anthropic API. If the requ
 
 - This is Nouter, not Anthropic. If the repo already talks to `@anthropic-ai/sdk` directly, or to
   `api.anthropic.com`, stop and ask: moving a client to Nouter is a decision, not a translation.
+- This guide documents `@nouter/platform-cli` `>=0.3.0 <0.4.0`, in lockstep with `@nouter/platform`. Before you use a
+  command, run `nouter-platform --version`: if the version is outside that range, install the matching one
+  (`npm i -g @nouter/platform-cli@0.3.0`, or the same version as a devDependency of the repo) and check again. The
+  paths and flags in this guide are the ones of that range.
 - The code calls Nouter through the SDK `@nouter/platform` (sessions, messages, usage) or the CLI `nouter-platform`
   (agents, environments, keys). Raw HTTP only when the user explicitly asks. `client.platform.request` is the raw
   transport for `/v1/oma/…` paths and throws the official `APIError`, not `PlatformApiError`; it is not `curl`. For a
@@ -30,6 +34,18 @@ calls to run work on the user's behalf. It is not the Anthropic API. If the requ
 
 The console is used once, for the first key. After that, the key travels through the environment, never through
 `argv` and never through a file in the repo.
+
+If the repo keeps the `apply` documents (agents and environments as files), add the CLI as a devDependency of that
+repo and commit the lockfile, so the code and the CI run the same version:
+
+```sh
+npm i -D @nouter/platform-cli
+npx nouter-platform apply -f ./acme --dry-run
+```
+
+With pnpm, `pnpm add -D @nouter/platform-cli` and `pnpm exec nouter-platform apply -f ./acme --dry-run` do the same.
+
+The global install is for a one-off use:
 
 ```sh
 npm i -g @nouter/platform-cli
@@ -74,6 +90,7 @@ accepts.
 | `nouter-platform logout` | Remove the stored key from this machine |
 | `nouter-platform whoami` | Show the organization, the role and the scopes |
 | `nouter-platform auth status` | Show which credential the CLI would use, without printing it |
+| `nouter-platform version` | Show the CLI version and the version of the SDK it ships |
 | `nouter-platform agents list` | List the agents |
 | `nouter-platform agents get <agent-id>` | Show one agent |
 | `nouter-platform environments list` | List the environments |
