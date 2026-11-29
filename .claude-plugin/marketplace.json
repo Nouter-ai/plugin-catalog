@@ -32,6 +32,32 @@
       }
     },
     {
+      "name": "sor-implementer",
+      "source": "./plugins/sor-implementer",
+      "description": "The guide for a partner who implements a company on the Nouter SOR: sign in with the nouter-sor CLI, read and promote environments, configure the CRM and the LMS through the MCP, extend the company's model in its repo and declare a site.",
+      "version": "0.1.0",
+      "license": "Apache-2.0",
+      "keywords": [
+        "nouter",
+        "sor",
+        "crm",
+        "lms",
+        "implementation"
+      ],
+      "category": "engineering",
+      "author": {
+        "name": "Nouter"
+      },
+      "x-nouter": {
+        "verified": true,
+        "tagline": "Implement a company on the Nouter SOR: CLI, model, CRM, LMS and sites",
+        "source": {
+          "repo": "Nouter-ai/sor",
+          "commit": "f9b147c7570e79ddc6e5ea04458a042a82a0346d"
+        }
+      }
+    },
+    {
       "name": "productivity",
       "displayName": "Productivity",
       "source": "./plugins/productivity",
@@ -51,7 +77,7 @@
         "tagline": "Plan your day, track tasks and keep context about your work",
         "source": {
           "repo": "anthropics/knowledge-work-plugins",
-          "commit": "877a617b435ee2edfb002d9a3703c0a1a03aa1ba"
+          "commit": "5e504ae11498f2b8daa30d86b7dab97b2ecd8092"
         }
       }
     },
@@ -75,7 +101,7 @@
         "tagline": "Search your company's email, chat, docs and wikis in one place",
         "source": {
           "repo": "anthropics/knowledge-work-plugins",
-          "commit": "877a617b435ee2edfb002d9a3703c0a1a03aa1ba"
+          "commit": "5e504ae11498f2b8daa30d86b7dab97b2ecd8092"
         }
       }
     },
@@ -99,7 +125,7 @@
         "tagline": "Prep calls, research accounts and keep your pipeline moving",
         "source": {
           "repo": "anthropics/knowledge-work-plugins",
-          "commit": "877a617b435ee2edfb002d9a3703c0a1a03aa1ba"
+          "commit": "5e504ae11498f2b8daa30d86b7dab97b2ecd8092"
         }
       }
     },
@@ -122,7 +148,7 @@
         "tagline": "Journal entries, reconciliation, close and financial statements",
         "source": {
           "repo": "anthropics/knowledge-work-plugins",
-          "commit": "877a617b435ee2edfb002d9a3703c0a1a03aa1ba"
+          "commit": "5e504ae11498f2b8daa30d86b7dab97b2ecd8092"
         }
       }
     },
@@ -145,7 +171,7 @@
         "tagline": "Write SQL, explore datasets and turn data into dashboards",
         "source": {
           "repo": "anthropics/knowledge-work-plugins",
-          "commit": "877a617b435ee2edfb002d9a3703c0a1a03aa1ba"
+          "commit": "5e504ae11498f2b8daa30d86b7dab97b2ecd8092"
         }
       }
     },
@@ -168,7 +194,7 @@
         "tagline": "Contract review, NDA triage and compliance for in-house teams",
         "source": {
           "repo": "anthropics/knowledge-work-plugins",
-          "commit": "877a617b435ee2edfb002d9a3703c0a1a03aa1ba"
+          "commit": "5e504ae11498f2b8daa30d86b7dab97b2ecd8092"
         }
       }
     },
@@ -192,7 +218,7 @@
         "tagline": "Create content, plan campaigns and track performance",
         "source": {
           "repo": "anthropics/knowledge-work-plugins",
-          "commit": "877a617b435ee2edfb002d9a3703c0a1a03aa1ba"
+          "commit": "5e504ae11498f2b8daa30d86b7dab97b2ecd8092"
         }
       }
     },
@@ -215,7 +241,7 @@
         "tagline": "Triage tickets, draft replies and build your knowledge base",
         "source": {
           "repo": "anthropics/knowledge-work-plugins",
-          "commit": "877a617b435ee2edfb002d9a3703c0a1a03aa1ba"
+          "commit": "5e504ae11498f2b8daa30d86b7dab97b2ecd8092"
         }
       }
     },
@@ -239,7 +265,7 @@
         "tagline": "Write specs, plan roadmaps and synthesize user research",
         "source": {
           "repo": "anthropics/knowledge-work-plugins",
-          "commit": "877a617b435ee2edfb002d9a3703c0a1a03aa1ba"
+          "commit": "5e504ae11498f2b8daa30d86b7dab97b2ecd8092"
         }
       }
     },
@@ -262,7 +288,7 @@
         "tagline": "Search literature and databases for early-stage life sciences R&D",
         "source": {
           "repo": "anthropics/knowledge-work-plugins",
-          "commit": "877a617b435ee2edfb002d9a3703c0a1a03aa1ba"
+          "commit": "5e504ae11498f2b8daa30d86b7dab97b2ecd8092"
         }
       }
     },
@@ -286,7 +312,7 @@
         "tagline": "Standups, code review, architecture decisions and incident response",
         "source": {
           "repo": "anthropics/knowledge-work-plugins",
-          "commit": "877a617b435ee2edfb002d9a3703c0a1a03aa1ba"
+          "commit": "5e504ae11498f2b8daa30d86b7dab97b2ecd8092"
         }
       }
     },
@@ -309,7 +335,7 @@
         "tagline": "Recruiting, onboarding, performance reviews and policy guidance",
         "source": {
           "repo": "anthropics/knowledge-work-plugins",
-          "commit": "877a617b435ee2edfb002d9a3703c0a1a03aa1ba"
+          "commit": "5e504ae11498f2b8daa30d86b7dab97b2ecd8092"
         }
       }
     },
@@ -332,7 +358,7 @@
         "tagline": "Design critique, accessibility audits, UX writing and dev handoff",
         "source": {
           "repo": "anthropics/knowledge-work-plugins",
-          "commit": "877a617b435ee2edfb002d9a3703c0a1a03aa1ba"
+          "commit": "5e504ae11498f2b8daa30d86b7dab97b2ecd8092"
         }
       }
     },
@@ -355,7 +381,7 @@
         "tagline": "Vendor management, process docs and capacity planning",
         "source": {
           "repo": "anthropics/knowledge-work-plugins",
-          "commit": "877a617b435ee2edfb002d9a3703c0a1a03aa1ba"
+          "commit": "5e504ae11498f2b8daa30d86b7dab97b2ecd8092"
         }
       }
     },
@@ -364,7 +390,7 @@
       "displayName": "Small Business",
       "source": "./plugins/small-business",
       "description": "Pre-built small business workflows to help you run and grow your business. Supports a majority of the tools you already use. You approve every step that touches money or customers. Install and then ask Claude to help you get onboarded.",
-      "version": "1.35.1",
+      "version": "1.35.2",
       "license": "Apache-2.0",
       "category": "automation-workflows",
       "tags": [
@@ -379,33 +405,7 @@
         "tagline": "Ready-made workflows to run and grow a small business",
         "source": {
           "repo": "anthropics/knowledge-work-plugins",
-          "commit": "877a617b435ee2edfb002d9a3703c0a1a03aa1ba"
-        }
-      }
-    },
-    {
-      "name": "sor-implementer",
-      "source": "./plugins/sor-implementer",
-      "description": "The guide for a partner who implements a company on the Nouter SOR: sign in with the nouter-sor CLI, read and promote environments, configure the CRM and the LMS through the MCP, extend the company's model in its repo and declare a site.",
-      "version": "0.1.0",
-      "license": "Apache-2.0",
-      "keywords": [
-        "nouter",
-        "sor",
-        "crm",
-        "lms",
-        "implementation"
-      ],
-      "category": "engineering",
-      "author": {
-        "name": "Nouter"
-      },
-      "x-nouter": {
-        "verified": true,
-        "tagline": "Implement a company on the Nouter SOR: CLI, model, CRM, LMS and sites",
-        "source": {
-          "repo": "Nouter-ai/sor",
-          "commit": "f9b147c7570e79ddc6e5ea04458a042a82a0346d"
+          "commit": "5e504ae11498f2b8daa30d86b7dab97b2ecd8092"
         }
       }
     }
