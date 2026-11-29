@@ -8,7 +8,7 @@
       "name": "delivery-salesforce",
       "source": "./plugins/delivery-salesforce",
       "description": "Delivery for Salesforce, Nouter's delivery line: the Delivery order process template and the skills the agent uses at each stage (understand, propose, build and verify).",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "license": "Apache-2.0",
       "keywords": [
         "salesforce",
