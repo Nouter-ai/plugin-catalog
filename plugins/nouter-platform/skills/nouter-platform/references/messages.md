@@ -1,0 +1,119 @@
+# Messages and Claude Code
+
+`POST /v1/messages` and `POST /v1/messages/count_tokens` speak the shape of the Anthropic Messages API, so Claude Code
+and any client of that API can call the platform instead of a gateway. The platform adds the key, the Model Card and
+the ledger; it does not translate the body or the stream.
+
+The long form —the provider passthrough, the privacy rules and every status— is in the integration guide
+([messages-api.md](https://github.com/Nouter-ai/platform/blob/main/docs/integration/messages-api.md)); this page is the
+tour. A model with no card in the organization is a `404`, and the envelopes are in [errors](errors.md).
+
+## The official client
+
+`client.anthropic` is a full `Anthropic` client from `@anthropic-ai/sdk`, mounted at the platform base URL. Its
+`messages` resource is the official one: `create`, `stream` and `countTokens`. The key goes in `apiKey`, which the SDK
+sends as `x-api-key` for the platform; the SDK never reads `NOUTER_PLATFORM_API_KEY`, so pass the variable through
+`apiKey`.
+
+```ts
+import { NouterPlatform } from "@nouter/platform";
+
+const client = new NouterPlatform({
+  apiKey: process.env.NOUTER_PLATFORM_API_KEY,
+  baseURL: process.env.NOUTER_PLATFORM_BASE_URL,
+});
+
+const reply = await client.anthropic.messages.create({
+  model: "claude-sonnet-5-5", // the card's model_id, not a list the SDK knows
+  max_tokens: 1024,
+  messages: [{ role: "user", content: "Where is order 1234?" }],
+  speed: "standard",
+});
+
+const { input_tokens } = await client.anthropic.messages.countTokens({
+  model: "claude-sonnet-5-5",
+  messages: [{ role: "user", content: "Where is order 1234?" }],
+});
+```
+
+## The flag and the models
+
+`MESSAGES_API_ENABLED` mounts only these two routes. When it is off (the default), an authenticated request to either
+route gets a `404`, and `GET /v1/models` does not depend on the flag.
+
+The `model` in the body is a **Model Card** of the organization: the route looks the value up by the card's `model_id`
+and forwards the card's real model to the gateway. There is no fixed list, and a model without a card is a `404` whose
+body is the same as another organization's model. Cards of the Anthropic protocol (`ant`, `anthropic`, `ant-compatible`)
+serve the route, and so do cards that declare `messages_api`; a card of another protocol without it is a `400`
+`invalid_request_error`.
+
+## The speed
+
+`speed` is a first-level body field, `"standard"` (the default) or `"fast"`, as in the Anthropic API. The response's
+`usage.speed` reports the speed that ran; a provider downgrade to standard is billed as standard, and a `fast` request
+never runs slower than asked. The price is the speed's: `speeds.fast.pricing` of the card, usually above standard.
+
+Fast belongs to the card and its surfaces. A card without `speeds.fast` answers `400` `invalid_request_error` with
+`error.details.error_code: "model_speed_not_supported"`, and so does a fast whose `surfaces` does not include
+`messages`. A fast whose policy is not zero retention with a DPA and has no operator acceptance is
+`model_speed_not_external_eligible`. The card, its speeds and its policy are in
+[models and usage](models-usage.md).
+
+## Counting tokens
+
+`countTokens` hits `POST /v1/messages/count_tokens`. It is not always supported: when the provider answers `404` or
+`405`, the platform normalizes it to a `404` `not_found_error` with `count_tokens is not supported for model X`. There
+is no local estimate; count differently or skip the estimate.
+
+## Point Claude Code at the platform
+
+Claude Code appends `/v1/messages` to `ANTHROPIC_BASE_URL` and talks with the Anthropic variables:
+
+```sh
+export ANTHROPIC_BASE_URL=https://platform.nouter.ai
+export ANTHROPIC_AUTH_TOKEN="$NOUTER_PLATFORM_API_KEY"
+unset ANTHROPIC_API_KEY ANTHROPIC_CUSTOM_HEADERS
+claude -p "hello"
+```
+
+- **Without `ANTHROPIC_BASE_URL` there is no migration:** Claude Code keeps talking to its own API. The value is the
+  platform URL with no trailing slash; the route is appended.
+- **One key, in one place:** `ANTHROPIC_AUTH_TOKEN` travels as `Authorization: Bearer`, and `ANTHROPIC_API_KEY` as
+  `x-api-key`. Either one; two different values in the same request are a `401`.
+- **Coming from another gateway**, clear `ANTHROPIC_API_KEY` and `ANTHROPIC_CUSTOM_HEADERS`, which that gateway used,
+  and make sure no other `ANTHROPIC_BASE_URL` is left in the profile.
+- Claude Code sends `anthropic-version` and its `anthropic-beta`; the platform forwards them and returns the SSE stream
+  unchanged.
+
+## The statuses you will see
+
+| Status | `error.type` | When |
+| --- | --- | --- |
+| 400 | `invalid_request_error` | a card that is neither Anthropic protocol nor `messages_api`; a model the policy rejects or a speed it does not support (with `error.details.error_code`) |
+| 401 | `authentication_error` | a console cookie; two different credentials in one request |
+| 403 | `permission_error` | a credential that is not an API key |
+| 404 | `not_found_error` | a `model` with no card in the organization, or a `count_tokens` the provider does not support |
+| 413 | `request_too_large` | a body above 32 MiB |
+| 429 | `rate_limit_error` | the organization limit is spent; it carries `Retry-After` in seconds |
+| 5xx | `api_error` | the card key could not be decrypted or the gateway call failed |
+
+The model-policy codes come in `error.details.error_code`: `model_pricing_required` when the policy needs a price and
+the card has none, and `model_not_external_eligible` when the model is not eligible. The whole set is in the
+[errors section](https://github.com/Nouter-ai/platform/blob/main/docs/integration/messages-api.md#los-errores) of the
+integration guide.
+
+## API routes
+
+Both are in `api/openapi.yaml` and need `messages:write`; a console cookie is not a credential here.
+
+| Method | Path | Scope |
+| --- | --- | --- |
+| `POST` | `/v1/messages` | `messages:write` |
+| `POST` | `/v1/messages/count_tokens` | `messages:write` |
+
+## Pitfalls
+
+- The route needs an API key, not a console cookie; two different credentials in one request are a `401`.
+- `ANTHROPIC_BASE_URL` has no trailing slash, and the other `ANTHROPIC_*` variables of an old gateway are cleared.
+- `count_tokens` can be a `404`; do not assume every model supports it.
+- `speed: "fast"` needs `speeds.fast` on the card and, for `messages`, `messages` in its `surfaces`.

@@ -1,0 +1,131 @@
+# Models, usage and cost
+
+The models an organization can call are its **Model Cards**, one per model, plus the built-in models. An agent points
+at a card with `agent.model = card.model_id`. The usage is the ledger of every model request, grouped by day, model,
+agent, person, session or API key; the cost is a string in micro-USD.
+
+## The cards and `/v1/models`
+
+`GET /v1/models` lists the models in the official Anthropic shape — `data[]` with `type: "model"`, `id`,
+`display_name`, `created_at`, plus `has_more`, `first_id` and `last_id` — and a card model adds an `_oma` block: the
+card's `data_policy`, `external_eligible`, `is_default`, `labels`, `serves_messages`, `speeds` and `catalogue`. Built-in
+models do not carry `_oma`. The official `ModelInfo` type does not declare `_oma`, so read it from the raw response, or
+use `client.platform.modelCards`.
+
+```ts
+import { NouterPlatform } from "@nouter/platform";
+
+const client = new NouterPlatform({
+  apiKey: process.env.NOUTER_PLATFORM_API_KEY,
+  baseURL: process.env.NOUTER_PLATFORM_BASE_URL,
+});
+
+for await (const model of client.anthropic.models.list()) {
+  console.log(model.id, model.display_name);
+}
+
+const one = await client.anthropic.models.retrieve("claude-sonnet-5-5");
+
+const cards = await client.platform.modelCards.list();
+for (const card of cards.data) {
+  console.log(card.model_id, card.display_name);
+}
+```
+
+A card is the model plus its endpoint, its encrypted key, its pricing and its data policy; the key is never returned,
+only an `api_key_preview`. The cards are configured by an owner or an admin, and the admin guide
+([models.md](https://github.com/Nouter-ai/platform/blob/main/docs/integration/models.md)) is the long form. The
+default card (`is_default: true`) is resolved when the agent is saved, not on every turn, so changing the default does
+not touch agents already created.
+
+## The usage
+
+`GET /v1/oma/usage` reads the ledger. Send `days=7|30|90` or an explicit `starting_at`/`ending_at` (at most 366 days),
+and `group_by[]` with up to five dimensions: `day`, `model`, `agent`, `user_profile`, `session` or `api_key`. The
+response is `{ from, to, ending_at, group_by, rows, next_page }`, plus `models`, `sessions` and `line_items` for the
+console. Paging is `limit` (up to 10 000 rows) and the opaque `page` from `next_page`.
+
+```ts
+const usage = await client.platform.usage.list({ days: "7", group_by: ["day", "model"] });
+for (const row of usage.rows) {
+  console.log(row.day, row.model, row.cost_micros); // a string in micro-USD, or null
+}
+```
+
+- **`cost_micros` is a string**, and it can be `null`: the card has no price for any request in that row. 1 cent of USD
+  is 10 000 micro-USD. Never compare it as a number; parse it when you need to sum.
+- **`unpriced_requests`** counts the requests of the row without a price. A row with `unpriced_requests > 0` is a
+  partial total, not the full cost. It is never more than `requests`.
+- `requests` counts model requests and `error_requests` the ones that ended in error; `cancelled_requests` are stream
+  cuts and `estimated_requests` are billed from an estimate. The response declares `currency: "USD"`.
+- The detail is near real time and best-effort; the rollups are daily. Reading needs the `usage:read` scope.
+
+The CSV export is the same report: `client.platform.usage.export({ days: "7" })` hits `GET /v1/oma/usage/export` with
+`format=csv` and returns the text.
+
+## The limits
+
+An owner or an admin sets the limits in the console; the guide reads the effective ones. `GET /v1/oma/usage_limits`
+(no `agent_id` is the organization, with one is that agent) returns one entry per level with `max_cost_micros` (the
+value of that level, `null` when it has none), `effective_max_cost_micros` (what applies, `null` when it is off) and
+`effective_from`, which says where the value comes from: `agent`, `organization`, `deployment` or `null` (off).
+
+A level with `max_cost_micros: null` inherits: the agent from the organization, and the organization from the deployment
+default. A `"0"` turns that level off. An agent lists `conversation`, `person_day` and `agent_day`; the organization
+also lists `org_day` and `org_month`. `GET /v1/oma/usage_limits/consumption` shows the spend per level and subject
+for a day (`day`, `kind`, `agent_id` and `user_profile_id` filter it), with `spent_micros`, `limit_micros` and
+`resets_at`. Only
+subjects that spent something get a row; a level with a limit and no spend does not.
+
+```ts
+const limits = await client.platform.usageLimits.get({ agent_id: "agent_01assistant" });
+for (const entry of limits.data) {
+  console.log(entry.kind, entry.effective_max_cost_micros, entry.effective_from);
+}
+
+const consumption = await client.platform.usageLimits.consumption({ day: "2026-12-01" });
+for (const row of consumption.data) {
+  console.log(row.kind, row.spent_micros, row.limit_micros, row.resets_at);
+}
+```
+
+## The request limits and the 429
+
+`GET /v1/oma/rate_limits` reads the deployment's request limits: `data[]` is an open union by `type`, with `limit`
+(an integer, or `null` when it is off), `current.count` and `peak_per_minute_24h`. Since D-5 it also lists one entry
+per active API key (`scope: "api_key"`, `type: "api_key_requests_per_minute"`), whose 429 is
+`error.details.error_code: "api_key_rate_limited"`. The values are the deployment's; this route only reads them.
+
+```ts
+const rateLimits = await client.platform.rateLimits.list();
+for (const entry of rateLimits.data) {
+  console.log(entry.type, entry.limit, entry.current.count);
+}
+```
+
+A `429` is `rate_limit_error` and carries `Retry-After` in seconds. Wait that long instead of retrying in a loop; the
+spend limits are soft, so several requests already in flight can cross the limit. The codes depend on what tripped:
+`quota_exhausted`, `spend_limit_reached`, `daily_session_quota`, `rate_limited`, `stream_limit_reached` or
+`api_key_rate_limited`. The envelopes and the retry policy are in [errors](errors.md).
+
+## API routes
+
+All of these are in `api/openapi.yaml`. Writing the limits needs `settings:admin`; reading them is `usage:read`.
+
+| Method | Path | Scope |
+| --- | --- | --- |
+| `GET` | `/v1/models` | `models:read` or `messages:write` |
+| `GET` | `/v1/models/{modelId}` | `models:read` |
+| `GET` | `/v1/oma/usage` | `usage:read` |
+| `GET` | `/v1/oma/usage/export` | `usage:read` |
+| `GET` | `/v1/oma/usage_limits` | `usage:read` |
+| `GET` | `/v1/oma/usage_limits/consumption` | `usage:read` |
+| `GET` | `/v1/oma/rate_limits` | `usage:read` |
+
+## Pitfalls
+
+- `cost_micros` is a string and it can be `null`; do not compare it as a number.
+- A row with `unpriced_requests > 0` is a partial total, not the full cost.
+- A `max_cost_micros: null` is not zero: it inherits from the next level up, and `null` on the organization inherits the
+  deployment default.
+- A `429` carries `Retry-After`; the spend limits are soft, so the limit can be crossed by requests already in flight.

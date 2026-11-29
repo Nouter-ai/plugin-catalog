@@ -9,11 +9,12 @@ del sistema *Nouter Directory*, en el release que fija el plano de control.
 |---|---|
 | `delivery-salesforce` | Delivery for Salesforce, el primer stack de la línea de entrega: la plantilla de proceso «Delivery order» y las skills de cada etapa. |
 | `sor-implementer` | La guía del implementador del Nouter SOR: la CLI `nouter-sor` (npm `@nouter/sor-cli`), el modelo de la empresa, el CRM, el LMS y los sitios. La fuente canónica es `Nouter-ai/sor` (`skills/sor-implementer/`); cada actualización es un PR con el commit nuevo. |
+| `nouter-platform` | La skill para construir sobre la API de la plataforma de Nouter: el SDK `@nouter/platform`, la CLI `nouter-platform` (npm `@nouter/platform-cli`), las claves, los agentes, las sesiones, los mensajes, los modelos, el uso y los errores. Se ve solo con el flag `nouter-platform-skill`. La fuente canónica es `Nouter-ai/platform` (`skills/nouter-platform/`). Después de cada release de npm de `@nouter/platform-cli` que cambie la superficie, va un PR con la copia byte a byte, el commit nuevo en `x-nouter.source.commit` y la versión de la CLI en `version`. |
 | los 15 de Anthropic | Los plugins propios de [`anthropics/knowledge-work-plugins`](https://github.com/anthropics/knowledge-work-plugins) (`sales`, `finance`, `legal`, …), copiados. |
 
 Además, 17 skills sueltas de [`anthropics/skills`](https://github.com/anthropics/skills) (`.nouter/directory.json`).
 
-Los editores son `Nouter` (para `delivery-salesforce` y `sor-implementer`) y `Anthropic` (para los otros 15 plugins y las 17 skills); la lista
+Los editores son `Nouter` (para `delivery-salesforce`, `sor-implementer` y `nouter-platform`) y `Anthropic` (para los otros 15 plugins y las 17 skills); la lista
 está en [`schema/editors.json`](schema/editors.json).
 
 ## Qué entra

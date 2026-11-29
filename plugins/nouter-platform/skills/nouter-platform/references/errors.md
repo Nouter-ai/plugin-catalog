@@ -1,0 +1,107 @@
+# Errors and the request id
+
+An error from the platform comes in one of two envelopes, and it always carries a `request_id`. The SDK turns it into
+`PlatformApiError` for the typed `/v1/oma` resources; the official surfaces throw the official `APIError`. The
+`request_id` is what support needs; the body is not, and the key never leaves the process.
+
+## The two envelopes
+
+The `/v1` routes and the `v1` family of `/v1/oma` use the `ApiError` envelope:
+
+```json
+{
+  "type": "error",
+  "error": {
+    "type": "permission_error",
+    "message": "This request needs the agents:write scope.",
+    "retryable": false,
+    "retry_after_ms": 1000,
+    "details": { "error_code": "scope_insufficient" }
+  },
+  "request_id": "req_1Zx4Cv7Bn2Mq5Wr8Ty3Up6Ka"
+}
+```
+
+The `text` family of `/v1/oma` —the API keys, the model cards, `me`…— uses a flat body, optionally with a stable
+`error_code`:
+
+```json
+{ "error": "This request needs the keys:write scope.", "error_code": "scope_insufficient", "request_id": "req_6Yt3Gb8Nk1Pw4Qz7Hc2Lm5Sd" }
+```
+
+- `request_id` is `req_` plus 24 base62 characters. It comes in the body and in the `request-id` and `x-request-id`
+  headers. An incoming `X-Request-Id` that matches `^[A-Za-z0-9_.:-]{8,128}$` is kept; anything else is replaced, not
+  rejected.
+- `error.type` follows the status: `401` is `authentication_error`, `403` is `permission_error`, `404` is
+  `not_found_error`, `413` is `request_too_large`, `429` is `rate_limit_error`, `529` is `overloaded_error`, and the
+  other `4xx` are `invalid_request_error`; the other `5xx` are `api_error`.
+- `retryable` is always there in the `ApiError` envelope. It is `true` for `408`, `429`, `500`, `502`, `503`, `504` and
+  `529`, and `false` for the rest, with two exceptions that also send `x-should-retry: false`: a `504` from the timeout
+  of a write, and a `503` that left an `Idempotency-Key` in "might have applied".
+- `details.error_code` is the stable code of the cause (`scope_insufficient`, `admin_required`, `quota_exhausted`,
+  `spend_limit_reached`, `api_key_rate_limited`…). A client shows an `error.type` or a code it does not know as it
+  comes instead of breaking: the list can grow.
+
+## `PlatformApiError`
+
+The typed resources of `client.platform` (for example `apiKeys`, `usage` and `modelCards`) throw a `PlatformApiError`,
+which reads both envelopes into one shape:
+
+| Field | Type | Holds |
+| --- | --- | --- |
+| `status` | `number` | the HTTP status; `0` when there was no response |
+| `type` | `string` | `permission_error`, `rate_limit_error`, … |
+| `errorCode` | `string \| null` | `details.error_code`, `error_code`, or `null` |
+| `retryable` | `boolean` | whether the call can be retried |
+| `requestId` | `string \| null` | the `request_id` for support, or `null` |
+
+It also carries the human `message`, from `Error`. `retryable` depends on the envelope: in the `ApiError` envelope it is
+the body's `error.retryable === true` and nothing else, so a `5xx` the body marks not retryable stays `false`; in the
+`text` envelope, which has no `retryable`, it is `true` for `429` or `5xx`; and when there was no response at all (a
+connection error or a timeout) it is `true`.
+
+```ts
+import { NouterPlatform, PlatformApiError } from "@nouter/platform";
+
+const client = new NouterPlatform({
+  apiKey: process.env.NOUTER_PLATFORM_API_KEY,
+  baseURL: process.env.NOUTER_PLATFORM_BASE_URL,
+});
+
+try {
+  await client.platform.usage.list({ days: "7" });
+} catch (error) {
+  if (error instanceof PlatformApiError) {
+    console.error(error.status, error.type, error.errorCode, error.retryable, error.requestId);
+    // Send error.requestId to support; retry only when error.retryable is true.
+  }
+  throw error;
+}
+```
+
+## The official `APIError`
+
+The official surfaces —`client.anthropic`, `client.beta` and the raw `client.platform.request`— throw the
+`@anthropic-ai/sdk` error, not `PlatformApiError`. Catch `APIError` there and read its `status`, the body's
+`error.error.type` and its `requestID`; a request that never got a response is an `APIConnectionError`.
+
+## Retrying
+
+A `POST` through `client.platform` is **not** retried: the SDK sets `maxRetries: 0`, because a retried create can mint
+two keys, rotate twice or duplicate a delete. Only run it again on purpose. The official surfaces keep the official
+policy, which honors `Retry-After`. A `429` is `rate_limit_error` and carries `Retry-After` in seconds (and the
+`RateLimit-*` headers); wait that long instead of looping.
+
+## The CLI
+
+The CLI exits `0` on success and `1` on any error. For an API failure it prints the status, the type and the
+`request_id` —`the server answered 403 (permission_error), request req_…`— never the body and never the key. It masks
+the key in `argv` before anything else. A `403` by scope is a `permission_error`; in the `text` family it says which
+scope is missing with `error_code: "scope_insufficient"`, and an admin-only write says `admin_required`.
+
+## Pitfalls
+
+- Keep the `request_id`; it is the only thing support needs, and it is in the body and in the `request-id` header.
+- A `POST` of `client.platform` is not retried; run it again only when you know it is safe.
+- `PlatformApiError` is not what `client.anthropic` or `client.beta` throw; those are the official `APIError`.
+- The CLI prints the status, the type and the `request_id`, never the body and never the key.

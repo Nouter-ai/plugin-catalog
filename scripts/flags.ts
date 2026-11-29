@@ -19,6 +19,7 @@ export const FLAGS: readonly string[] = [
   "lenguaje-visual",
   "link-invitacion",
   "niveles",
+  "nouter-platform-skill",
   "preferencias-avisos",
   "prueba-flags",
   "roles-y-permisos",
