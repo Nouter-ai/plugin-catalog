@@ -65,6 +65,40 @@ Fast belongs to the card and its surfaces. A card without `speeds.fast` answers 
 `405`, the platform normalizes it to a `404` `not_found_error` with `count_tokens is not supported for model X`. There
 is no local estimate; count differently or skip the estimate.
 
+## Message Batches
+
+`MESSAGE_BATCHES_ENABLED` mounts six routes for sending up to 100,000 Messages requests in one call and reading the
+results as JSONL. A batch belongs to a **workspace** key: an organization key gets a `403` `workspace_required` on
+all six. A batch is `in_progress` until it ends; canceling it moves it to `canceling` and then `ended`. It expires 24
+hours after `created_at`, and its results stay downloadable for 29 days, after which the batch is archived.
+
+The body of `POST /v1/messages/batches` is `{ "requests": [{ "custom_id", "params" }] }`, from 1 to 100,000 requests
+and at most 256 MiB. `custom_id` is 1 to 64 characters of `[a-zA-Z0-9_-]`, unique in the batch; `params` is the body
+of `POST /v1/messages` without `stream`. The route parses the body as it arrives and answers `200` with the
+`message_batch` in `in_progress`; it does not queue inside the request. `request_counts` reports everything as
+`processing` until the batch ends, then the real counts.
+
+A request the batch cannot run (`stream: true`, `speed`, `fallbacks`, a missing `max_tokens`) does not reject the
+batch: that request ends `errored` with `invalid_request_error`.
+
+| Method | Path | What it does |
+| --- | --- | --- |
+| `POST` | `/v1/messages/batches` | Create a batch; `200` with the `message_batch` in `in_progress` |
+| `GET` | `/v1/messages/batches` | List the workspace's batches, newest first; `limit` 1 to 1000, cursor `before_id`/`after_id` |
+| `GET` | `/v1/messages/batches/{batchId}` | Read one batch; another workspace's batch is a `404` |
+| `POST` | `/v1/messages/batches/{batchId}/cancel` | Cancel; idempotent while `canceling`, `400` once `ended` |
+| `DELETE` | `/v1/messages/batches/{batchId}` | Delete an `ended` batch; an in-progress one is a `400` |
+| `GET` | `/v1/messages/batches/{batchId}/results` | Download the JSONL; `400` before `ended`, `404` once archived |
+
+The JSONL is one line per request, `{"custom_id": …, "result": …}`, with `result.type` equal to `succeeded`,
+`errored`, `canceled` or `expired`; an `errored` carries the usual `error` envelope. The download is
+`application/x-jsonl` with `Content-Disposition: attachment`. The platform assembles the file after the batch ends, so
+an early download can get a `503` with `Retry-After`: retry then, do not poll faster. `results_url` is set once the
+batch ended and is not archived; it is `null` before that and after the 29-day archive.
+
+There is no `nouter-platform` command for batches yet and no typed client in `@nouter/platform`: call the six routes
+over HTTP. The `message_batch` and the JSONL are in `api/openapi.yaml`.
+
 ## Point Claude Code at the platform
 
 Claude Code appends `/v1/messages` to `ANTHROPIC_BASE_URL` and talks with the Anthropic variables:
