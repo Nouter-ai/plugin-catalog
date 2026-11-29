@@ -38,16 +38,6 @@ export function bumpVersion(v: string, kind: BumpKind = "patch"): string {
 
 export const bumpPatch = (v: string): string => bumpVersion(v, "patch");
 
-// La mayor de dos versiones; si una no parsea, gana la otra. Sin ninguna válida, la que venga como texto.
-export function mayor(a: string | null | undefined, b: string | null | undefined): string | null {
-  const x = parseSemver(a), y = parseSemver(b);
-  if (!x) return b ?? null;
-  if (!y) return a ?? null;
-  if (x.major !== y.major) return x.major > y.major ? a! : b!;
-  if (x.minor !== y.minor) return x.minor > y.minor ? a! : b!;
-  return x.patch >= y.patch ? a! : b!;
-}
-
 export type Files = Record<string, string | Uint8Array>;
 
 // El campo que se sube no cuenta como contenido: se saca del plugin.json antes de hashear, con las claves en el orden
