@@ -15,6 +15,11 @@ jobs:
         with: { node-version: 24 }
       - run: npm test
       - run: node scripts/validate.ts
+      # La versión del plugin tiene que subir cuando cambian sus bytes: si no, Claude Code clava la copia vieja en la VM.
+      # La base es la rama destino en un pull request y el commit anterior en un push a main; sin base se saltea con aviso.
+      - run: node scripts/versions-check.ts
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
       # La revisión de seguridad de lo que toca el cambio. Sin DIRECTORY_SCAN_URL el paso se saltea (sale 0); con el
       # secreto puesto es obligatorio y fail-closed. Un PR de un fork no recibe secretos: con la variable de repositorio
       # DIRECTORY_SCAN_ENABLED en true, que falte la URL o el token es rojo (la revisión la corre un mantenedor), nunca

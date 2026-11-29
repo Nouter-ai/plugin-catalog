@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { checkVersions } from "./versions-check.ts";
 
 const MP = ".claude-plugin/marketplace.json";
@@ -71,4 +72,34 @@ test("sin base no hace nada y no tira", async () => {
   const { code, lines } = await checkVersions({ root: dir, base: undefined });
   assert.equal(code, 0);
   assert.match(lines.join("\n"), /sin base|se saltea/i);
+});
+
+// El cableado del CI (CV4): el paso corre el script después de validate.ts y le pasa la base del PR por el entorno.
+test("el CI corre versions-check.ts después de validate.ts con BASE_SHA", async () => {
+  const ci = await readFile(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
+  assert.match(ci, /node scripts\/validate\.ts/);
+  assert.match(ci, /node scripts\/versions-check\.ts/);
+  assert.match(ci, /BASE_SHA: \$\{\{ github\.event\.pull_request\.base\.sha \|\| github\.event\.before \}\}/);
+  assert.ok(ci.indexOf("versions-check.ts") > ci.indexOf("node scripts/validate.ts"), "va después de validate.ts");
+});
+
+test("el script, corrido como el CI con BASE_SHA en el entorno, da rojo sin bump y verde con bump", async () => {
+  const script = fileURLToPath(new URL("./versions-check.ts", import.meta.url));
+  const correr = (dir: string, base: string): { code: number; salida: string } => {
+    try {
+      return { code: 0, salida: execFileSync(process.execPath, [script], { cwd: dir, env: { ...process.env, BASE_SHA: base }, encoding: "utf8" }) };
+    } catch (e) {
+      const err = e as { status?: number; stdout?: string; stderr?: string };
+      return { code: err.status ?? 1, salida: `${err.stdout ?? ""}${err.stderr ?? ""}` };
+    }
+  };
+  const { dir, base } = await semilla();
+  await escribir(dir, "1.0.0", "hola!\n");
+  commit(dir, "sin bump");
+  const rojo = correr(dir, base);
+  assert.equal(rojo.code, 1);
+  assert.match(rojo.salida, /MAL plugin demo/);
+  await escribir(dir, "1.0.1", "hola!\n");
+  commit(dir, "con bump");
+  assert.equal(correr(dir, base).code, 0);
 });

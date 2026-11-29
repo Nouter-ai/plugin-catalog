@@ -39,7 +39,7 @@ function archivosCambiados(root: string, base: string, name: string): string[] {
 }
 
 export async function checkVersions(o: CheckOptions = {}): Promise<CheckResult> {
-  const root = o.root ?? resolve(fileURLToPath(import.meta.url), "../..");
+  const root = o.root ?? process.cwd();
   const base = (o.base ?? process.env.BASE_SHA ?? "").trim();
   if (!base) return { code: 0, lines: ["versiones: sin base (una corrida local), se saltea el chequeo de que la version suba"] };
 
