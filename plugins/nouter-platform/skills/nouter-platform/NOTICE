@@ -1,0 +1,10 @@
+nouter-platform
+
+This skill is a derivative work of the `claude-api` skill published in
+`anthropics/skills` (https://github.com/anthropics/skills), at path
+`skills/claude-api/`, commit e4bb5d960d87126ff3b3a8af1a104b7db67560ba.
+
+`claude-api` is licensed under the Apache License, Version 2.0; the copy of the
+license in this directory is the one of this repository.
+
+The files in this directory were modified by Nouter for the Nouter platform.

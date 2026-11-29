@@ -210,18 +210,20 @@ test("un plugin de la tabla que el repo de origen no tiene corta la importación
     tables: { plugins: [{ name: "nada", category: "sales", tags: [] }], skills: [] } }), /nada/);
 });
 
-test("el repo sembrado: 17 plugins (15, delivery-salesforce y sor-implementer) y 17 skills sueltas, cada uno con su origen fijado", async () => {
+test("el repo sembrado: 18 plugins (15, delivery-salesforce, sor-implementer y nouter-platform) y 17 skills sueltas, cada uno con su origen fijado", async () => {
   const { buildDirectory } = await import("./directory.ts");
   const { realRoot } = await import("./test-util.ts");
   const idx = await buildDirectory(realRoot, "v1", () => "2026-01-01T00:00:00Z");
-  assert.equal(idx.entries.length, 34);
-  assert.equal(idx.entries.filter((e) => e.type === "plugin").length, 17);
+  assert.equal(idx.entries.length, 35);
+  assert.equal(idx.entries.filter((e) => e.type === "plugin").length, 18);
   assert.equal(idx.entries.filter((e) => e.type === "skill").length, 17);
-  const sembradas = idx.entries.filter((e) => e.source && e.source.repo !== "Nouter-ai/sor");
+  const sembradas = idx.entries.filter((e) => e.source && !e.source.repo.startsWith("Nouter-ai/"));
   assert.equal(sembradas.length, 32);
-  // sor-implementer es de Nouter: su fuente canónica es Nouter-ai/sor, no un upstream sembrado.
-  const sor = idx.entries.find((e) => e.id === "plugin:sor-implementer")!;
-  assert.ok(sor.publisher === "Nouter" && sor.verified && /^[0-9a-f]{40}$/.test(sor.source!.commit));
+  // sor-implementer y nouter-platform son de Nouter: su fuente canónica es un repo de Nouter-ai, no un upstream sembrado.
+  for (const id of ["plugin:sor-implementer", "plugin:nouter-platform"]) {
+    const propio = idx.entries.find((e) => e.id === id)!;
+    assert.ok(propio.publisher === "Nouter" && propio.verified && /^[0-9a-f]{40}$/.test(propio.source!.commit), id);
+  }
   assert.ok(sembradas.every((e) => e.publisher === "Anthropic" && e.verified && /^[0-9a-f]{40}$/.test(e.source!.commit)));
   assert.deepEqual(idx.banner, { skills: "skill:skill-creator", plugins: "plugin:sales" });
   assert.ok(idx.entries.find((e) => e.id === "plugin:sales")!.skills!.length > 0);
