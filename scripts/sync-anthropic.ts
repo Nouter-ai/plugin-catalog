@@ -13,7 +13,7 @@ import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type AnthropicLock, EXCLUDED, type Excluded, importAnthropic, KWP_REPO, leerLock, LOCK_FILE, PLUGINS, type PluginRow,
-  SKILLS, type SkillRow, SKILLS_REPO } from "./import-anthropic.ts";
+  SKILLS, type SkillRow, SKILLS_REPO, type VersionBump } from "./import-anthropic.ts";
 import { licenseOf } from "./marketplace.ts";
 
 const ROOT = resolve(fileURLToPath(import.meta.url), "../..");
@@ -177,7 +177,10 @@ export async function syncAnthropic(o: SyncOptions): Promise<number> {
     const mapaAntes = await leer(join(out, ".claude-plugin/marketplace.json"));
     const itemsAntes = await leer(join(out, ".nouter/directory.json"));
 
-    const importados = await importAnthropic({ kwp: fx.kwp, skills: fx.skills, out, commits: nuevo, tables, excluded });
+    // Las versiones anteriores salen del marketplace que el importador abre; acá se recogen los bumps que escribió para
+    // que el informe diga si el salto lo pidió el upstream o nuestro contenido.
+    const bumps: VersionBump[] = [];
+    const importados = await importAnthropic({ kwp: fx.kwp, skills: fx.skills, out, commits: nuevo, tables, excluded, bumps });
 
     const despues = await carpetas();
     const mapaDespues = await leer(join(out, ".claude-plugin/marketplace.json"));
@@ -210,7 +213,9 @@ export async function syncAnthropic(o: SyncOptions): Promise<number> {
       if (antes.get(`plugins/${row.name}`) === despues.get(`plugins/${row.name}`)) continue;
       const de = parse(mapaAntes).plugins?.find((p) => p.name === row.name)?.version;
       const a = parse(mapaDespues).plugins?.find((p) => p.name === row.name)?.version;
-      cambios.push(`- plugin ${row.name}${de && a && de !== a ? `: ${de} → ${a}` : ""}`);
+      const bump = bumps.find((b) => b.name === row.name);
+      const porque = bump ? ` (${bump.reason === "upstream" ? "upstream" : "contenido nuestro"})` : "";
+      cambios.push(`- plugin ${row.name}${de && a && de !== a ? `: ${de} → ${a}${porque}` : ""}`);
       const antesMcp = mcpAntes.get(row.name) ?? {};
       const despuesMcp = await servidores(join(out, "plugins", row.name));
       for (const [servidor, url] of Object.entries(despuesMcp)) {

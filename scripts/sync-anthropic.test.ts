@@ -160,3 +160,28 @@ test("lo nuevo del upstream se informa y no se copia; lo partner-built y lo de f
   assert.ok(!/tavily/.test(texto), "una fuente externa no se informa");
   assert.match(texto, /se queda/);
 });
+
+// CV5: el informe dice de dónde salió el bump, y un upstream que solo sube la versión no duplica el patch.
+test("un cambio de contenido sin bump del upstream sube un patch y el informe dice que es nuestro", async () => {
+  const { out, sync, reporte } = await armado(async (fx) => {
+    await mkdir(join(fx.kwp, "sales/skills/new"), { recursive: true });
+    await writeFile(join(fx.kwp, "sales/skills/new/SKILL.md"), "---\nname: new\ndescription: New.\n---\n");
+  });
+  assert.equal(await sync(), 0);
+  const m = JSON.parse(await readFile(join(out, ".claude-plugin/marketplace.json"), "utf8"));
+  assert.equal(m.plugins.find((p: any) => p.name === "sales").version, "1.0.1");
+  assert.match(await reporte(), /plugin sales: 1\.0\.0 → 1\.0\.1 \(contenido nuestro\)/);
+});
+
+test("un upstream que solo sube la versión toma la suya, sin sumar un patch", async () => {
+  const { out, sync, reporte } = await armado(async (fx) => {
+    await writeFile(join(fx.kwp, "sales/.claude-plugin/plugin.json"),
+      JSON.stringify({ name: "sales", version: "1.1.0", description: "The sales plugin." }));
+  });
+  assert.equal(await sync(), 0);
+  const m = JSON.parse(await readFile(join(out, ".claude-plugin/marketplace.json"), "utf8"));
+  assert.equal(m.plugins.find((p: any) => p.name === "sales").version, "1.1.0", "no es 1.0.1");
+  const texto = await reporte();
+  assert.match(texto, /plugin sales: 1\.0\.0 → 1\.1\.0 \(upstream\)/);
+  assert.ok(!/1\.1\.1/.test(texto));
+});
