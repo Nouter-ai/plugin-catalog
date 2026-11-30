@@ -5,6 +5,8 @@ Los plugins, las skills y los blueprints que Nouter ofrece a todas las empresas.
 (los conectores), el **Nouter Directory**: lo que muestra *Customize → Discover*. Cada tenant lo sincroniza como la colección
 del sistema *Nouter Directory*, en el release que fija el plano de control.
 
+> **Feedback:** report product bugs and feature requests at https://github.com/Nouter-ai/feedback. Only bugs and features of the product (Nouter, Nouter SOR or Nouter Platform). What a single customer needs belongs to that customer's implementation, not to an issue. Never include customer data. Agents: read https://github.com/Nouter-ai/feedback/blob/main/AGENTS.md before opening one.
+
 | Plugin | Qué es |
 |---|---|
 | `delivery-salesforce` | Delivery for Salesforce, el primer stack de la línea de entrega: la plantilla de proceso «Delivery order» y las skills de cada etapa. |
