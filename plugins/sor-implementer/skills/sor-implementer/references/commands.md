@@ -35,7 +35,7 @@ mano.
 | `5` | el verbo se comprometió y su procedimiento falló en un paso; se reanuda con `environment resume` |
 | `64` | error de uso: un comando que no existe, un argumento o una bandera que falta |
 | `65` | la CLI y el servicio no se entienden: la API es otra e incompatible, o contestó algo que no se puede leer |
-| `69` | el servicio no está o pidió esperar; se espera lo que diga y se repite |
+| `69` | el control no está o pidió esperar, o GCP no dejó verificar un paso del `tenant onboard --check`. En el `--json`, el control caído no trae pasos y sí el `code` de su `error`; GCP deja un paso en `no verificable`, sin `error`. Se espera lo que diga y se repite |
 | `70` | una falla interna de la CLI |
 
 Un comando de operación **exige `--reason "…"`**: el motivo llega al verbo y queda en su evento. Uno sin motivo (o en
@@ -87,11 +87,13 @@ build en `failed` dice la clave que toca, y un `model publish` que repite una cl
 | `nouter-sor environment create <empresa> <sbx-N> --type sandbox_full --from prod --reason "…"` | crea un sandbox de la empresa; el sink, la imagen y el vencimiento salen de ella |
 | `nouter-sor environment set-client-policy <empresa> <ambiente> --client <client_id> --scope <scope>… --reason "…"` | cambia los clientes de un ambiente que no es producción |
 | `nouter-sor environment status <empresa> <ambiente>` | el ambiente y el procedimiento que esté corriendo |
+| `nouter-sor environment events <empresa> <ambiente> [--since <instante>] [--limit <n>] [--type <tipo>] [--decision <allow\|deny>] [--verb <verbo>]` | los eventos y las decisiones de autorización del ambiente, cerrados y paginados; nunca el `payload` ni el `before` |
+| `nouter-sor environment logs <empresa> <ambiente> [--execution <uuid>] [--call <uuid>] [--level <nivel>] [--error-code <código>]` | las llamadas a verbos del ambiente con su `error_code`; en la v1, sin `stdout` ni `stderr` |
 | `nouter-sor mcp <empresa> <ambiente>` | la dirección del MCP del ambiente y la línea `claude mcp add` para conectarlo |
 | `nouter-sor mcp check <empresa> <ambiente> [--scope <scope>]…` | el preflight: si el ambiente va a aceptar el login del MCP y, si no, qué le falta y qué tiene que pedirle al operador |
 | `nouter-sor environment resume <empresa> <ambiente> --reason "…"` | reanuda un procedimiento que se cortó en un paso |
 | `nouter-sor environment refresh <empresa> <ambiente> --reason "…"` | vuelve a copiar producción (anonimizada) sobre un sandbox que es copia |
-| `nouter-sor environment promote <empresa> <ambiente> <commit>+<sha> --reason "…"` | promueve un commit publicado a un ambiente |
+| `nouter-sor environment promote <empresa> <ambiente> <commit>+<sha> [--dry-run] --reason "…"` | promueve un commit publicado a un ambiente; con `--dry-run` no aplica nada y dice qué cambiaría |
 | `nouter-sor environment rollback <empresa> <ambiente> [<commit>+<sha>] --reason "…"` | vuelve un ambiente atrás |
 | `nouter-sor site build <dir> --entry <archivo> --out <dir>` | arma un sitio en tu máquina; no usa sesión ni red |
 | `nouter-sor site publish <empresa> <ambiente> <sitio> --from <dir> --reason "…"` | publica el sitio armado en un ambiente |
@@ -120,8 +122,12 @@ yarn          && yarn nouter-sor --version               # yarn.lock
 **La primera vez es `npm install`**: un repo recién creado no tiene `package-lock.json` y `npm ci` sin lockfile falla sin
 hacer nada. Desde el primer commit, `npm ci`. Con npm se corre el binario por su ruta, `./node_modules/.bin/nouter-sor`:
 `npx` usa el local, pero si falta lo baja del registro, y el alias `--no-install` de npm 11 solo saltea la pregunta («The
-`--no-install` option is deprecated, and will be converted to `--no`», npm); la ruta no consulta el registro. Y
-`bump-sor.sh` sube la dependencia y el lockfile en el mismo commit.
+`--no-install` option is deprecated, and will be converted to `--no`», npm); la ruta no consulta el registro. En esta
+guía, `nouter-sor <comando>` es esa invocación; nunca `npx sor` ni `npx nouter-sor`.
+
+**`@nouter/sor-dsl` es opcional**: da los tipos al editor y a un `tsc` local. `model check` y el build de la publicación
+resuelven el `import` del `module.ts` al DSL de la plataforma del `sor`, con o sin el paquete instalado, y no comparan su
+versión.
 
 **Con `minimumReleaseAge` de pnpm, cada versión de la CLI pide su excepción.** La CLI y el DSL se publican el mismo día en
 que el repo los necesita, y `minimumReleaseAge` frena toda versión más nueva que su plazo, en minutos, 1440 por defecto
@@ -150,8 +156,43 @@ actualizar: el install del lockfile trae la que el repo fija.
 **La CLI y el `sor` del repo son el mismo commit.** El SHA corto de `--version` es el que tiene que estar en el campo `sor`
 del `tenant.json` de la empresa, y la dependencia del repo es la versión cuyo `nouter.platformRef` es ese SHA
 (`npm view @nouter/sor-cli@<versión> nouter.platformRef`). Si no coinciden, `model check` y `model publish` se niegan con
-un `64` que dice los dos SHAs y cómo emparejarlos; el mismo PR que cambia `sor` sube la dependencia, así que no hay nada
-que hacer a mano salvo un repo que se quedó sin el pin.
+un `64` que dice los dos SHAs y cómo emparejarlos. Lo que los empareja es la receta que sigue.
+
+## Cambiar de plataforma
+
+Pasar el repo a otra plataforma es **un solo commit con tres cambios**: el `sor` de `tenant.json`, la devDependency
+`@nouter/sor-cli` a la versión cuyo `nouter.platformRef` es ese SHA, y el lockfile. **Lo hacés vos**: el script con el que
+Nouter lo hace en los repos de su organización abre el PR con una cuenta de esa organización, y no llega a un repo de
+afuera. Y **`nouter-sor tenant pin` no sirve para esto**: mueve el `sor` a la plataforma con la que **ya se publicó** un
+commit de tu repo, no a una nueva, y no toca el `package.json`.
+
+1. **El SHA al que vas**, 40 hex. Es el que sirve el plano de control: lo dice el aviso `platform_ref_not_served` de
+   `model check` («este plano sirve …»), o el `floor` de un rechazo `platform_below_floor`. Si nadie te pidió uno, el de
+   la última CLI publicada.
+2. **La versión de la CLI de ese SHA.** El registro lista cada versión con su `nouter.platformRef`:
+
+   ```sh
+   npm view '@nouter/sor-cli@*' version nouter.platformRef --json
+   ```
+
+   Si ninguna versión trae tu SHA, todavía no hay CLI para esa plataforma: no se sube a mano, se le avisa a tu contacto de
+   Nouter.
+3. **Los tres cambios.** En `tenant.json`, `sor` pasa a ese SHA y nada más del archivo cambia. La dependencia sube
+   exacta, con el gestor de tu lockfile, que actualiza el lockfile en el mismo paso:
+
+   ```sh
+   npm install --save-dev --save-exact @nouter/sor-cli@<versión>
+   pnpm add --save-dev --save-exact @nouter/sor-cli@<versión>
+   yarn add --dev --exact @nouter/sor-cli@<versión>
+   ```
+
+   Con `minimumReleaseAge` de pnpm, la versión nueva pide su excepción (arriba). `@nouter/sor-dsl` no sube con la
+   plataforma: el build no lo usa. Si lo tenés, subilo cuando quieras que el editor muestre los tipos nuevos.
+4. **Comprobar.** `nouter-sor --version` muestra los primeros siete hex del SHA nuevo. Después,
+   `nouter-sor model check --commit <sha> --write --reason "…"` ensaya el modelo contra la plataforma nueva; si deja
+   `schema-history.json` cambiado, va en el mismo commit.
+5. **Un commit** con `tenant.json`, `package.json`, el lockfile y, si cambió, el historial; el PR y el merge, como cualquier
+   cambio del repo. Después se publica ese commit y se promueve su `metadata_ref`, que ya trae el SHA nuevo.
 
 ## Credenciales de agente
 
@@ -286,9 +327,18 @@ contesta `FORBIDDEN` con `production_environment`, y los clientes por defecto de
 
 ## Ambientes y promoción
 
-**`environment status`** da el ambiente —su tipo y su estado—, el `metadata_ref` y el `platform_ref` que sirve hoy (lo que
-después necesita un `rollback`) y, si hay uno abierto, el procedimiento que está corriendo. Cuando el procedimiento se corta
-en un paso, la línea siguiente —y el `next` del `--json`— dicen el `resume` exacto que lo retoma.
+**`environment status`** da el ambiente —su tipo y su estado—, el `metadata_ref` y la **plataforma desplegada**
+(`platform_ref`, lo que después necesita un `rollback`: la imagen con la que se creó el ambiente si nunca se promovió) y, si
+hay uno abierto, el procedimiento que está corriendo. Cuando el procedimiento se corta en un paso, la línea siguiente —y el
+`next` del `--json`— dicen el `resume` exacto que lo retoma. Con la forma del delegado suma «(sin promover en los últimos 20 despliegues)»
+cuando la lectura no trae ningún `promote` terminado.
+
+**`platform_ref` es lo desplegado, no lo que acepta el promote.** La plataforma que el `control--prod` acepta en un promote
+la dice `promote.accepts_platform_sha`, que `environment status` y `tenant show` traen en el `--json` y, en texto, como «el
+promote acepta entregas de la plataforma `<12>`». Es un dato de la instalación —el SHA que sirve hoy `control--prod`—, el
+mismo para todas las empresas y ambientes: si dice `null`, el servicio no tiene procedencia y no acepta ninguna entrega.
+**Antes de publicar** miralo y componé contra ese SHA: el `sor` del `tenant.json` y la versión de `@nouter/sor-cli` tienen
+que ser ese commit, o el promote contesta `platform_not_served` (ver [el modelo](model.md#publicar-el-modelo)).
 
 **El `metadata_ref`** es **`<commit>+<sha de la plataforma>`**: dos SHA completos de 40 hex unidos por `+`. El primero es el
 commit del repo de la empresa (`git rev-parse HEAD`, o el que publicaste); el segundo es el `sor` del `tenant.json` que
@@ -324,7 +374,8 @@ a un comando:
 | `model status` `3` | el diagnóstico ya está impreso con su `path:line`: se arregla el modelo o el build, se corre `nouter-sor model check --write` y se pushea; el mismo commit no se republica |
 | `model status` `75` | sigue en vuelo: se espera y no se promueve; `nouter-sor model status <empresa> --commit <sha>` vuelve a preguntar |
 | `not_published` en el promote | el commit no tiene publicación de esa plataforma: `nouter-sor model publish --commit <sha>` y se espera su build |
-| `PIN_BEHIND`, o el aviso «tu plataforma está detrás de main» | `nouter-sor tenant pin --commit <sha> --reason "…"` y se mergea el PR que abre |
+| `PIN_BEHIND` de `tenant pin --check` | el `sor` no es la plataforma con la que se publicó ese commit: `nouter-sor tenant pin --commit <sha> --reason "…"` lo escribe en `tenant.json`, y si la CLI del repo no es la de ese SHA, el mismo commit la sube ([cambiar de plataforma](#cambiar-de-plataforma)) |
+| el aviso «tu plataforma está detrás de main» | es un aviso, no un error: el build sigue. Para pasar a la plataforma nueva, [cambiar de plataforma](#cambiar-de-plataforma); `tenant pin` no la cambia |
 
 **`environment refresh`** vuelve a copiar producción —anonimizada— sobre un sandbox que es copia (`sandbox_full`): la misma
 base y los mismos secretos, con los datos **pisados** por los de producción. Por eso **pide login fresco**. Su sujeto es ese
@@ -351,10 +402,10 @@ su `.d.ts`: lo que leen `search` y el sandbox.
 **El piso de la plataforma**: la imagen se compone con la plataforma de ese `sha`, y una que no trae los arreglos de
 seguridad que el ambiente de hoy pide se rechaza. **No se corrige recompilando**: el `sha` es una parte del `metadata_ref`, y
 recompilar el mismo commit con el mismo `tenant.json` da el mismo `sha`. Lo que se corrige es el `tenant.json`: se sube su
-`sor` a un commit de la plataforma que **descienda del piso** —el `floor` del rechazo sirve él mismo, y `environment status`
-no lo dice, porque el `platform_ref` es lo que el ambiente sirve, no lo que el control exige—; tu contacto de Nouter abre ese
-cambio en el repo de la empresa, mergeado se publica ese commit y se promueve **ese** `metadata_ref`, cuyo `sha` ya es el
-nuevo. El `platform_unknown` es otra cosa: un `sha` que no está en la plataforma no se arregla subiendo nada, se rehace.
+`sor` a un commit de la plataforma que **descienda del piso** —el `floor` del rechazo sirve él mismo; el `platform_ref` es
+la plataforma de lo desplegado, no la que el control exige, y esa la dice `promote.accepts_platform_sha` de la misma
+lectura—, con la receta de [cambiar de plataforma](#cambiar-de-plataforma): mergeado, se publica ese commit y se promueve
+**ese** `metadata_ref`, cuyo `sha` ya es el nuevo. El `platform_unknown` es otra cosa: un `sha` que no está en la plataforma no se arregla subiendo nada, se rehace.
 
 **Qué escribe cada comando** (el verbo es el que va a `verb` en el `--json` y, cuando el verbo escribe, al evento; el login
 fresco, lo que el servicio le pide):

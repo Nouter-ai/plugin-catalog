@@ -39,6 +39,7 @@ es tu login.
 | escribir el modelo: el mapeo, los `ext_`, los roles y la publicación | [el modelo](references/model.md) |
 | configurar el LMS: el corte, el orden y lo que todavía no | [el LMS](references/lms.md) |
 | declarar y publicar un sitio | [el sitio](references/sites.md) |
+| montar una demo sintética y transferírsela a un cliente | [las demos](references/demos.md) |
 
 ## 1. Instalar la CLI
 
@@ -56,9 +57,15 @@ yarn          && yarn nouter-sor --version               # yarn.lock
 **La primera vez es `npm install`**: un repo recién creado no tiene `package-lock.json`, y `npm ci` sin lockfile falla sin
 hacer nada. Desde el primer commit, `npm ci`. Con npm se corre el binario por su ruta, `./node_modules/.bin/nouter-sor`:
 `npx` usa el local, pero si falta lo baja del registro, y el alias `--no-install` de npm 11 solo saltea la pregunta («The
-`--no-install` option is deprecated, and will be converted to `--no`», npm); la ruta no consulta el registro. Y
-`bump-sor.sh` sube la dependencia y el lockfile en el mismo commit: después de un bump, `npm ci` trae la versión nueva sin
-más.
+`--no-install` option is deprecated, and will be converted to `--no`», npm); la ruta no consulta el registro.
+
+**En esta guía, `nouter-sor <comando>` es esa invocación**: `./node_modules/.bin/nouter-sor`, `pnpm exec nouter-sor` o
+`yarn nouter-sor`, según el lockfile. El binario se llama `nouter-sor`; nunca `npx sor` ni `npx nouter-sor`, que bajan del
+registro lo que no encuentran en el repo.
+
+**`@nouter/sor-dsl` es opcional.** Da los tipos del DSL al editor y a un `tsc` local, nada más: `model check` y el build de
+la publicación resuelven el `import` del `module.ts` al DSL de la plataforma del `sor`, con o sin el paquete instalado. Si
+el modelo te compila sin él, no hace falta.
 
 Es lo que recomiendan Wrangler («installing Wrangler locally in your project (rather than globally)», Cloudflare) y
 Prisma: la herramienta viaja con el proyecto, dos repos de plataformas distintas no se pelean por un binario global, y la
@@ -75,8 +82,10 @@ nouter-sor <versión> (API <versión de la API>, <7 hex del commit>)
 Ese SHA —completo, 40 hex— es el del campo `sor` del `tenant.json`, y es el `nouter.platformRef` de la versión que tenés
 fijada: `npm view @nouter/sor-cli@<versión> nouter.platformRef` lo dice para una versión, y `npm view @nouter/sor-cli
 nouter.platformRef` para la última. La relación va en las dos direcciones: **cuando el repo sube de versión de la
-plataforma, `sor` en `tenant.json` pasa a ser el `platformRef` de esa versión**, y el mismo PR sube la dependencia. No
-hace falta compararlos a mano: si no coinciden, `model check` y `model publish` se niegan con un `64` que dice los dos y
+plataforma, `sor` en `tenant.json` pasa a ser el `platformRef` de esa versión**, y el mismo commit sube la dependencia: la
+receta es [cambiar de plataforma](references/commands.md#cambiar-de-plataforma), y la corrés vos. `nouter-sor tenant pin`
+no sirve para eso: mueve el `sor` a la plataforma con la que ya se publicó un commit de tu repo. No hace falta compararlos
+a mano: si no coinciden, `model check` y `model publish` se niegan con un `64` que dice los dos y
 el comando que los empareja. El paquete sale de npm público y no se configura: no hay archivo de credenciales ni clave
 que copiar.
 
@@ -242,4 +251,14 @@ sesión que se deja vencer sin `logout` deja el consentimiento en WorkOS, y el l
 | Una credencial de GCP, una clave de servicio, un token de Nouter | nunca: se usa tu login |
 
 Un comando que no es del delegado no existe para la CLI: sale `64` con «no es un comando» y la lista de los que sí. Si la
-guía te manda a uno, es un error de la guía: avisá.
+guía te manda a uno, es un error de la guía: reportalo en el canal de feedback (abajo).
+
+## Reportar un problema
+
+Un error del producto o un pedido de una función se reporta en el canal público de feedback, no en el repo del SOR ni en el de
+la empresa:
+
+> **Feedback:** report product bugs and feature requests at https://github.com/Nouter-ai/feedback. Only bugs and features of the product (Nouter, Nouter SOR or Nouter Platform). What a single customer needs belongs to that customer's implementation, not to an issue. Never include customer data. Agents: read https://github.com/Nouter-ai/feedback/blob/main/AGENTS.md before opening one.
+
+Lo que es de tu cuenta (el alta, la delegación, un ambiente o el sitio) sigue siendo de tu contacto de Nouter: la tabla de
+arriba.
