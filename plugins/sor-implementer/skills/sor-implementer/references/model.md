@@ -15,11 +15,12 @@ genérico. Es el centro del trabajo: el CRM y el LMS se configuran con datos, y 
 **La carpeta de la extensión lleva esos dos archivos y nada más**: el build de publicación se niega si encuentra otro, un
 symlink, o si falta alguno. Lo demás del repo —el `README`, el `model-change.json`, lo que quieras— no viaja al build.
 
-`sor` lo fija la plataforma cuando sube a la empresa una versión nueva; no se cambia a mano salvo el caso del piso, que está
-en [los comandos](commands.md#el-piso-de-la-plataforma). Los `import` del `module.ts` son del paquete publicado
+`sor` cambia cuando el repo pasa a otra plataforma, y nunca solo: el mismo commit sube la CLI a la versión de ese SHA
+([cambiar de plataforma](commands.md#cambiar-de-plataforma)). Los `import` del `module.ts` son del paquete publicado
 `@nouter/sor-dsl`, no una ruta del repo de la plataforma: el build lo resuelve al DSL de la plataforma en el `sor` de tu
 `tenant.json`, así que el `.d.ts` del paquete es la superficie contra la que escribís, y la implementación no viaja a tu
-repo.
+repo. **Tenerlo instalado es opcional**: le da los tipos al editor y a un `tsc` local, y `model check` y la publicación
+compilan igual sin él.
 
 ### El `tenant.json` y el `module.ts`, mínimos
 
@@ -168,13 +169,25 @@ directorio actual. El ensayo no pide un login fresco, pero sí sesión (`login`)
   recalcular (el `module.ts` no carga, por
   ejemplo), queda la línea genérica de que el modelo no compuso. **El `4` también es el de una sesión vencida o
   ausente** (el mismo número, a propósito): el mensaje —y el `record.verdict` del `--json`— dicen cuál de los dos.
+- **Cuando el modelo no compone, la respuesta trae además `record.log_tail`** (en texto, bajo «log de la composición (cola
+  redactada)»): la cola del log del paso compose, hasta 40 líneas u 8 KiB, con los secretos con forma conocida, las
+  credenciales de una URL y los paths absolutos del worker tapados o vueltos relativos. Es para no depender de un log del
+  build que no podés leer. Es best-effort: lo que la composición imprimió con una forma que el redactor no reconoce pasa
+  tal cual, así que no pegues la cola en un lugar público sin mirarla. Si el campo no viene, el ensayo no dejó cola —falló
+  antes de componer, o el build no arrancó— y no hay nada más que leer.
+- **`accepted` no es el veredicto** (es el campo `record.accepted` del `--json`): dice si *este* ensayo guardó un
+  historial emitido nuevo como el aceptado de la empresa. Con `ok`, la primera vez o después de un cambio de la
+  declaración sale `true`; si el repo ya trae exactamente lo que estaba aceptado, sale `false` **y no hay nada que
+  guardar**: el repo está bien. **El publish no depende de este campo**: usa el último historial aceptado, sea el que
+  guardó este ensayo o el que ya estaba.
 - **Con `3` y `--write`**, el historial emitido por la plataforma queda en `modules/ext/schema-history.json` del repo: es lo
   que se commitea. El remedio depende del veredicto: con `history_stale`, `--write` repone el historial; con
   `HISTORY_DRIFT`, el historial commiteado se editó y se repone sobre la base correcta (`--write` no lo escribe); con
   `breaking` o `invalid`, se corrige la declaración.
 - **Se niega con `64` si el `sor` del `tenant.json` no es el SHA con el que se construyó la CLI**: los dos tienen que ser el
   mismo commit. La CLI del repo la fija su `package.json` (ver [los comandos](commands.md#instalar)): cuando el repo cambia
-  de `sor`, el mismo PR sube la dependencia a la versión cuyo `nouter.platformRef` es ese SHA, y el install la trae.
+  de `sor`, el mismo commit sube la dependencia a la versión cuyo `nouter.platformRef` es ese SHA
+  ([cambiar de plataforma](commands.md#cambiar-de-plataforma)).
 - **Se commitean los dos archivos juntos**, `module.ts` y `schema-history.json`, en el mismo commit. El build compara el
   historial con el que compone: uno que no coincide lo frena.
 - **El historial no se formatea.** `schema-history.json` no sale con el formato de Prettier, y el build lo compara tal
@@ -192,6 +205,14 @@ nouter-sor model publish --commit <sha> --reason "…"
 Se publica **un commit**, no un árbol sin commitear: la imagen y la marca se identifican por ese SHA. Con `--dir <ruta>` si
 el repo no es el directorio actual, y con `--dry-run` para ver el archivo y su digest **sin subir nada**. **No pide login
 fresco**, porque no es destructivo y tiene que poder correr desde una integración.
+
+**Antes de publicar, mirá qué plataforma acepta el promote.** `nouter-sor environment status <empresa> <ambiente>` (o
+`nouter-sor tenant show <empresa>`) trae `promote.accepts_platform_sha` —en texto, «el promote acepta entregas de la
+plataforma `<12>`»—: el SHA que sirve hoy `control--prod`, el mismo para toda la instalación. Componé contra ese commit (el
+`sor` del `tenant.json` y la versión de `@nouter/sor-cli`): una release con otro SHA se publica igual, pero el promote la
+rechaza con `platform_not_served`. Si el valor es `null`, el servicio no tiene procedencia y ninguna promoción pasa: avisá a
+tu contacto de Nouter. **`platform_ref` del ambiente no es eso**: es la plataforma de lo que el ambiente tiene desplegado
+—la imagen con la que se creó, si nunca se promovió—, no la que el promote acepta. Ver [los comandos](commands.md#ambientes-y-promoción).
 
 Lo que pasa después:
 

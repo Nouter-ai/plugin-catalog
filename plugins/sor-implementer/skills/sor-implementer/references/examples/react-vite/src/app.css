@@ -1,0 +1,17 @@
+:root {
+  font-family: system-ui, sans-serif;
+}
+
+body {
+  margin: 0;
+}
+
+main {
+  background: #fafafa;
+}
+
+.logo {
+  width: 32px;
+  height: 32px;
+  background: url("./logo.svg") center / contain no-repeat;
+}
