@@ -21,6 +21,11 @@ Esto es lo que se puede modelar y configurar; el resto está diseñado y todaví
 
 ## El orden de la primera semana
 
+0. **La coordinación de learning**, antes que nada y antes de que L5-1b cambie las policies: el **rol de negocio**
+   `learning_coordination` con sus coordinadores adentro. Hasta que exista, la coordinación solo alcanza las sesiones que dicta
+   —`GET /v1/whoami` lo dice con `LEARNING_COORDINATION_MISSING` o `LEARNING_COORDINATION_NOT_MEMBER`—, y la receta completa
+   (el grupo, los miembros y `core.business_role.create`) está en `docs/operacion-infraestructura.md`, «La coordinación de
+   learning (L5-1)». Verificá con `/v1/whoami` que no queda aviso antes de pasar al resto.
 1. **La escala y los niveles**, si la empresa evalúa por competencias. Sin eso, el resto no la necesita.
 2. **Los cursos y una versión de cada uno**: el catálogo. Una versión nace en `draft`, pasa a `in_review` y de ahí a
    `published`, y una vez publicada queda congelada: cambiarla es **una versión nueva**, no una edición. Publicar la corre

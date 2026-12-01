@@ -39,6 +39,7 @@ es tu login.
 | escribir el modelo: el mapeo, los `ext_`, los roles y la publicación | [el modelo](references/model.md) |
 | configurar el LMS: el corte, el orden y lo que todavía no | [el LMS](references/lms.md) |
 | declarar y publicar un sitio | [el sitio](references/sites.md) |
+| montar una demo sintética y transferírsela a un cliente | [las demos](references/demos.md) |
 
 ## 1. Instalar la CLI
 
@@ -56,9 +57,15 @@ yarn          && yarn nouter-sor --version               # yarn.lock
 **La primera vez es `npm install`**: un repo recién creado no tiene `package-lock.json`, y `npm ci` sin lockfile falla sin
 hacer nada. Desde el primer commit, `npm ci`. Con npm se corre el binario por su ruta, `./node_modules/.bin/nouter-sor`:
 `npx` usa el local, pero si falta lo baja del registro, y el alias `--no-install` de npm 11 solo saltea la pregunta («The
-`--no-install` option is deprecated, and will be converted to `--no`», npm); la ruta no consulta el registro. Y
-`bump-sor.sh` sube la dependencia y el lockfile en el mismo commit: después de un bump, `npm ci` trae la versión nueva sin
-más.
+`--no-install` option is deprecated, and will be converted to `--no`», npm); la ruta no consulta el registro.
+
+**En esta guía, `nouter-sor <comando>` es esa invocación**: `./node_modules/.bin/nouter-sor`, `pnpm exec nouter-sor` o
+`yarn nouter-sor`, según el lockfile. El binario se llama `nouter-sor`; nunca `npx sor` ni `npx nouter-sor`, que bajan del
+registro lo que no encuentran en el repo.
+
+**`@nouter/sor-dsl` es opcional.** Da los tipos del DSL al editor y a un `tsc` local, nada más: `model check` y el build de
+la publicación resuelven el `import` del `module.ts` al DSL de la plataforma del `sor`, con o sin el paquete instalado. Si
+el modelo te compila sin él, no hace falta.
 
 Es lo que recomiendan Wrangler («installing Wrangler locally in your project (rather than globally)», Cloudflare) y
 Prisma: la herramienta viaja con el proyecto, dos repos de plataformas distintas no se pelean por un binario global, y la
@@ -75,8 +82,10 @@ nouter-sor <versión> (API <versión de la API>, <7 hex del commit>)
 Ese SHA —completo, 40 hex— es el del campo `sor` del `tenant.json`, y es el `nouter.platformRef` de la versión que tenés
 fijada: `npm view @nouter/sor-cli@<versión> nouter.platformRef` lo dice para una versión, y `npm view @nouter/sor-cli
 nouter.platformRef` para la última. La relación va en las dos direcciones: **cuando el repo sube de versión de la
-plataforma, `sor` en `tenant.json` pasa a ser el `platformRef` de esa versión**, y el mismo PR sube la dependencia. No
-hace falta compararlos a mano: si no coinciden, `model check` y `model publish` se niegan con un `64` que dice los dos y
+plataforma, `sor` en `tenant.json` pasa a ser el `platformRef` de esa versión**, y el mismo commit sube la dependencia: la
+receta es [cambiar de plataforma](references/commands.md#cambiar-de-plataforma), y la corrés vos. `nouter-sor tenant pin`
+no sirve para eso: mueve el `sor` a la plataforma con la que ya se publicó un commit de tu repo. No hace falta compararlos
+a mano: si no coinciden, `model check` y `model publish` se niegan con un `64` que dice los dos y
 el comando que los empareja. El paquete sale de npm público y no se configura: no hay archivo de credenciales ni clave
 que copiar.
 
@@ -87,18 +96,20 @@ nouter-sor login --api <la URL del servicio>
 ```
 
 El servicio sale de `--api`; si no lo pasás, de la variable `SOR_API`; si tampoco, del que quedó en la sesión y, al final,
-de producción. La URL del servicio de cada instalación (la de prueba y la de producción) te la da tu contacto de Nouter.
+de producción. **`login` no mira la sesión**: sin `--api` ni `SOR_API`, va a producción. La URL del servicio de cada instalación (la de prueba y la de producción) te la da tu contacto de Nouter.
 
 **Mientras tu acceso esté en la instalación de prueba, `SOR_API` es obligatorio.** Sin él, la CLI va a la de producción,
-donde el login de delegados todavía no está habilitado: el `login` no te va a dejar entrar, o te va a fallar el primer
-comando con un error que no habla de esto. La forma segura es exportarlo una vez por terminal:
+donde el login de delegados todavía no está habilitado: el `login` sale `64` y te dice que entres a la de prueba con
+`--api`. La forma segura es exportarlo una vez por terminal:
 
 ```sh
 export SOR_API=<la URL del servicio de prueba>
 ```
 
-Si la terminal no tiene navegador (una VM, un SSH, Claude Code), el login va en **dos pasos**: el primero abre el link en
-la máquina donde sí lo tenés y no espera nada; el segundo recibe de vuelta la dirección a la que te llevó el navegador:
+Si la terminal no tiene navegador (una VM, un SSH, Claude Code), el login va en **dos pasos**: el primero imprime el link
+para abrirlo en la máquina donde sí tenés navegador, y termina sin esperar nada; el segundo recibe de vuelta la dirección a
+la que te llevó el navegador. **Ninguno de los dos pide una terminal interactiva**, así que los puede correr el agente: corre
+el primero, le muestra el link a la persona, ella entra y le devuelve la dirección, y el agente corre el segundo.
 
 ```sh
 nouter-sor login --paste --api <la URL del servicio>
@@ -107,10 +118,11 @@ nouter-sor login --paste --api <la URL del servicio>
 nouter-sor login --paste 'http://127.0.0.1:53682/callback?code=…&state=…' --api <la URL del servicio>
 ```
 
-**La sesión dura 12 h desde el login o 2 h sin uso, lo primero que pase**, y se corta con `logout`. Lo que **concede
-acceso** —emitir una credencial, refrescar, promover, hacer rollback, reanudar un procedimiento— pide además un **login de
-los últimos 10 minutos**: si el servicio contesta que no es fresco, se vuelve a entrar y se repite. **Publicar el modelo no
-lo pide**: no es destructivo y tiene que poder correr desde una integración.
+**La sesión dura 12 h desde el login o 2 h sin uso, lo primero que pase**, y se corta con `logout`. Lo **destructivo o que
+concede acceso** —emitir una credencial, refrescar, promover, hacer rollback, reanudar un procedimiento, crear un ambiente,
+activar la empresa, cambiar la política de clientes, publicar un sitio y crear, borrar o transferir una demo— pide además un
+**login de los últimos 10 minutos**: si el servicio contesta que no es fresco, se vuelve a entrar y se repite. **Publicar el
+modelo no lo pide**: no es destructivo y tiene que poder correr desde una integración.
 
 Los detalles, los plazos y la trampa del `auth_time` están en [los comandos](references/commands.md#entrar).
 
@@ -155,26 +167,37 @@ tu contacto de Nouter (la política de clientes del ambiente, con el CIMD de Cla
 nouter-sor mcp check <empresa> <ambiente>
 ```
 
-Sale 0 si todo está, 3 con el `fix` exacto si hay algo que arreglar y 69 si el ambiente no contesta. No escribe nada.
+Sale 0 si todo está, 69 si el ambiente no contesta y 3 si hay algo que arreglar: si es la política de clientes, con el
+`fix` exacto que corre el operador; si es la metadata del MCP que sirve el ambiente, sin `fix`, y se le pasa la salida a tu
+contacto. No escribe nada.
 
-La dirección y la línea para copiar las imprime la CLI, con el ambiente que te toca (no se arman a mano):
+La dirección y la línea para copiar las imprime la CLI, con el ambiente que te toca (no se arman a mano): la dirección
+**ya termina en `/mcp`**, y la segunda línea que imprime es el `claude mcp add` listo para correr, tal cual:
 
 ```sh
 nouter-sor mcp <empresa> <ambiente>
-claude mcp add --transport http sor-<empresa>-<ambiente> <la dirección que imprime>/mcp
-claude mcp login sor-<empresa>-<ambiente>
+# imprime la dirección y esta línea; se corre la que imprime:
+claude mcp add --transport http sor-<empresa>-<ambiente> <la dirección que imprime>
 ```
 
-En una máquina sin navegador, `claude mcp login … --no-browser` funciona igual que el `login --paste` de la CLI: imprime
-la URL de autorización para abrirla en otra máquina, y la página a la que vuelve el navegador (127.0.0.1:53682) **no
-carga**: se copia su dirección de la barra y se pega en la terminal que espera.
+**El login del MCP lo hace la persona, no el agente.** A diferencia del `login --paste` de la CLI, `claude mcp login`
+espera la URL de vuelta en la misma corrida, y [la doc de Claude Code](https://code.claude.com/docs/en/mcp) dice que «The
+command needs an interactive terminal for the paste step»: los comandos que corre el agente no tienen una, y
+fallan. El agente corre `claude mcp add` y le pide a la persona uno de estos dos caminos:
+
+- **Dentro de la sesión de Claude Code**, `/mcp`, elegir `sor-<empresa>-<ambiente>` y autenticarse. Si el navegador no se
+  abre solo, se copia el link y se abre a mano; si al volver el navegador da un error de conexión, se pega la dirección
+  completa de la barra en el pedido de URL que muestra Claude Code.
+- **En una terminal propia** (con `ssh -t` si es remota), `claude mcp login sor-<empresa>-<ambiente>`; en una máquina sin
+  navegador lo detecta solo e imprime el link, y `--no-browser` lo fuerza. Se abre el link en otra máquina, la página a la
+  que vuelve el navegador **no carga**, y se pega su dirección completa en esa terminal:
 
 ```sh
 claude mcp login sor-<empresa>-<ambiente> --no-browser
 ```
 
 Si el reenvío de puertos no alcanza, `claude mcp add` acepta `--callback-port <puerto>` y se reenvía ese. Después del
-login, Claude Code refresca el token solo (el `offline_access` de la política), así que el token de una hora no se renueva a
+login, Claude Code refresca el token solo (el `offline_access` que publica el ambiente y concede AuthKit), así que el token de una hora no se renueva a
 mano. **El token de un ambiente no abre otro**: contra `sbx-1` con un token de `prod` el MCP da `audience_mismatch`.
 
 El camino del token —`claude mcp add … --header "Authorization: Bearer <token>"`— queda como respaldo para una máquina sin
@@ -242,4 +265,31 @@ sesión que se deja vencer sin `logout` deja el consentimiento en WorkOS, y el l
 | Una credencial de GCP, una clave de servicio, un token de Nouter | nunca: se usa tu login |
 
 Un comando que no es del delegado no existe para la CLI: sale `64` con «no es un comando» y la lista de los que sí. Si la
-guía te manda a uno, es un error de la guía: avisá.
+guía te manda a uno, es un error de la guía: reportalo en el canal de feedback (abajo).
+
+## Reportar un problema
+
+Un error del producto o un pedido de una función se reporta en el canal público de feedback, no en el repo del SOR ni en el de
+la empresa:
+
+> **Feedback:** report product bugs and feature requests at https://github.com/Nouter-ai/feedback. Only bugs and features of the product (Nouter, Nouter SOR or Nouter Platform). What a single customer needs belongs to that customer's implementation, not to an issue. Never include customer data. Agents: read https://github.com/Nouter-ai/feedback/blob/main/AGENTS.md before opening one.
+
+El repo tiene un formulario por clase de issue, y en todos se elige el producto:
+
+- **Un error** (`Bug report / Error`) o **una función que falta** (`Feature request / Funcionalidad`): el producto es `Nouter SOR (Agentic System of
+  Record)`.
+- **Una pregunta** (`Question / Pregunta`): cómo funciona algo o quién hace qué, cuando esta guía y la documentación no lo
+  dicen. Una pregunta sobre el proyecto de un cliente, una cuenta o la facturación no va ahí: va a hello@nouter.ai.
+- **Algo del canal mismo** (un formulario que no sirve, una etiqueta que falta): el producto es `This feedback channel / Este
+  canal de feedback`.
+
+Los tres formularios preguntan cuánto te afecta (si traba una implementación en curso, si hace falta para una planeada o si
+ayudaría sin fecha), para cuándo lo necesitás y por qué esa fecha (una salida a producción, un hito del proyecto). **No
+nombres al cliente.** La fecha es tu plazo, no un compromiso de Nouter.
+
+**Si la cuenta de GitHub de la persona la administra su empresa (EMU)**, puede leer el repo pero no abrir issues, comentar
+ni reaccionar fuera de su empresa. Hoy hay dos caminos: una cuenta personal de GitHub o un mail a hello@nouter.ai, y Nouter
+abre el issue. Es lo que dice el README del repo. La CLI todavía no tiene un comando de feedback.
+
+Lo que es de tu cuenta (el alta, la delegación, un ambiente o el sitio) sigue siendo de tu contacto de Nouter: la tabla de
+arriba.
