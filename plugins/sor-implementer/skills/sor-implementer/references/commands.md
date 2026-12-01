@@ -60,13 +60,12 @@ para el ojo humano; la causa, para el `--json`.
 Sirven en cualquier comando: `--json`, `--api <url>` (a qué servicio ir), `--reason "…"` y `--idempotency-key <clave>`.
 `--help` (o `help`) imprime el uso de la audiencia, sin sesión; `--version` da la versión del paquete y la API.
 
-La misma `--idempotency-key` repite la respuesta guardada; **una intención nueva lleva una clave distinta**. Volver a
-publicar un commit cuyo build quedó en `failed` es una intención nueva: la clave derivada
-`model-publish:<empresa>:<commit>:<digest>` ya está usada, y el reintento lleva
-`model-publish:<empresa>:<commit>:<digest>:retry-1`; si vuelve a fallar, subí el sufijo (`:retry-2`, …), porque repetir
-el anterior devuelve otra vez la respuesta guardada (ver [el modelo](model.md#publicar-el-modelo)). `model status` con el
-build en `failed` dice la clave que toca, y un `model publish` que repite una clave guardada avisa y manda a `model status`.
-**Es provisorio, hasta que el servidor reintente con la misma clave** (`sor-mp-publish-retry`): entonces alcanza con repetir el mismo `model publish`.
+La misma `--idempotency-key` es el mismo pedido: con la publicación en vuelo o con el build exitoso repite la respuesta
+guardada, y si la publicación terminó sin build exitoso (`failed`, `expired` o un disparo que se cortó) vuelve a disparar
+el build y reemplaza la respuesta guardada. **Reintentar es repetir el mismo `model publish`, con la misma `--reason`**,
+porque el motivo es parte de la clave (ver [el modelo](model.md#publicar-el-modelo)); una clave repetida con otro pedido
+contesta `IDEMPOTENCY_KEY_REUSED`: se repite el mismo pedido, o se deja que la CLI derive la clave. Una clave pasada a
+mano admite hasta 200 caracteres (`A-Za-z0-9._:-`).
 
 ## La tabla
 
@@ -99,6 +98,7 @@ build en `failed` dice la clave que toca, y un `model publish` que repite una cl
 | `nouter-sor site publish <empresa> <ambiente> <sitio> --from <dir> --reason "…"` | publica el sitio armado en un ambiente |
 | `nouter-sor model publish --commit <sha> [--dir <ruta>] [--dry-run] --reason "…"` | publica el modelo de un commit (con `--dry-run`, solo el archivo y el digest) |
 | `nouter-sor model check --commit <sha> [--dir <ruta>] [--write] --reason "…"` | ensaya el modelo del commit en el servidor y dice si el historial commiteado es el que la plataforma emite (con `--write`, el historial al día queda en `modules/ext/schema-history.json`) |
+| `nouter-sor model lint [--dir <ruta>]` | la capa local, sin sesión ni red: valida `tenant.json` y `schema-history.json`, la frontera de `modules/` y, si el repo trae `typescript`, compila contra el DSL; `0` sin hallazgos, `1` con hallazgos, `65` lo ilegible y `69` si no pudo typechequear |
 | `nouter-sor model status <empresa> [--commit <sha>] [--metadata-ref]` | cómo salió el build de una publicación: si salió (`0`), si falló (`3`, con el diagnóstico) o si sigue en vuelo (`75`); con `--metadata-ref`, solo el `<commit>+<plataforma>` que se promueve |
 | `nouter-sor model pull <empresa> [--commit <sha>] [--dir <ruta>] [--force] --reason "…"` | baja el archivo del modelo publicado (el de la última publicación exitosa, o el del commit), verifica el sha256 contra el digest y lo extrae en `--dir`; el `tenant.json` que baja es el publicado, con su `sor`; sin `--force` no pisa un archivo distinto |
 | `nouter-sor tenant pin --commit <sha> [--dir <ruta>] [--check] --reason "…"` | mueve el `sor` del `tenant.json` al `platform_sha` de la publicación de ese commit (con `--check`, no escribe y sale `1` si está atrás) |
@@ -127,7 +127,13 @@ guía, `nouter-sor <comando>` es esa invocación; nunca `npx sor` ni `npx nouter
 
 **`@nouter/sor-dsl` es opcional**: da los tipos al editor y a un `tsc` local. `model check` y el build de la publicación
 resuelven el `import` del `module.ts` al DSL de la plataforma del `sor`, con o sin el paquete instalado, y no comparan su
-versión.
+versión. Si está, es la versión del `platformRef` de tu `sor`, la misma que sube el bump junto con la CLI. `model lint` lo
+usa para el type-check de tu máquina: sin el paquete instalado corre igual los JSON y la frontera, y el type-check lo
+resuelve el repo cuando se instala con su lockfile.
+
+**`model lint` corre el `tsc` que el repo tiene instalado** (`node_modules/typescript`), con la misma confianza que
+`npm ci`: no es un sandbox, y ese binario corre en tu máquina con tus permisos. Corré el lint —y el install— solo en un
+repo que confías, como harías con cualquier script de su `package.json`.
 
 **Con `minimumReleaseAge` de pnpm, cada versión de la CLI pide su excepción.** La CLI y el DSL se publican el mismo día en
 que el repo los necesita, y `minimumReleaseAge` frena toda versión más nueva que su plazo, en minutos, 1440 por defecto
@@ -186,8 +192,9 @@ commit de tu repo, no a una nueva, y no toca el `package.json`.
    yarn add --dev --exact @nouter/sor-cli@<versión>
    ```
 
-   Con `minimumReleaseAge` de pnpm, la versión nueva pide su excepción (arriba). `@nouter/sor-dsl` no sube con la
-   plataforma: el build no lo usa. Si lo tenés, subilo cuando quieras que el editor muestre los tipos nuevos.
+   Con `minimumReleaseAge` de pnpm, la versión nueva pide su excepción (arriba). Si el repo fija `@nouter/sor-dsl`, subilo
+   en el mismo commit a la versión cuyo `nouter.platformRef` es el SHA nuevo, como la CLI: es la que compila el modelo y
+   la que valida el editor. `scripts/bump-sor.sh` sube las dos y, sin una versión publicada de cualquiera, sale `65`.
 4. **Comprobar.** `nouter-sor --version` muestra los primeros siete hex del SHA nuevo. Después,
    `nouter-sor model check --commit <sha> --write --reason "…"` ensaya el modelo contra la plataforma nueva; si deja
    `schema-history.json` cambiado, va en el mismo commit.

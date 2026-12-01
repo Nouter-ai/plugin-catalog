@@ -231,14 +231,18 @@ historial, no `typecheck` ni los tests de la plataforma. Si el build falla, `mod
 corrige en el repo y se publica **otro commit**.
 
 **Volver a publicar el mismo commit, si lo que falló fue el build.** Un build `failed` no es un commit publicado (D13), así
-que el mismo commit se puede publicar de nuevo. Pero la clave derivada `model-publish:<empresa>:<commit>:<digest>` ya está
-usada: repetirla devuelve la respuesta guardada y **no dispara un build**. El reintento es una intención nueva y lleva su
-propia clave, que no choca con la derivada; `model status` con el build en `failed` dice la que toca, y si el registro no
-trae la clave que se usó, dice `:retry-1` y que subas el sufijo. Si el reintento vuelve a fallar, el número sube
-—`:retry-1`, después `:retry-2`, `:retry-3`…—: repetir el anterior devuelve otra vez la respuesta guardada. Un
-`model publish` que repite una clave guardada avisa y manda a `model status`, que ve el estado. **Es provisorio, hasta que el servidor reintente con la misma clave** (`sor-mp-publish-retry`): entonces alcanza con repetir el mismo `model publish`.
+que el mismo commit se puede publicar de nuevo. Reintentar es **repetir el mismo comando**: la clave derivada
+`model-publish:<empresa>:<commit>:<digest>` es la misma, y el servidor ve que la publicación terminó sin build exitoso (el
+build `failed`, venció en la cola, o el disparo se cortó) y vuelve a disparar el build en lugar de devolver la respuesta
+guardada; con el build en vuelo o en `success`, repite la respuesta guardada. El `--reason` es parte de la clave: el
+reintento lleva el mismo de la primera publicación, y con otro contesta `IDEMPOTENCY_KEY_REUSED`.
 
-`nouter-sor model publish --commit <sha> --reason "reintento" --idempotency-key model-publish:<empresa>:<commit>:<digest>:retry-1`
+```sh
+nouter-sor model publish --commit <sha> --reason "<el mismo motivo de la primera publicación>"
+```
+
+Si lo que se publica cambió, es otro commit y otro digest. Pasar `--idempotency-key` a mano solo cambia la clave, que el
+reintento tiene que repetir igual; admite hasta 200 caracteres (`A-Za-z0-9._:-`).
 
 Los topes de hoy: 10 MiB de archivo, 600 s de vigencia de la URL de subida, 20 publicaciones por hora y 2 builds sin
 terminar por empresa (`429` con `Retry-After`). Cada publicación deja su evento, y la marca de la promoción prueba que
