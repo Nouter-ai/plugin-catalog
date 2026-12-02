@@ -86,8 +86,8 @@ mano admite hasta 200 caracteres (`A-Za-z0-9._:-`).
 | `nouter-sor environment create <empresa> <sbx-N> --type sandbox_full --from prod --reason "…"` | crea un sandbox de la empresa; el sink, la imagen y el vencimiento salen de ella |
 | `nouter-sor environment set-client-policy <empresa> <ambiente> --client <client_id> --scope <scope>… --reason "…"` | cambia los clientes de un ambiente que no es producción |
 | `nouter-sor environment status <empresa> <ambiente>` | el ambiente y el procedimiento que esté corriendo |
-| `nouter-sor environment events <empresa> <ambiente> [--since <instante>] [--limit <n>] [--type <tipo>] [--decision <allow\|deny>] [--verb <verbo>]` | los eventos y las decisiones de autorización del ambiente, cerrados y paginados; nunca el `payload` ni el `before` |
-| `nouter-sor environment logs <empresa> <ambiente> [--execution <uuid>] [--call <uuid>] [--level <nivel>] [--error-code <código>]` | las llamadas a verbos del ambiente con su `error_code`; en la v1, sin `stdout` ni `stderr` |
+| `nouter-sor environment events <empresa> <ambiente> [--since <instante>] [--until <instante>] [--limit <n>] [--cursor <cursor>] [--type <tipo>] [--aggregate-type <tipo>] [--decision <allow\|deny>] [--verb <verbo>]` | los eventos y las decisiones de autorización del ambiente, cerrados y paginados; nunca el `payload` ni el `before` |
+| `nouter-sor environment logs <empresa> <ambiente> [--origin <origen>] [--execution <uuid>] [--call <uuid>] [--verb <verbo>] [--error-code <código>] [--level <nivel>] [--since <instante>] [--until <instante>] [--limit <n>] [--cursor <cursor>]` | las llamadas a verbos del ambiente con su `error_code`; en la v1, sin `stdout` ni `stderr` |
 | `nouter-sor mcp <empresa> <ambiente>` | la dirección del MCP del ambiente y la línea `claude mcp add` para conectarlo |
 | `nouter-sor mcp check <empresa> <ambiente> [--scope <scope>]…` | el preflight: si el ambiente va a aceptar el login del MCP y, si no, qué le falta y qué tiene que pedirle al operador |
 | `nouter-sor environment resume <empresa> <ambiente> --reason "…"` | reanuda un procedimiento que se cortó en un paso |
@@ -95,10 +95,14 @@ mano admite hasta 200 caracteres (`A-Za-z0-9._:-`).
 | `nouter-sor environment promote <empresa> <ambiente> <commit>+<sha> [--dry-run] --reason "…"` | promueve un commit publicado a un ambiente; con `--dry-run` no aplica nada y dice qué cambiaría |
 | `nouter-sor environment rollback <empresa> <ambiente> [<commit>+<sha>] --reason "…"` | vuelve un ambiente atrás |
 | `nouter-sor site build <dir> --entry <archivo> --out <dir>` | arma un sitio en tu máquina; no usa sesión ni red |
+| `nouter-sor site types --manifest <archivo> --site <slug> --out <dir> [--check]` | los tipos de TypeScript y el esquema JSON de un sitio, desde el manifest compuesto; `--check` no escribe y sale `1` si están atrasados |
+| `nouter-sor site openapi --out <ruta>` | el documento OpenAPI del runtime que viaja con la CLI, escrito byte a byte; no usa sesión ni red |
+| `nouter-sor site dev --origin <origen> --front <dir\|url> (--session-file <ruta> \| --session-stdin) [--port <n>] [--spa]` | corre el front en tu máquina contra el sitio de un sandbox, con la sesión de una persona de prueba; tu front usa rutas relativas, y el comando no usa tu login ni el servicio de control ni habla con producción |
 | `nouter-sor site publish <empresa> <ambiente> <sitio> --from <dir> --reason "…"` | publica el sitio armado en un ambiente |
 | `nouter-sor model publish --commit <sha> [--dir <ruta>] [--dry-run] --reason "…"` | publica el modelo de un commit (con `--dry-run`, solo el archivo y el digest) |
 | `nouter-sor model check --commit <sha> [--dir <ruta>] [--write] --reason "…"` | ensaya el modelo del commit en el servidor y dice si el historial commiteado es el que la plataforma emite (con `--write`, el historial al día queda en `modules/ext/schema-history.json`) |
 | `nouter-sor model lint [--dir <ruta>]` | la capa local, sin sesión ni red: valida `tenant.json` y `schema-history.json`, la frontera de `modules/` y, si el repo trae `typescript`, compila contra el DSL; `0` sin hallazgos, `1` con hallazgos, `65` lo ilegible y `69` si no pudo typechequear |
+| `nouter-sor model types [--dir <ruta>] [--check]` | escribe en `.nouter/types/` los tipos del DSL del `sor` del `tenant.json` que publica la plataforma, con `stamp.json` y `README.md`; se commitea. Con `--check` no usa sesión ni red: `0` al día y `1` si el sello no coincide |
 | `nouter-sor model status <empresa> [--commit <sha>] [--metadata-ref]` | cómo salió el build de una publicación: si salió (`0`), si falló (`3`, con el diagnóstico) o si sigue en vuelo (`75`); con `--metadata-ref`, solo el `<commit>+<plataforma>` que se promueve |
 | `nouter-sor model pull <empresa> [--commit <sha>] [--dir <ruta>] [--force] --reason "…"` | baja el archivo del modelo publicado (el de la última publicación exitosa, o el del commit), verifica el sha256 contra el digest y lo extrae en `--dir`; el `tenant.json` que baja es el publicado, con su `sor`; sin `--force` no pisa un archivo distinto |
 | `nouter-sor tenant pin --commit <sha> [--dir <ruta>] [--check] --reason "…"` | mueve el `sor` del `tenant.json` al `platform_sha` de la publicación de ese commit (con `--check`, no escribe y sale `1` si está atrás) |
@@ -109,8 +113,7 @@ La CLI sale de npm público y no se configura: no hay archivo de credenciales, n
 clonar. Va con **Node 24** (el paquete de la CLI acepta desde 22; la guía y la prueba usan 24).
 
 **Se instala en el repo, no en la máquina**: el `package.json` de la empresa la lleva como dependencia de desarrollo
-exacta, al lado de `@nouter/sor-dsl`, y se usa con el ejecutor del gestor que tenga el repo (el de su lockfile), desde
-su raíz:
+exacta, y se usa con el ejecutor del gestor que tenga el repo (el de su lockfile), desde su raíz:
 
 ```sh
 npm install   && ./node_modules/.bin/nouter-sor --version   # la primera vez: escribe el package-lock.json
@@ -125,18 +128,21 @@ hacer nada. Desde el primer commit, `npm ci`. Con npm se corre el binario por su
 `--no-install` option is deprecated, and will be converted to `--no`», npm); la ruta no consulta el registro. En esta
 guía, `nouter-sor <comando>` es esa invocación; nunca `npx sor` ni `npx nouter-sor`.
 
-**`@nouter/sor-dsl` es opcional**: da los tipos al editor y a un `tsc` local. `model check` y el build de la publicación
-resuelven el `import` del `module.ts` al DSL de la plataforma del `sor`, con o sin el paquete instalado, y no comparan su
-versión. Si está, es la versión del `platformRef` de tu `sor`, la misma que sube el bump junto con la CLI. `model lint` lo
-usa para el type-check de tu máquina: sin el paquete instalado corre igual los JSON y la frontera, y el type-check lo
-resuelve el repo cuando se instala con su lockfile.
+**Los tipos del DSL los escribe `nouter-sor model types`, no un paquete.** El `import` del `module.ts` sigue siendo
+`@nouter/sor-dsl`, y lo resuelve el `paths` del `tsconfig.json` a `./.nouter/types/index.d.ts`: los tipos que ese comando
+baja de la plataforma para el `sor` de tu `tenant.json` y deja en el repo, con su `stamp.json`, para que los commitees.
+El primer día, después de `login`, el primer paso es `nouter-sor model types`; se repite después de cada cambio de
+plataforma (el bump). `model lint` da `types_missing` o `types_stale` y sale `1` si faltan o son de otro SHA; `model check`
+y `model publish` solo avisan. Un `@nouter/sor-dsl` vendorizado en `modules/ext/node_modules` corta el build con `65`; el
+del `node_modules` de la raíz, de un `pnpm install` viejo, solo avisa.
 
 **`model lint` corre el `tsc` que el repo tiene instalado** (`node_modules/typescript`), con la misma confianza que
 `npm ci`: no es un sandbox, y ese binario corre en tu máquina con tus permisos. Corré el lint —y el install— solo en un
-repo que confías, como harías con cualquier script de su `package.json`.
+repo que confías, como harías con cualquier script de su `package.json`. Sin `.nouter/types/` da `types_missing` y sale `1`
+antes del `tsc`, con el comando exacto en el hint.
 
-**Con `minimumReleaseAge` de pnpm, cada versión de la CLI pide su excepción.** La CLI y el DSL se publican el mismo día en
-que el repo los necesita, y `minimumReleaseAge` frena toda versión más nueva que su plazo, en minutos, 1440 por defecto
+**Con `minimumReleaseAge` de pnpm, cada versión de la CLI pide su excepción.** La CLI se publica el mismo día en que el
+repo la necesita, y `minimumReleaseAge` frena toda versión más nueva que su plazo, en minutos, 1440 por defecto
 (https://pnpm.io/settings/dependency-resolution). La excepción es `minimumReleaseAgeExclude`, en `pnpm-workspace.yaml`, y
 acepta versiones exactas («nx@21.6.5», «webpack@4.47.0 || 5.102.1», la misma página). Exceptuá la versión, no el paquete
 entero, así el resto de las versiones sigue con el plazo:
@@ -144,7 +150,6 @@ entero, así el resto de las versiones sigue con el plazo:
 ```yaml
 minimumReleaseAgeExclude:
   - "@nouter/sor-cli@<nueva> || <anterior>"
-  - "@nouter/sor-dsl@<nueva> || <anterior>"
 ```
 
 **Mientras dura el bump conviven las dos versiones**: la nueva, que sube el PR, y la anterior, que el lockfile todavía
@@ -166,11 +171,12 @@ un `64` que dice los dos SHAs y cómo emparejarlos. Lo que los empareja es la re
 
 ## Cambiar de plataforma
 
-Pasar el repo a otra plataforma es **un solo commit con tres cambios**: el `sor` de `tenant.json`, la devDependency
-`@nouter/sor-cli` a la versión cuyo `nouter.platformRef` es ese SHA, y el lockfile. **Lo hacés vos**: el script con el que
-Nouter lo hace en los repos de su organización abre el PR con una cuenta de esa organización, y no llega a un repo de
-afuera. Y **`nouter-sor tenant pin` no sirve para esto**: mueve el `sor` a la plataforma con la que **ya se publicó** un
-commit de tu repo, no a una nueva, y no toca el `package.json`.
+Pasar el repo a otra plataforma es **un solo commit con cuatro cambios**: el `sor` de `tenant.json`, la devDependency
+`@nouter/sor-cli` a la versión cuyo `nouter.platformRef` es ese SHA, el lockfile que actualiza el gestor, y los tipos de
+`.nouter/types/` del SHA nuevo. **Lo hacés vos**: el script con el que Nouter lo hace en los repos de su organización abre
+el PR con una cuenta de esa organización, y no llega a un repo de afuera. Y **`nouter-sor tenant pin` no sirve para esto**:
+mueve el `sor` a la plataforma con la que **ya se publicó** un commit de tu repo, no a una nueva, y no toca el
+`package.json`.
 
 1. **El SHA al que vas**, 40 hex. Es el que sirve el plano de control: lo dice el aviso `platform_ref_not_served` de
    `model check` («este plano sirve …»), o el `floor` de un rechazo `platform_below_floor`. Si nadie te pidió uno, el de
@@ -192,14 +198,18 @@ commit de tu repo, no a una nueva, y no toca el `package.json`.
    yarn add --dev --exact @nouter/sor-cli@<versión>
    ```
 
-   Con `minimumReleaseAge` de pnpm, la versión nueva pide su excepción (arriba). Si el repo fija `@nouter/sor-dsl`, subilo
-   en el mismo commit a la versión cuyo `nouter.platformRef` es el SHA nuevo, como la CLI: es la que compila el modelo y
-   la que valida el editor. `scripts/bump-sor.sh` sube las dos y, sin una versión publicada de cualquiera, sale `65`.
-4. **Comprobar.** `nouter-sor --version` muestra los primeros siete hex del SHA nuevo. Después,
+   Con `minimumReleaseAge` de pnpm, la versión nueva pide su excepción (arriba). Después corré
+   `nouter-sor model types`: baja los tipos de la plataforma nueva y reescribe `.nouter/types/` con el sello de ese SHA.
+   Si el `tsconfig.json` no tiene el `paths`, sumalo (`"paths": { "@nouter/sor-dsl": ["./.nouter/types/index.d.ts"] }` en
+   `compilerOptions`); si el `package.json` declara `@nouter/sor-dsl`, sacalo y reinstalá con el lockfile. El `import` del
+   `module.ts` no cambia. En los repos de Nouter lo hace el bump.
+4. **Comprobar.** `nouter-sor --version` muestra los primeros siete hex del SHA nuevo, y
+   `nouter-sor model types --check` sale `0` con `.nouter/types/` al día. Después,
    `nouter-sor model check --commit <sha> --write --reason "…"` ensaya el modelo contra la plataforma nueva; si deja
    `schema-history.json` cambiado, va en el mismo commit.
-5. **Un commit** con `tenant.json`, `package.json`, el lockfile y, si cambió, el historial; el PR y el merge, como cualquier
-   cambio del repo. Después se publica ese commit y se promueve su `metadata_ref`, que ya trae el SHA nuevo.
+5. **Un commit** con `tenant.json`, `package.json`, el lockfile, `.nouter/types/`, el `tsconfig.json` si cambió y, si cambió,
+   el historial; el PR y el merge, como cualquier cambio del repo. Después se publica ese commit y se promueve su
+   `metadata_ref`, que ya trae el SHA nuevo.
 
 ## Credenciales de agente
 
@@ -425,6 +435,35 @@ recompilar el mismo commit con el mismo `tenant.json` da el mismo `sha`. Lo que 
 la plataforma de lo desplegado, no la que el control exige, y esa la dice `promote.accepts_platform_sha` de la misma
 lectura—, con la receta de [cambiar de plataforma](#cambiar-de-plataforma): mergeado, se publica ese commit y se promueve
 **ese** `metadata_ref`, cuyo `sha` ya es el nuevo. El `platform_unknown` es otra cosa: un `sha` que no está en la plataforma no se arregla subiendo nada, se rehace.
+
+**`environment events`** lee los eventos de dominio y las decisiones de autorización del ambiente, los más nuevos primero
+dentro de la página: cada ítem dice su `origin` (`event` o `authz`), su hora y sus ids, y el tipo y el agregado del evento
+o, en una autorización, el verbo, la capa, la decisión y el `reason_code`. Los filtros son `--since`/`--until`, `--limit`,
+`--cursor`, `--type`, `--aggregate-type`, `--decision` y `--verb`, y cada valor se valida contra una gramática cerrada: uno
+que no cierra es `INVALID_ARGUMENT` y no toca la consulta. La ventana es de 30 minutos por defecto y 24 h como máximo, y la
+página, de 100 ítems por defecto y 1.000 como máximo; el pie dice «siguiente: --cursor <cursor>» cuando hay otra página,
+«truncado» cuando la ventana o el tope cortaron ítems, y el piso al que se recortó `--since` (el inicio de tu delegación o
+el alta del ambiente, lo más nuevo). **No devuelve el `payload` ni el `before` del evento, el `principal`, ni una fila de la
+auditoría de lecturas**: los campos son estructurados y el `user_id` propio sale tal cual y el de otra persona, como un
+alias estable dentro de la delegación.
+
+**`environment logs`** lee las llamadas a verbos de las ejecuciones del ambiente, las más nuevas primero: cada ítem trae su
+`origin`, su hora, el `execution_id`, el `call_id`, el verbo, el desenlace, el `error_code`, el `status` y la latencia. En
+esta versión el único origen es `execution`; las líneas del runtime del servicio y del worker todavía no entran. Se filtra
+por `--execution` y `--call` (los ids del sobre de error, que tienen que ser un UUID o el comando sale `64` antes de la
+sesión), `--verb`, `--error-code`, `--level`, `--since`/`--until`, `--limit` y `--cursor`, con la misma ventana, el mismo
+tope y el mismo piso que `events`. **No devuelve `stdout` ni `stderr`, el `intent`, el `code`, el `abort_reason`, el
+`principal` ni la `idempotency_key`, ni PII en claro o secretos** (no hay texto libre que redactar en la v1), y **no hay
+`--follow`**: cada pedido es una página acotada.
+
+**`environment promote --dry-run`** pide el plan de la promoción en vez de promover: corre los mismos chequeos —el estado
+del ambiente, el despliegue abierto, el piso de la plataforma, la marca de CI y el paso `plan` con la verificación de la
+entrega— y **no aplica nada**: no escribe el despliegue ni un evento, no migra y no lanza un build. Devuelve
+`verification.ok` con su `reason` y su `detail` acotado, `would_change` y cada cambio de `changes`, así que un
+`metadata_ref` que no verificaría es `200` con `verification.ok: false`, no un error. La salida del comando es `0` cuando el
+plan corrió, aunque `would_change` sea verdadero: **el veredicto va en la salida y en el `--json`, no en el código de
+salida**. Lleva `--reason` como el promote y no pide login fresco (es una lectura); un ambiente inexistente sigue siendo
+`NOT_FOUND`.
 
 **Qué escribe cada comando** (el verbo es el que va a `verb` en el `--json` y, cuando el verbo escribe, al evento; el login
 fresco, lo que el servicio le pide):

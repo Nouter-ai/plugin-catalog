@@ -56,12 +56,27 @@ Está diseñado y no implementado; si el negocio lo pide el 15/12, se dice que n
   de `ext`).
 
 Lo que sí se puede: un `ext_` sobre las entidades del LMS —un código de aula, una sede, una bandera, un dato personal donde
-haya sujeto— con el mismo recorrido de [el modelo](model.md); una entidad propia (`entity("ext", "LessonNote", …)`) que
-cuelgue de una de `learning` con una `ref` (`on_delete` `restrict` o `nullify`, nunca `cascade`), con su tabla y su migración
-`xNNNN`, y con `rule`, `formula` y `rollup` (`transactional`) sobre ella desde XP1B; y un rol `ext.<rol>` que ajuste quién ve
-qué.
+haya sujeto— con el mismo recorrido de [el modelo](model.md); una entidad propia (`entity("ext", "LessonNote", …)`), con su
+tabla y su migración `xNNNN`, y con `rule`, `formula` y `rollup` (`transactional`) sobre ella desde XP1B; y un rol
+`ext.<rol>` que ajuste quién ve qué.
 
-Un `ext_` admite escalares, `enum`, `ref`, `money`, `pii`/`sensitive` con su `pii_shape` y `searchable`, pero un `pii` o
+**Para colgar de una de `learning`, la `ref` solo vale si esa entidad no publica `archive`** (`Session`, `Course`, `Program`,
+`Series`, `Enrollment`, `Attendance`, `GroupMembership`, `LearnerLevel`); en las que se archivan (`Lesson`,
+`CourseVersion`, `Group`, `Offering`, `Content`, `Level`, `LevelScale`, `CourseSection`, `ProgramVersion`, `ProgramItem`,
+`AttendancePolicy`, `Listing`) la `ref` deja el `archive` del destino en `INTERNAL` y la build la rechaza, y `nullify` tampoco
+vale (L20-R7) — C3789. `LearnerSession` tampoco: es una proyección y la build rechaza una `restrict` hacia ella. Ahí va un
+campo `string` con el id: sin FK y sin integridad referencial. Después se lee la fila del destino por su id, con su `get`; un
+`string` que no es la clave natural no es filtro de `query`, así que si hace falta se consulta el objeto propio y se filtra
+el resultado en el agente.
+
+Hasta (A) (C3789): no declares una entidad propia con `data_subject_ref` a `party.Party` ni a sus subtipos
+`party.Person` y `party.Account`, ni `grants` sobre una propia que publique `archive`; el `archive` de la parte (por el
+`data_subject_ref`) o el de la propia (por los `grants`) da `INTERNAL`. Hasta entonces, un dato personal de la empresa
+va como campo `ext_` `pii` sobre `party.Person` o `party.Account`. Para una `ref` restrict a una archivable, el hint de
+la build: «Usá un campo string con el id (sin FK) hasta (A); ver C3789».
+
+Un `ext_` admite escalares, `enum`, `ref`, `money`, `pii`/`sensitive` con su `pii_shape` y `searchable`, pero la `ref` solo
+si el destino no publica `archive` (si lo publica, queda el `string` con el id de arriba, C3789), y un `pii` o
 `sensitive` solo va donde la entidad tenga sujeto —`Enrollment`, `Attendance`, `GroupMembership`, `LearnerLevel` y
 `LearnerSession` declaran su `data_subject_ref`—; en `Lesson`, `Course`, `Session`, `Series` y las demás, solo `public` o
 `internal` ([el modelo](model.md) tiene la regla entera).

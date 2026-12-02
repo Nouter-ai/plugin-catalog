@@ -1,6 +1,8 @@
 ---
 name: sor-implementer
 description: Implementar, configurar o extender una empresa del SOR desde un partner delegado: entrar con `nouter-sor`, leer y promover ambientes, configurar el CRM y el LMS con el MCP, extender el modelo de la empresa en su repo y declarar un sitio. Usar cuando alguien de un partner delegado implementa una empresa de Nouter —su CRM, su LMS, su modelo y su sitio— desde su propia terminal.
+metadata:
+  nouter-sor-cli-min: "0.1.6"
 ---
 
 # Implementar una empresa del SOR
@@ -44,8 +46,7 @@ es tu login.
 ## 1. Instalar la CLI
 
 **La CLI va en el repo de la empresa, no en la máquina.** El `package.json` del repo la fija como dependencia de
-desarrollo, exacta y al lado de `@nouter/sor-dsl`; se instala con el gestor del repo (el de su lockfile) y se usa con su
-ejecutor, desde la raíz:
+desarrollo y exacta; se instala con el gestor del repo (el de su lockfile) y se usa con su ejecutor, desde la raíz:
 
 ```sh
 npm install   && ./node_modules/.bin/nouter-sor --version   # la primera vez: escribe el package-lock.json
@@ -63,9 +64,14 @@ hacer nada. Desde el primer commit, `npm ci`. Con npm se corre el binario por su
 `yarn nouter-sor`, según el lockfile. El binario se llama `nouter-sor`; nunca `npx sor` ni `npx nouter-sor`, que bajan del
 registro lo que no encuentran en el repo.
 
-**`@nouter/sor-dsl` es opcional.** Da los tipos del DSL al editor y a un `tsc` local, nada más: `model check` y el build de
-la publicación resuelven el `import` del `module.ts` al DSL de la plataforma del `sor`, con o sin el paquete instalado. Si
-el modelo te compila sin él, no hace falta.
+**Los tipos del DSL van en `.nouter/types/`, y `@nouter/sor-dsl` no se instala.** El `import` del `module.ts` no cambia
+—sigue siendo `@nouter/sor-dsl`—, pero lo resuelve el `paths` del `tsconfig.json` a `./.nouter/types/index.d.ts`, y esos
+tipos los escribe `nouter-sor model types` desde el objeto que publica la plataforma para el `sor` de tu `tenant.json`.
+**El primer día, después de `login` (sección 2), el primer paso es `nouter-sor model types`**, y se repite después de cada
+cambio de plataforma (el bump); sin `.nouter/types/` no hay tipos en el editor ni en un `tsc` local.
+`model lint` da `types_missing` o `types_stale` y sale `1` si faltan o quedaron de otro SHA; `model check` y
+`model publish` solo avisan. Un `@nouter/sor-dsl` vendorizado en `modules/ext/node_modules` corta el build con `65`; en el
+`node_modules` de la raíz, de un `pnpm install` viejo, solo avisa.
 
 Es lo que recomiendan Wrangler («installing Wrangler locally in your project (rather than globally)», Cloudflare) y
 Prisma: la herramienta viaja con el proyecto, dos repos de plataformas distintas no se pelean por un binario global, y la

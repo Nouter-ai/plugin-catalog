@@ -16,11 +16,14 @@ genérico. Es el centro del trabajo: el CRM y el LMS se configuran con datos, y 
 symlink, o si falta alguno. Lo demás del repo —el `README`, el `model-change.json`, lo que quieras— no viaja al build.
 
 `sor` cambia cuando el repo pasa a otra plataforma, y nunca solo: el mismo commit sube la CLI a la versión de ese SHA
-([cambiar de plataforma](commands.md#cambiar-de-plataforma)). Los `import` del `module.ts` son del paquete publicado
-`@nouter/sor-dsl`, no una ruta del repo de la plataforma: el build lo resuelve al DSL de la plataforma en el `sor` de tu
-`tenant.json`, así que el `.d.ts` del paquete es la superficie contra la que escribís, y la implementación no viaja a tu
-repo. **Tenerlo instalado es opcional**: le da los tipos al editor y a un `tsc` local, y `model check` y la publicación
-compilan igual sin él.
+([cambiar de plataforma](commands.md#cambiar-de-plataforma)). Los `import` del `module.ts` son del especificador
+`@nouter/sor-dsl`, no una ruta del repo de la plataforma, y no cambian: el `paths` del `tsconfig.json` lo mapea a
+`./.nouter/types/index.d.ts`, los tipos que escribe `nouter-sor model types` del objeto que publica la plataforma para el
+`sor` de tu `tenant.json`. Esa es la superficie contra la que escribís —la de ese SHA— y la implementación no viaja a tu
+repo. **Corré `nouter-sor model types` el primer día y después de cada cambio de plataforma** (el bump);
+`model lint` da `types_missing` o `types_stale` y sale `1` si faltan o son de otro SHA, y `model check` y `model publish`
+solo avisan. Un `@nouter/sor-dsl` vendorizado en `modules/ext/node_modules` corta el build con `65`; el del
+`node_modules` de la raíz, de un `pnpm install` viejo, solo avisa.
 
 ### El `tenant.json` y el `module.ts`, mínimos
 
@@ -64,6 +67,20 @@ export default ext;
 
 `extends` dice a qué módulos de la plataforma se engancha la extensión —los que sus campos `ext_` tocan—; vacío, la
 extensión no toca entidades de la plataforma y solo puede declarar las propias (`entity`) y roles (XP1A).
+
+Y el `tsconfig.json`, que resuelve el `import` del `module.ts` a los tipos que escribe `nouter-sor model types`. El
+mínimo, para el primer día de un repo viejo que no lo tenga:
+
+```json
+{
+  "compilerOptions": {
+    "paths": { "@nouter/sor-dsl": ["./.nouter/types/index.d.ts"] }
+  }
+}
+```
+
+En los repos de Nouter lo agrega el bump; en uno de afuera que ya tenía el `@nouter/sor-dsl` en el `package.json`, lo
+sumás vos y lo sacás del `package.json` en el mismo commit, y reinstalás con el lockfile.
 
 **De dónde sale el `sor`**: del `platformRef` del paquete que tenés instalado, el mismo commit que imprime
 `nouter-sor --version`; `npm view @nouter/sor-cli nouter.platformRef` lo contesta sin instalar nada. El `tenant.json` lo
@@ -109,13 +126,27 @@ necesitan un sujeto al que sellar. Los subtipos de la parte (`party.Person`, `pa
 `learning`, `Enrollment`, `Attendance`, `GroupMembership`, `LearnerLevel` y `LearnerSession` lo tienen; `crm.Account`,
 `crm.Opportunity` y `learning.Lesson`, que no, no los admiten: el build falla.
 
+Hasta (A) (C3789): no declares una entidad propia con `data_subject_ref` a `party.Party` ni a sus subtipos
+`party.Person` y `party.Account`, ni `grants` sobre una propia que publique `archive`; el `archive` de la parte (por el
+`data_subject_ref`) o el de la propia (por los `grants`) da `INTERNAL`. Hasta entonces, un dato personal de la empresa
+va como campo `ext_` `pii` sobre `party.Person` o `party.Account`. Para una `ref` restrict a una archivable, el hint de
+la build: «Usá un campo string con el id (sin FK) hasta (A); ver C3789».
+
 ## Los campos
 
 Los tipos con columna propia: `string`, `text`, `email`, `int`, `bigint`, `decimal`, `bool`, `date`, `timestamp`, `enum`,
-una `ref` a una entidad de la plataforma (`on_delete` `restrict` o `nullify`, nunca `cascade`; una `ref` a `core.User`
-declara `on_deactivate`) y un `money` en las monedas que publica la plataforma.
+una `ref` a una entidad de la plataforma que **no publique `archive`** (un subtipo de la parte tampoco vale: cuenta como
+`party.Party`; `on_delete` `restrict` o `nullify`, nunca `cascade`; una `ref` a `core.User` declara `on_deactivate`) y un
+`money` en las monedas que publica la plataforma.
 
 - **La clase**: `public`, `internal`, `pii` o `sensitive`.
+- **Una `ref` hacia una entidad que publica `archive` no se puede (C3789)**: deja el `archive` de esa entidad en
+  `INTERNAL` y la build la rechaza; `nullify` tampoco, porque una entidad que publica `archive` no la recibe (L20-R7).
+  La salida es un `string` con el id, sin FK ni integridad referencial: «Usá un campo string con el id (sin FK) hasta
+  (A); ver C3789». Los subtipos cuentan como su supertipo: una `ref` a `party.Person` o a `party.Account` deja el
+  `archive` de `party.Party` en `INTERNAL`. El sujeto de una entidad propia (`data_subject_ref`) la plataforma lo exige
+  como `ref` a `party.Party`, y archivar la parte que lo tiene contesta `INTERNAL`: por eso, hasta (A), no se declara
+  (ver arriba).
 - **Un campo `pii`** declara su `pii_shape` (`name`, `email`, `phone`, `document`, `date`, `amount` o `free_text`), se
   enmascara al leer, no se busca, no se filtra, no se ordena —solo admite un índice único— y sobre un subtipo de la parte se
   escribe con `update`, en los estados que abre el `editable` del destino.
@@ -130,7 +161,9 @@ declara `on_deactivate`) y un `money` en las monedas que publica la plataforma.
 
 **Lo que el agente ve y puede escribir se declara en `surface`**, por entidad: `fields` publica un campo (`hidden` lo declara
 sin publicarlo), `filters` suma filtros al `query`, `create` lista los campos publicados que toma el alta y `editable` lista,
-por estado del destino, los que edita el `update`. Un estado que la plataforma cierra no se abre, y un campo que entra a
+por estado del destino, los que edita el `update`. **`filters` y `order_by` solo nombran campos publicados**: filtrar u ordenar por
+uno sin publicar deja deducir su valor, así que la build lo rechaza (C3776) y un `computed` sin columna —el de días— exige
+publicado el timestamp del que sale. Un estado que la plataforma cierra no se abre, y un campo que entra a
 `create` es opcional para quien llama. **`editable` pide que el destino publique `update`**, y `create` que publique
 `create`: sobre una entidad que no lo hace —hoy `crm.Account` no tiene `update`— el campo se declara y se lee, pero no se
 publica para escribir.
