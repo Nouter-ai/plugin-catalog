@@ -14,9 +14,9 @@ calls to run work on the user's behalf. It is not the Anthropic API. If the requ
 
 - This is Nouter, not Anthropic. If the repo already talks to `@anthropic-ai/sdk` directly, or to
   `api.anthropic.com`, stop and ask: moving a client to Nouter is a decision, not a translation.
-- This guide documents `@nouter/platform-cli` `>=0.3.0 <0.4.0`, in lockstep with `@nouter/platform`. Before you use a
+- This guide documents `@nouter/platform-cli` `>=0.5.0 <0.6.0`, in lockstep with `@nouter/platform`. Before you use a
   command, run `nouter-platform --version`: if the version is outside that range, install the matching one
-  (`npm i -g @nouter/platform-cli@0.3.0`, or the same version as a devDependency of the repo) and check again. The
+  (`npm i -g @nouter/platform-cli@0.5.0`, or the same version as a devDependency of the repo) and check again. The
   paths and flags in this guide are the ones of that range.
 - The code calls Nouter through the SDK `@nouter/platform` (sessions, messages, usage) or the CLI `nouter-platform`
   (agents, environments, keys). Raw HTTP only when the user explicitly asks. `client.platform.request` is the raw
@@ -67,6 +67,8 @@ would use, without printing it.
 nouter-platform apply -f ./acme --dry-run
 nouter-platform apply -f ./acme
 nouter-platform agents list --json
+nouter-platform sessions list --agent <agent-id>
+nouter-platform usage --days 7 --group-by day,model
 ```
 
 ```ts
@@ -87,12 +89,19 @@ accepts.
 | Command | What it does |
 | --- | --- |
 | `nouter-platform login --api-key` | Read the key from stdin and store it for this API URL |
-| `nouter-platform logout` | Remove the stored key from this machine |
-| `nouter-platform whoami` | Show the organization, the role and the scopes |
+| `nouter-platform login --browser` | Log in through the console; a loopback server receives the code |
+| `nouter-platform login --paste` | Log in by pasting the `code#state` of a remote session |
+| `nouter-platform logout` | Revoke the CLI session and remove the stored credential |
+| `nouter-platform logout --all` | Revoke every CLI session of this user |
+| `nouter-platform whoami --json` | Show the organization, role, scopes and the session |
+| `nouter-platform auth sessions list` | List this user's CLI sessions |
+| `nouter-platform auth sessions revoke <session-id>` | Revoke one of the CLI sessions |
+| `nouter-platform elevate` | Confirm it's you for two hours on this CLI session |
 | `nouter-platform auth status` | Show which credential the CLI would use, without printing it |
 | `nouter-platform version` | Show the CLI version and the version of the SDK it ships |
 | `nouter-platform agents list` | List the agents |
 | `nouter-platform agents get <agent-id>` | Show one agent |
+| `nouter-platform agents archive <agent-id> --yes` | Archive one; needs `agents:admin` or an elevated session |
 | `nouter-platform environments list` | List the environments |
 | `nouter-platform environments get <environment-id>` | Show one environment |
 | `nouter-platform service-accounts list` | List the service accounts |
@@ -106,6 +115,25 @@ accepts.
 | `nouter-platform federation rules archive <rule-id>` | Archive one |
 | `nouter-platform federation token` | Exchange the federated identity for a platform access token |
 | `nouter-platform apply -f ./acme --dry-run` | Plan the files; drop `--dry-run` to apply them |
+| `nouter-platform eval ./evals` | Run an eval suite against an agent and print the report |
+| `nouter-platform sessions list --agent <agent-id>` | List the agent sessions, filtered by status, person and date |
+| `nouter-platform sessions get <session-id>` | Show one session with its stats and its cost |
+| `nouter-platform sessions events <session-id>` | Print the trace of one session, one line per event |
+| `nouter-platform usage --days 7 --group-by day,model` | Read the usage and the cost, one page at a time |
+| `nouter-platform usage limits --agent-id <agent-id>` | Read the effective usage limits of the organization, or of an agent |
+| `nouter-platform usage rate-limits` | Read the deployment's request limits per minute and per day, and one entry per API key |
+| `nouter-platform keys list` | List the organization API keys, without the key value |
+| `nouter-platform keys create --name acme --preset backend` | Create a key and print it once |
+| `nouter-platform keys rotate <key-id> --grace-period-seconds 3600 --yes` | Rotate a key with a grace period and print the new one once |
+| `nouter-platform keys revoke <key-id> --yes` | Revoke a key; warns when it is the key this process uses |
+
+## Logging in from an agent
+
+- An agent must not run `login --paste` or ask the user to paste the code in the chat; tell the user to run
+  `nouter-platform login` in their own terminal. The `code#state` is a credential: never ask for it, echo it or
+  store it.
+- The same applies to `elevate`: the person approves it in their own terminal, and the agent never asks for the code
+  or pastes it on their behalf.
 
 ## Reading map
 
@@ -113,6 +141,8 @@ accepts.
 | --- | --- |
 | get the first key, rotate it, or use service accounts and federation | [auth](references/auth.md) |
 | write an agent or an environment as a file and apply it | [resources](references/resources.md) |
+| run an eval suite before applying an agent | [evals](references/evals.md) |
+| take an agent declared on a site to a tested session with per-session credentials | [end to end](references/end-to-end.md) |
 | open a session, send an event and read the stream | [sessions](references/sessions.md) |
 | call `/v1/messages` or point Claude Code at Nouter | [messages](references/messages.md) |
 | read the models, the usage and the cost | [models and usage](references/models-usage.md) |
@@ -128,9 +158,29 @@ accepts.
 - A `429` carries `Retry-After`; wait that long instead of retrying in a loop.
 - Batches are not in the API yet. Do not call a batch route from memory; [pending](references/pending.md) has the
   owner and the plan.
+- `sessions` reads agent sessions, not the login sessions of `auth sessions`, and it needs a **workspace** credential:
+  an organization key gets a 403 `workspace_required`.
+- The session cost is in cents (`"4"` is `$0.04`) and the usage cost is in micro-USD (`"3402110"` is `$3.402110`).
+  Do not mix the two units, and do not convert one into the other.
 
 The rest of the contract —deployments and their runs, dreams, memory stores, skills, tunnels, trigger events, user
-profiles, vaults, tenants, workspaces, webhooks, telemetry, billing, audit events, privacy, IP allowlists, model cards
-and the admin settings— is outside this guide. The test classifies those families by prefix: each `FUERA` entry covers
-its path and everything under it, so a new route outside those prefixes fails the test until it is documented. What is
-not in `api/openapi.yaml` yet, with its owner, is in [pending](references/pending.md).
+profiles and vaults (beyond the path in [end to end](references/end-to-end.md)), tenants, workspaces, webhooks,
+telemetry, billing, audit events, privacy, IP allowlists, model cards and the admin settings— is outside this guide. The
+test classifies those families by prefix: each `FUERA` entry covers its path and everything under it, so a new route
+outside those prefixes fails the test until it is documented. What is not in `api/openapi.yaml` yet, with its owner, is
+in [pending](references/pending.md).
+
+## Feedback
+
+Report product bugs, feature requests and questions at
+https://github.com/Nouter-ai/feedback. Use the "Bug report / Error", "Feature
+request / Funcionalidad" or "Question / Pregunta" form. In the "Product /
+Producto" field, "This feedback channel / Este canal de feedback" is for
+feedback about the channel itself.
+Only bugs and features of Nouter products.
+What a single customer needs belongs to that customer's implementation, not to
+an issue. Never include customer data. Agents: read
+https://github.com/Nouter-ai/feedback/blob/main/AGENTS.md before opening one.
+Security issues go through the repository's private vulnerability reporting.
+If your GitHub account is an Enterprise Managed User (EMU), follow the
+feedback repository's README.
