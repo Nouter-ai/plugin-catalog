@@ -66,18 +66,74 @@ publicás con `site publish`; tu contacto la da de alta y despliega el runtime.
 | --- | --- |
 | La declaración (`site()` y `agent()`) en el `module.ts`, con su historial regenerado y publicada | vos |
 | El armado de los archivos del sitio en tu máquina | vos, con `nouter-sor site build` |
+| La prueba del front en tu máquina contra el sitio de un sandbox, antes de publicar | vos, con `nouter-sor site dev` |
 | La publicación de esos archivos en el ambiente | vos, con `nouter-sor site publish` |
 | El alta del sitio en el ambiente (`sor site provision`, con su origen y sus redirecciones) y el despliegue del runtime | tu contacto de Nouter |
 
 ```sh
 nouter-sor site build <dir> --entry <archivo> --out <dir>
+nouter-sor site types --manifest <archivo> --site <slug> --out <dir> [--check]
+nouter-sor site openapi --out <ruta>
 nouter-sor site publish <empresa> <ambiente> <sitio> --from <dir> --reason "…"
 ```
 
-`site build` no usa sesión ni red: arma los archivos en tu máquina. `site publish` los sube al ambiente y **pide un login de
+`site types` tampoco usa sesión ni red: desde el manifest compuesto de la empresa escribe el `.d.ts` y el
+`site.schema.json` del sitio, con solo lo que el `expose` deja ver de su audiencia. `--check` no escribe y sale `1` si los
+archivos del repo están atrasados, y `64` con `site_not_found` si el `--site` no está en el manifest. El manifest compuesto
+hoy lo baja tu contacto.
+
+`site openapi` escribe el documento del runtime que viaja con la CLI (`runtime-openapi.json`), byte a byte: es la forma
+legible del contrato del navegador, para leerlo o para un mock, sin abrir sesión.
+
+`site build` no usa sesión ni red: arma los archivos en tu máquina. Para probar el front antes de publicar, `nouter-sor site
+dev` lo sirve en tu máquina y reenvía la API al sitio de un sandbox, con la sesión de una persona de prueba (abajo, «Probar el
+front en tu máquina»). `site publish` los sube al ambiente y **pide un login de
 los últimos 10 minutos** —`platform.site.publish` está entre los verbos que lo exigen—, igual que promover: si la sesión
 venció, se vuelve a entrar y se repite. El alta y el despliegue no son del delegado: hasta que tu contacto los corre, el sitio
 está declarado y publicado, pero no se sirve.
+
+## Probar el front en tu máquina
+
+`site dev` sirve tu front en `http://127.0.0.1:<puerto>` y reenvía la API al sitio publicado de un **sandbox de dev**, con la
+sesión de una persona de prueba. Así ves el front con la API, los permisos y los errores reales, sin publicar cada cambio.
+No usa tu login de la CLI ni habla con producción.
+
+```sh
+nouter-sor site dev --origin https://<host> --front dist --session-file ~/.sitio-sesion --spa
+nouter-sor site dev --origin https://<host> --front http://127.0.0.1:5173 --session-file ~/.sitio-sesion
+```
+
+- **`--origin`** es el origen del sitio en el sandbox, como lo da tu contacto: `https://` y el host, sin ruta. Solo acepta
+  sitios de un sandbox de dev (`sandbox_partial` o `sandbox_empty`); con producción o con un sandbox de datos reales sale 64,
+  y no hay forma de saltearlo.
+- **`--front`** es la carpeta que armó tu bundler (o la que dejó `site build`; si tiene `bundle.json`, se sirve su `entry`) o
+  tu servidor de desarrollo, si ya lo tenés corriendo en tu máquina (solo `http://127.0.0.1`, `http://localhost` o
+  `http://[::1]` con puerto). Con el servidor de desarrollo, la recarga en caliente funciona por el mismo puerto.
+- **`--spa`** contesta con `index.html` una ruta que no es un archivo, como el runtime. **`--port`** cambia el 7357.
+- **La sesión** va en un archivo que solo podés leer vos (`chmod 600`), o por la entrada estándar con `--session-stdin`.
+  Nunca por argumento.
+
+Al arrancar, imprime una URL con `?token=`: abrila tal cual. Es el secreto de esa corrida, y sin él el proxy contesta 403. Si
+cerrás y volvés a arrancar, la URL cambia.
+
+**La sesión de la persona de prueba.** `site dev` no hace el login: lo hacés vos en el sitio del sandbox.
+
+1. Abrí `https://<host>` en el navegador y entrá como la persona de prueba.
+2. En las herramientas del navegador (Application → Cookies → `https://<host>`), copiá el valor de `__Host-session`. Es
+   `HttpOnly`: `document.cookie` no lo muestra, las herramientas sí.
+3. Guardalo solo en un archivo con `chmod 600`, sin que quede en el historial de la terminal: nada de `echo <valor> >`.
+   Con `umask 077; cat > ~/.sitio-sesion`, pegás, Enter y Ctrl-D, y el archivo nace con `600`. O no lo guardes: pasalo por la
+   entrada estándar con `--session-stdin` (en macOS, `pbpaste | nouter-sor site dev --origin https://<host> --front dist --session-stdin`).
+4. Si la sesión vence, la API contesta `SESSION_EXPIRED` (401): volvé a entrar, copiá la nueva y reiniciá `site dev`.
+
+**Lo que tenés que saber:**
+
+- Tu front llama a la API con rutas **relativas** (`/api/v1/...`, `/config.json`), como en producción. Un front que escribe
+  `https://<host>` se saltea el proxy y el navegador lo bloquea.
+- El login (`/api/v1/auth/...`, el logout incluido) no pasa por `site dev`: la sesión se cambia en el sitio del sandbox.
+- La sesión de prueba usa los topes reales del sitio: un front que consulta en bucle ve `429`, como lo vería publicado.
+- La CSP local es mínima: solo limita a dónde se conecta tu front. La CSP estricta del runtime (arriba) se prueba publicando
+  en el sandbox.
 
 ## Una aplicación hecha con un bundler (React y Vite)
 
