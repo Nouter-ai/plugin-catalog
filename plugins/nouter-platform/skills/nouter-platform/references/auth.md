@@ -45,19 +45,36 @@ The CLI reads `NOUTER_PLATFORM_API_KEY` when it is in the process; otherwise it 
 npm i -g @nouter/platform-cli
 printf '%s' "$NOUTER_PLATFORM_API_KEY" | nouter-platform login --api-key
 nouter-platform login --browser
-nouter-platform whoami
+nouter-platform login --paste
+nouter-platform whoami --json
+nouter-platform auth sessions list --json
+nouter-platform auth sessions revoke <session-id>
+nouter-platform elevate
 nouter-platform auth status
 nouter-platform logout
 ```
 
 `login --api-key` is the non-interactive path for CI and for terminals without a browser. `login --browser` opens the
-console at `/cli/login` and waits for the approval on a loopback server; until the console ships that page, use
-`--api-key`. `whoami` shows the organization, the role and the scopes. `auth status` says which credential the CLI would
-use (`API key (NOUTER_PLATFORM_API_KEY)`, `federation (rule …)`, `login token` or `none`) without exchanging anything
-and without printing it. `logout` only removes the local credential; revoke the key in the console.
+console at `/cli/login` and waits for the approval on a loopback server; the code never shows in the terminal.
+`login --paste` prints the console URL and reads the `code#state` from stdin without echo, for a remote session (SSH,
+Codespaces or a Linux machine without a display); with no flag the CLI detects a remote session and picks paste mode,
+saying which signal it saw. `--browser` and `--paste` win over the detection. `whoami` shows the organization, role and
+scopes, and with `--json` the installation and the session limits (expiry at seven days, the 24-hour idle cutoff and
+`elevated_until`). `auth status` says which credential the CLI would use (`API key (NOUTER_PLATFORM_API_KEY)`,
+`federation (rule …)`, `login token` or `none`) without exchanging anything and without printing it. `logout` revokes
+the session in the server and then removes the local credential; if the server does not answer it removes the local one
+and exits 2. `logout --all` revokes every session of the user. `auth sessions list` lists the user's sessions,
+`auth sessions revoke <session-id>` revokes one, and `elevate` renews the two-hour step-up that the destructive verbs
+ask for.
+
+An agent must not run `login --paste` or ask the user to paste the code in the chat; tell the user to run
+`nouter-platform login` in their own terminal. The same applies to `elevate`: the person approves it in their own
+terminal, and the agent never asks for the code. The `code#state` is a credential: never ask for it, echo it or
+store it.
 
 The CLI refuses to send a stored key whose URL differs from `NOUTER_PLATFORM_BASE_URL`; run `login` again against that
-URL. A key from the variable is accepted with any URL.
+URL. A key from the variable is accepted with any URL. A CLI session token (`nps_…`) is stored in 0600 under a 0700
+directory; a file another user can read is rejected with `STORAGE_INSECURE` and exit 77.
 
 ## Create, rotate and revoke a key
 
@@ -65,6 +82,24 @@ From the SDK, the `client.platform.apiKeys` resource wraps the `/v1/oma/api_keys
 create and rotate responses. The credential that calls `create` or `rotate` needs `keys:write` (and `keys:admin` for a
 key of someone else); neither the `backend` nor the `ci` preset carries it, so these calls run with the console session
 or with a key minted with `keys:write`.
+
+```sh
+nouter-platform keys list --json
+nouter-platform keys create --name acme-backend --preset backend
+nouter-platform keys create --scopes agents:read,usage:read --expires-at 2027-05-30T14:05:27.000Z
+nouter-platform keys rotate ak_… --grace-period-seconds 3600 --yes
+nouter-platform keys revoke ak_… --yes
+```
+
+`keys list` reads `GET /v1/oma/api_keys` and shows `id`, `name`, `prefix`, `status`, `scopes`, `expires_at` and
+`last_used_at`; the key value never comes back, only the `prefix`. `last_used_at` is in milliseconds in the JSON and the
+table prints it as ISO 8601 UTC.
+
+`keys create` posts to `POST /v1/oma/api_keys`. `--preset backend|ci` expands `KEY_PRESETS` and cannot be combined with
+`--scopes`; `--expires-at` takes an ISO 8601 instant and `--agent-id` binds the key to one agent. The new key is printed
+once on `stdout`, one line, so it can be redirected or piped to the secret manager; the metadata (id, name, scopes,
+expiry) goes to `stderr`. With `--json`, `stdout` carries the whole response, `key` included. The key never appears in
+an error message, not even when the server repeats it in the body of a failed request.
 
 ```ts
 import { NouterPlatform, KEY_PRESETS } from "@nouter/platform";
@@ -91,7 +126,20 @@ Rotating returns `201` with the new key (same name, scopes, agent and expiry) an
 key that is already rotated and still in its grace, or an expired one, is not rotated again (`409`). `GET /v1/oma/me`
 (through `client.platform.me.get()`) returns the role and the effective scopes of the key.
 
-`DELETE /v1/oma/api_keys/{id}` revokes a key (`client.platform.apiKeys.revoke`). Give the `id`, not the value. A key of
+`keys rotate <key-id>` posts to `POST /v1/oma/api_keys/{id}/rotate`. It needs `--yes`; without it the command names the
+key it would touch and exits `1` without calling the API. `--grace-period-seconds` defaults to `0` (the old key dies at
+once). The new key is printed once on `stdout`, one line, with the metadata (id, name, expiry) on `stderr`; `--json`
+carries the whole response, `key` included. Before rotating, the CLI resolves the target key's `prefix` with `keys list`
+and warns on `stderr` if it is the key this process is authenticated with: once the grace ends, the CLI is left without
+a credential. The comparison uses the first 12 characters for an environment key and 8 for the rest; with a federated
+token (bearer transport) there is no key to compare. If `keys list` answers `403` (a credential with `keys:write` but
+not `keys:read`), the command warns and still rotates.
+
+`keys revoke <key-id>` sends `DELETE /v1/oma/api_keys/{id}` (`client.platform.apiKeys.revoke`). It needs `--yes`;
+without it the command names the key it would touch and exits `1` without calling the API. Before revoking, the CLI
+runs the same own-key check as `keys rotate` and warns on `stderr` when the key is the one this process is
+authenticated with; with a federated token (bearer transport) there is no key to compare, and a `403` from the list is
+a warning, not a block. `--json` prints the `api_key_deleted` response. Give the `id`, not the value. A key of
 a service account or a federated token gets `403` `admin_required` on the writes of service accounts and federation: an
 inhuman identity does not mint another, so those writes need a person's credential.
 

@@ -86,16 +86,26 @@ same header and backoff. When in doubt, read the history at `GET /v1/sessions/{s
 
 ## Outputs, resources and threads
 
-- **Outputs** are the files the agent produced. List them and download one by name. The pinned SDK has no typed
-  `sessions.outputs` resource, so call these two routes through the official client, which is public and readonly:
-  ``await client.anthropic.get(`/v1/sessions/${sessionId}/outputs`)``. `client.platform.request` does not apply here:
-  it only takes `/v1/oma/…` paths.
+- **Outputs** are the files the agent produced, typed as `client.platform.sessions.outputs` (`list` and `content`).
+  Both calls send the `anthropic-beta: managed-agents-2026-04-01` header themselves, so they take no `beta` options.
+  The list does not paginate: it returns `{ data, has_more: false }` and accepts no cursor. `content` returns the raw
+  `Response`, not text, so the bytes survive; **read or cancel `body`** or the connection stays taken. The two routes
+  are `/v1/sessions/…`, so they do not go through `client.platform.request`.
 - **Resources** are what the session mounts (a repository, a file, a memory store), through
   `client.beta.sessions.resources` (`list`, `add`, `retrieve`, `delete`).
 - **Threads** are the sub-conversations the agent spawns, through `client.beta.sessions.threads` (`list`, `retrieve`,
   `archive`), each with its own events and stream under `threads/{threadId}/events`.
 
 ```js
+import { writeFile } from "node:fs/promises";
+
+const outputs = await client.platform.sessions.outputs.list(session.id);
+for (const output of outputs.data) console.log(output.filename, output.size_bytes);
+
+const response = await client.platform.sessions.outputs.content(session.id, "report.csv");
+const bytes = new Uint8Array(await response.arrayBuffer());
+await writeFile("report.csv", bytes);
+
 for await (const thread of client.beta.sessions.threads.list(session.id, {}, beta)) {
   console.log(thread.id);
 }
@@ -103,6 +113,28 @@ for await (const resource of client.beta.sessions.resources.list(session.id, {},
   console.log(resource.id);
 }
 ```
+
+If you only need the response headers, `await response.body?.cancel()` releases the connection without reading the
+bytes; a body left unread keeps it taken.
+
+## Read the sessions from the CLI
+
+The CLI reads the same history without writing code:
+
+```sh
+nouter-platform sessions list --agent <agent-id> --status idle --since 2026-11-01
+nouter-platform sessions get <session-id>
+nouter-platform sessions events <session-id> --type span.model_request_end
+```
+
+`sessions list` filters by `--agent`, `--agent-version` (it needs `--agent`), `--user-profile`, `--status` (repeated
+or comma-separated), `--since`/`--until` (a date or RFC 3339) and `--order`, and `--include-archived` adds the archived
+ones. `get` prints the session with its stats, its tokens and its cost; `events` prints the trace, one line per event.
+The three accept `--json` for the raw response. These commands read agent sessions, not the login sessions of
+`auth sessions`, and they need a workspace credential: an organization key gets a 403 `workspace_required`.
+
+The `span.*` events are the trace of each model request: `span.model_request_end` shows its input and output tokens.
+The body of the request to the model is not in the API yet; [pending](pending.md) has the route and its owner.
 
 ## API routes
 
@@ -135,4 +167,7 @@ session or a resource is outside this guide.
 - Open the stream before sending the event; the stream does not end by itself.
 - The first resumable event is not the answer, and a queued event is not an anchor: resuming with it gives `400`.
 - `user_profile_id` is fixed at create and cannot change after.
-- Every Managed Agents call needs `anthropic-beta: managed-agents-2026-04-01`.
+- An output download returns a `Response`: read `arrayBuffer()`/`text()` or cancel `body`, or the connection stays
+  taken.
+- Every Managed Agents call needs `anthropic-beta: managed-agents-2026-04-01`; `client.platform.sessions.outputs` sends
+  it for you.

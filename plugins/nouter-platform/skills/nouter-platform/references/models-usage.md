@@ -2,7 +2,7 @@
 
 The models an organization can call are its **Model Cards**, one per model, plus the built-in models. An agent points
 at a card with `agent.model = card.model_id`. The usage is the ledger of every model request, grouped by day, model,
-agent, person, session or API key; the cost is a string in micro-USD.
+agent, its version, person, session or API key; the cost is a string in micro-USD.
 
 ## The cards and `/v1/models`
 
@@ -41,9 +41,11 @@ not touch agents already created.
 ## The usage
 
 `GET /v1/oma/usage` reads the ledger. Send `days=7|30|90` or an explicit `starting_at`/`ending_at` (at most 366 days),
-and `group_by[]` with up to five dimensions: `day`, `model`, `agent`, `user_profile`, `session` or `api_key`. The
-response is `{ from, to, ending_at, group_by, rows, next_page }`, plus `models`, `sessions` and `line_items` for the
-console. Paging is `limit` (up to 10 000 rows) and the opaque `page` from `next_page`.
+and `group_by[]` with up to five dimensions per request from `day`, `model`, `agent`, `agent_version`,
+`user_profile`, `session`, `api_key`, `workspace` and `service_tier`; the CLI exposes the first six. A row grouped by
+`agent_version` carries it, `null` when the request has no version. The response is
+`{ from, to, ending_at, group_by, rows, next_page }`, plus `models`, `sessions` and `line_items` for the console.
+Paging is `limit` (up to 10 000 rows) and the opaque `page` from `next_page`.
 
 ```ts
 const usage = await client.platform.usage.list({ days: "7", group_by: ["day", "model"] });
@@ -63,6 +65,33 @@ for (const row of usage.rows) {
 The CSV export is the same report: `client.platform.usage.export({ days: "7" })` hits `GET /v1/oma/usage/export` with
 `format=csv` and returns the text.
 
+## The usage from the CLI
+
+`nouter-platform usage` reads one page of the same ledger:
+
+```sh
+nouter-platform usage --days 7 --group-by day,model
+nouter-platform usage --since 2026-11-01 --until 2026-11-30 --group-by model
+nouter-platform usage --days 30 --group-by agent,agent_version --user-profile <profile-id>
+```
+
+`--days` takes `7`, `30` (the default) or `90`, and it does not combine with `--since`/`--until`; a date is
+`YYYY-MM-DD` or RFC 3339, inclusive. `--group-by` is repeated or comma-separated, up to five of `day` (the default),
+`model`, `agent`, `agent_version`, `user_profile` and `session`. `--limit` goes up to 10 000 rows (1 000 by default).
+
+The command prints one page and does not follow `next_page` by itself: on stderr it writes the full command that
+repeats the page, with the flags that were used, and exits 0. The cursor alone is not enough, because it carries the
+grouping and not the range:
+
+```sh
+Next page: nouter-platform usage --group-by day,model --days 7 --page <cursor>
+```
+
+Follow that command with the new `--page`; if the cursor has characters the shell interprets, it comes quoted. `--json`
+prints the whole response, including `models`, `sessions` and `line_items`, and the same warning goes to stderr. The
+cost of this report is `cost_micros`, in micro-USD with six decimals (`"3402110"` is `$3.402110`); the session detail
+of `sessions get` shows the list cost in cents (`"4"` is `$0.04`). The two units never meet.
+
 ## The limits
 
 An owner or an admin sets the limits in the console; the guide reads the effective ones. `GET /v1/oma/usage_limits`
@@ -70,12 +99,19 @@ An owner or an admin sets the limits in the console; the guide reads the effecti
 value of that level, `null` when it has none), `effective_max_cost_micros` (what applies, `null` when it is off) and
 `effective_from`, which says where the value comes from: `agent`, `organization`, `deployment` or `null` (off).
 
+The CLI reads the same response: `nouter-platform usage limits` reads the organization's effective limits and
+`nouter-platform usage limits --agent-id <agent-id>` reads an agent's; `--json` prints the whole object.
+
 A level with `max_cost_micros: null` inherits: the agent from the organization, and the organization from the deployment
 default. A `"0"` turns that level off. An agent lists `conversation`, `person_day` and `agent_day`; the organization
 also lists `org_day` and `org_month`. `GET /v1/oma/usage_limits/consumption` shows the spend per level and subject
 for a day (`day`, `kind`, `agent_id` and `user_profile_id` filter it), with `spent_micros`, `limit_micros` and
 `resets_at`. Only
 subjects that spent something get a row; a level with a limit and no spend does not.
+
+`GET /v1/oma/usage_limits/notices` lists the 80 % and 100 % notices already sent, newest first, with the level, the
+subject, the period, the threshold, the limit that was crossed and `sent_at` in RFC 3339. `kind`, `subject_id`,
+`threshold`, `period` and `since` filter it. It does not carry the spend: read it in `/usage_limits/consumption`.
 
 ```ts
 const limits = await client.platform.usageLimits.get({ agent_id: "agent_01assistant" });
@@ -103,6 +139,9 @@ for (const entry of rateLimits.data) {
 }
 ```
 
+The CLI reads the same response: `nouter-platform usage rate-limits` prints the organization's limits per minute and
+per day and one entry per API key, with the current count; `--json` prints the whole object.
+
 A `429` is `rate_limit_error` and carries `Retry-After` in seconds. Wait that long instead of retrying in a loop; the
 spend limits are soft, so several requests already in flight can cross the limit. The codes depend on what tripped:
 `quota_exhausted`, `spend_limit_reached`, `daily_session_quota`, `rate_limited`, `stream_limit_reached` or
@@ -120,6 +159,7 @@ All of these are in `api/openapi.yaml`. Writing the limits needs `settings:admin
 | `GET` | `/v1/oma/usage/export` | `usage:read` |
 | `GET` | `/v1/oma/usage_limits` | `usage:read` |
 | `GET` | `/v1/oma/usage_limits/consumption` | `usage:read` |
+| `GET` | `/v1/oma/usage_limits/notices` | `usage:read` |
 | `GET` | `/v1/oma/rate_limits` | `usage:read` |
 
 ## Pitfalls
