@@ -2,7 +2,7 @@
 name: sor-implementer
 description: Implementar, configurar o extender una empresa del SOR desde un partner delegado: entrar con `nouter-sor`, leer y promover ambientes, configurar el CRM y el LMS con el MCP, extender el modelo de la empresa en su repo y declarar un sitio. Usar cuando alguien de un partner delegado implementa una empresa de Nouter —su CRM, su LMS, su modelo y su sitio— desde su propia terminal.
 metadata:
-  nouter-sor-cli-min: "0.1.9"
+  nouter-sor-cli-min: "0.1.11"
 ---
 
 # Implementar una empresa del SOR

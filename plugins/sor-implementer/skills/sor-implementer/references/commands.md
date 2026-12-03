@@ -90,9 +90,10 @@ mano admite hasta 200 caracteres (`A-Za-z0-9._:-`).
 | `nouter-sor tenant activate <empresa> --nouter-space-id <32 hex> --reason "…"` | activa la empresa de un espacio de tu delegación pendiente |
 | `nouter-sor environment create <empresa> <sbx-N> --type sandbox_full --from prod [--image sha256:…] [--connector <id>=<modo>]… [--blob-strategy <s>] [--expires-at <instante>] --reason "…"` | crea un sandbox de la empresa; el sink sale de ella. `--image` es la imagen del ambiente, `--connector` fija el modo de un conector (`<id>=<modo>`, repetible), `--blob-strategy` es `redact` o `empty` según el tipo y `--expires-at` el vencimiento (14 días por defecto, tope de 90) |
 | `nouter-sor environment set-client-policy <empresa> <ambiente> --client <client_id> (--scope <scope>… \| --scope '*' \| --remove) --reason "…"` | cambia los clientes de un ambiente que no es producción; `--remove` saca el cliente de la política |
+| `nouter-sor environment set-approval-client <empresa> <ambiente> --client <client_…\|URL del CIMD> --reason "…"` | pone el cliente que firma las aprobaciones de la página de un ambiente que no es producción y despliega una revisión nueva con la misma imagen |
 | `nouter-sor environment status <empresa> <ambiente>` | el ambiente y el procedimiento que esté corriendo |
 | `nouter-sor environment events <empresa> <ambiente> [--since <instante>] [--until <instante>] [--limit <n>] [--cursor <cursor>] [--type <tipo>] [--aggregate-type <tipo>] [--decision <allow\|deny>] [--verb <verbo>]` | los eventos y las decisiones de autorización del ambiente, cerrados y paginados; nunca el `payload` ni el `before` |
-| `nouter-sor environment logs <empresa> <ambiente> [--origin <origen>] [--execution <uuid>] [--call <uuid>] [--verb <verbo>] [--error-code <código>] [--level <nivel>] [--since <instante>] [--until <instante>] [--limit <n>] [--cursor <cursor>]` | las llamadas a verbos del ambiente con su `error_code`; en la v1, sin `stdout` ni `stderr` |
+| `nouter-sor environment logs <empresa> <ambiente> [--origin <execution\|runtime\|worker\|all>] [--execution <uuid>] [--call <uuid>] [--verb <verbo>] [--error-code <código>] [--level <nivel>] [--since <instante>] [--until <instante>] [--limit <n>] [--cursor <cursor>]` | las llamadas a verbos del ambiente y las líneas estructuradas de su runtime y su worker, sin texto libre |
 | `nouter-sor mcp <empresa> <ambiente>` | la dirección del MCP del ambiente y la línea `claude mcp add` para conectarlo |
 | `nouter-sor mcp check <empresa> <ambiente> [--scope <scope>]…` | el preflight: si el ambiente va a aceptar el login del MCP y, si no, qué le falta y qué tiene que pedirle al operador |
 | `nouter-sor environment resume <empresa> <ambiente> --reason "…"` | reanuda un procedimiento que se cortó en un paso |
@@ -343,7 +344,8 @@ atiende antes; su forma es la de siempre.
   `77` con el comando para entrar de nuevo. El servidor mueve `last_used_at` con cada comando.
 - **La elevación** (el `elevate` de la sesión) es el step-up que piden los comandos destructivos o los que conceden acceso:
   `credential issue`, `control-credential issue`, `environment create`, `environment refresh`, `environment promote`,
-  `environment rollback`, `environment resume`, `environment set-client-policy`, `tenant activate`, `site publish`,
+  `environment rollback`, `environment resume`, `environment set-client-policy`, `environment set-approval-client`,
+  `tenant activate`, `site publish`,
   `site provision`, `site rollback`, `demo create`, `demo delete`, `demo transfer` y `demo withdraw`; **`model publish`
   no**. Vale 2 h desde la elevación, con un tope de 8 h desde el step-up (una elevación nueva abre otra ventana). Si el
   servicio contesta `ELEVATION_REQUIRED` (o su alias `FRESH_LOGIN_REQUIRED`), la CLI lo dice y no reintenta sola: se corre
@@ -391,6 +393,13 @@ El tope es de sandboxes vivos por empresa, entre partners, y no cuenta el que qu
 **`environment set-client-policy`** cambia la política de clientes de un ambiente que **no es de producción**: un `prod`
 contesta `FORBIDDEN` con `production_environment`, y los clientes por defecto de la instalación no se tocan. Con
 `--scope '*'` el cliente recibe todo el catálogo; con `--remove`, sale.
+
+**`environment set-approval-client`** pone el cliente que firma las aprobaciones de la página de un ambiente que **no es
+de producción** (un `prod` contesta `FORBIDDEN` con `production_environment`): un `client_…` de WorkOS o la URL https del
+documento de metadata de un cliente (CIMD). El servicio despliega una revisión nueva con la misma imagen y guarda el
+cliente recién cuando esa revisión quedó lista; si no arranca, el ambiente vuelve al cliente que servía y el cambio
+falla. El cliente de la instalación contesta `FORBIDDEN` con `installation_default_client`, y **sacar** el cliente
+(`--remove`) es del operador: un delegado recibe el mismo `FORBIDDEN`.
 
 ## Ambientes y promoción
 
@@ -486,14 +495,23 @@ el alta del ambiente, lo más nuevo). **No devuelve el `payload` ni el `before` 
 auditoría de lecturas**: los campos son estructurados y el `user_id` propio sale tal cual y el de otra persona, como un
 alias estable dentro de la delegación.
 
-**`environment logs`** lee las llamadas a verbos de las ejecuciones del ambiente, las más nuevas primero: cada ítem trae su
-`origin`, su hora, el `execution_id`, el `call_id`, el verbo, el desenlace, el `error_code`, el `status` y la latencia. En
-esta versión el único origen es `execution`; las líneas del runtime del servicio y del worker todavía no entran. Se filtra
-por `--execution` y `--call` (los ids del sobre de error, que tienen que ser un UUID o el comando sale `64` antes de la
+**`environment logs`** lee las llamadas a verbos de las ejecuciones del ambiente y, desde esta versión, las líneas
+estructuradas de su runtime y su worker, las más nuevas primero. `--origin` elige el origen: `execution` (el default),
+`runtime`, `worker`, o `all` para los tres. Con un solo origen la página sigue con `--cursor`; con más de uno los ítems se
+mezclan por hora en una sola página que **no pagina**: si algo quedó afuera, el pie dice «truncado» y conviene acotar el
+origen o la ventana. El ítem de una ejecución trae su `origin`, su hora, el `execution_id`, el `call_id`, el verbo, el
+desenlace, el `error_code`, el `status` y la latencia. El del runtime y el worker es **cerrado**: `origin`, hora,
+`severity`, `code`, `status`, `verb`, `execution_id`, `call_id`, `request_id` y `latency_ms`, sin `message`. Se filtra por
+`--execution` y `--call` (los ids del sobre de error, que tienen que ser un UUID o el comando sale `64` antes de la
 sesión), `--verb`, `--error-code`, `--level`, `--since`/`--until`, `--limit` y `--cursor`, con la misma ventana, el mismo
-tope y el mismo piso que `events`. **No devuelve `stdout` ni `stderr`, el `intent`, el `code`, el `abort_reason`, el
-`principal` ni la `idempotency_key`, ni PII en claro o secretos** (no hay texto libre que redactar en la v1), y **no hay
-`--follow`**: cada pedido es una página acotada.
+tope y el mismo piso que `events`. En `execution`, `--level` es exacto; en runtime y worker es un **mínimo**: `error`
+incluye `critical`, `alert` y `emergency`. **No devuelve el texto del contenedor (`stdout`/`stderr`), el `intent`, el
+`abort_reason`, el `principal` ni la `idempotency_key`, ni PII en claro o secretos**: lo que no es un campo permitido
+queda afuera y se cuenta en `omitted.unstructured` (texto libre) o `omitted.foreign` (de otro servicio), y **no hay
+`--follow`**: cada pedido es una página acotada. Leer el runtime o el worker tiene **presupuesto propio**: cada página que
+se le pide a Logging gasta una ficha, de 6 por minuto por delegación y 3 por minuto por persona. Si se acaba antes de la
+primera página, el comando sale `69` con `RATE_LIMITED` y el `Retry-After` del servicio («Esperá N s»). Si se acaba entre
+páginas, devuelve lo leído con el cursor para seguir. No conviene leerlo en un bucle.
 
 **`environment promote --dry-run`** pide el plan de la promoción en vez de promover: corre los mismos chequeos —el estado
 del ambiente, el despliegue abierto, el piso de la plataforma, la marca de CI y el paso `plan` con la verificación de la
@@ -512,6 +530,7 @@ elevación, lo que el servicio le pide):
 | `nouter-sor tenant activate` | `platform.tenant.activate` | sí |
 | `nouter-sor environment create` | `platform.environment.create` | sí |
 | `nouter-sor environment set-client-policy` | `platform.environment.set_client_policy` | sí |
+| `nouter-sor environment set-approval-client` | `platform.environment.set_approval_client` | sí |
 | `nouter-sor environment refresh` | `platform.environment.refresh` | sí |
 | `nouter-sor environment promote` | `platform.environment.promote` | sí |
 | `nouter-sor environment rollback` | `platform.environment.rollback` | sí |
@@ -530,7 +549,7 @@ elevación, lo que el servicio le pide):
 | `nouter-sor tenant pin` | `platform.model.publication` | no |
 
 Las lecturas —`access`, `tenant list`, `tenant show`, `credential list`, `control-credential list`, `environment status`,
-`site status`— no
+`environment events`, `environment logs`, `site status`— no
 llaman a un verbo: leen una ruta del control y quedan en `delegate_reads`. **`releases` es local**: lee la nota y el
 estado de soporte que viajan en el paquete, no usa tu sesión (salvo `--online`, que sale a npm y al espejo público) y no
 queda en `delegate_reads` porque no llega al control. **`model status` es la excepción**: es una

@@ -36,7 +36,7 @@ Un error de la API llega en el sobre del `--json` (`error`) o en el texto que im
 
 ## Los códigos
 
-Los 40 códigos publicados en el catálogo —`published` quiere decir que tienen región en el `.d.ts`, no que el delegado
+Los 41 códigos publicados en el catálogo —`published` quiere decir que tienen región en el `.d.ts`, no que el delegado
 los vea—. Los que el delegado recibe y no están publicados van en C4452. Los códigos de las reglas de una empresa no
 están acá: viajan dentro de `RULE_VIOLATION`, en `details.violations[]` (ver
 [un código de tu modelo](#un-código-de-tu-modelo)).
@@ -62,6 +62,7 @@ están acá: viajan dentro de `RULE_VIOLATION`, en `details.violations[]` (ver
 | `FORBIDDEN` | forbidden | el permiso del verbo dijo que no | leé `field` y `details`; si la autorización no es tuya, pedíselo a Nouter |
 | `GRANT_LIMIT_REACHED` | exhausted | el sujeto ya tiene el máximo de concesiones activas | esperá a que venza una, o pedíselo a Nouter para revocar una |
 | `IDEMPOTENCY_KEY_REUSED` | conflict | la misma clave se usó con otro pedido | corregí la `--idempotency-key`: una clave es de un pedido exacto; usá una nueva para el nuevo |
+| `IMPORT_REQUESTER_WITHOUT_PARTY` | invalid_input | el archivo es de una importación (`purpose: import_staging`) y la persona por la que actuás todavía no tiene parte | corregí: creá la parte de esa persona y repetí el `request_upload`; el archivo es de su parte, no de la tuya |
 | `INSUFFICIENT_SCOPE` | forbidden | el scope que pide el verbo no es tuyo en este ambiente | pedíselo a Nouter: `details.required_scope` y `details.cause` dicen qué falta y por qué |
 | `INTERNAL` | internal | una invariante de la plataforma se rompió | pedíselo a Nouter con el `execution_id` |
 | `INVALID_ARGUMENT` | invalid_input | la validación de la forma rechazó la entrada | corregí `field` con lo que dice `hint` y repetí |
@@ -77,13 +78,17 @@ están acá: viajan dentro de `RULE_VIOLATION`, en `details.violations[]` (ver
 | `SANDBOX_RUNTIME_ERROR` | invalid_input | tu script lanzó algo que no es un `ApiCallError` | corregí el script con `details.line` y `details.stack`, y repetí |
 | `SEGREGATION_OF_DUTIES` | forbidden | el aprobador es la misma persona que pidió la aprobación | pedíselo a Nouter: la aprobación necesita otro aprobador |
 | `STALE_VERSION` | conflict | el `expected_version` no es la versión actual | leé `details.current_version` y repetí la escritura con ese `expected_version` |
-| `STORAGE_QUOTA_EXCEEDED` | exhausted | el almacenamiento de archivos del ambiente se llenó (`details.resource`: `bytes` u `objects`) y no se reservó nada; un llamador interno ve además `details.used` y `details.limit` | informá a la persona: no se reservó nada, y se libera borrando archivos con `core.file.delete_file` o si el administrador de archivos sube la cuota |
+| `STORAGE_QUOTA_EXCEEDED` | exhausted | el almacenamiento de archivos del ambiente se llenó (`details.resource`: `bytes` u `objects`), o la persona ya tiene sus stagings de importación vivos (`stagings`), y no se reservó nada; un llamador interno ve además `details.used` y `details.limit` | informá a la persona: no se reservó nada, y se libera borrando archivos con `core.file.delete_file` o si el administrador de archivos sube la cuota; un staging se libera borrándolo |
 | `SUBJECT_ERASED` | invalid_input | el sujeto del registro se suprimió y su clave ya no vuelve | pedíselo a Nouter: el registro no se restaura desde la CLI |
 | `TIMEOUT` | transient | el resultado de una escritura quedó desconocido | repetí con la misma `--idempotency-key`: el binding ya reintentó y la clave evita duplicar |
 | `TYPE_ERROR` | invalid_input | el script no compiló contra los tipos o usa `import`/`require` | corregí `details.diagnostics[]` (línea, columna y mensaje) y repetí con la misma `executionKey` |
-| `UNSUPPORTED_MEDIA_TYPE` | invalid_input | el campo no acepta ese tipo (`details.allowed`), o los bytes no son del tipo declarado (`details.reason`) | corregí: subí un tipo de `details.allowed`, o el archivo tal cual es; un `text/plain` va en UTF-8 y sin bytes NUL |
+| `UNSUPPORTED_MEDIA_TYPE` | invalid_input | el campo no acepta ese tipo (`details.allowed`), los bytes no son del tipo declarado (`details.reason`), o la política del ambiente exige un escaneo que el archivo de staging no puede hacer (`details.reason: scan_required`) | corregí: subí un tipo de `details.allowed`, o el archivo tal cual es; un `text/plain` va en UTF-8 y sin bytes NUL; si pide escaneo, pedile al administrador de archivos que lo deje apagado para las importaciones |
 | `VERB_NOT_AVAILABLE` | forbidden | el verbo está declarado, pero el kernel de este ambiente no lo sirve | pedíselo a Nouter: `details.needs` dice qué falta y el verbo no corrió |
 | `team_has_assigned_rows` | invalid_input | la cola todavía tiene registros asignados y no se archiva | leé `details` y reasigná o cerrá esas filas antes de archivar; si no las ves, pedíselo a Nouter |
+
+`FIELD_FORBIDDEN` no es un código publicado (no tiene fila arriba): sale cuando un campo `pii` pide un scope que el cliente
+no tiene. En un archivo, `filename` pide `core:read_sensitive_file`, que concede `sor.member`; con ese rol, subir, leer y
+descargar un archivo con nombre funciona.
 
 ## Un código de tu modelo
 

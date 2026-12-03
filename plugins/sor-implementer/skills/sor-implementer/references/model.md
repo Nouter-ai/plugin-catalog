@@ -276,7 +276,7 @@ vale: cuenta como `party.Party`; `on_delete` `restrict` o `nullify`, nunca `casc
   `party.Party` ni a sus subtipos `party.Person` y `party.Account`, ni `grants` sobre una propia que publique `archive`;
   el `archive` de la parte (por el `data_subject_ref`) o el de la propia (por los `grants`) da `INTERNAL`. El sujeto de
   una entidad propia (`data_subject_ref`) la plataforma lo exige como `ref` a `party.Party`, y archivar la parte que lo
-  tiene contesta `INTERNAL`: por eso, hasta (A), no se declara (ver arriba). Hasta entonces, un dato personal de la
+  tiene contesta `INTERNAL`: por eso, hasta (A), no se declara. Hasta entonces, un dato personal de la
   empresa va como campo `ext_` `pii` sobre `party.Person` o `party.Account`.
 - **Un campo `pii`** declara su `pii_shape` (`name`, `email`, `phone`, `document`, `date`, `amount` o `free_text`), se
   enmascara al leer, no se busca, no se filtra, no se ordena —solo admite un índice único— y sobre un subtipo de la parte se
