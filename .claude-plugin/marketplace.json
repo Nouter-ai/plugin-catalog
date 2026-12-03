@@ -413,7 +413,7 @@
       "name": "nouter-platform",
       "source": "./plugins/nouter-platform",
       "description": "Build on the Nouter platform API with the @nouter/platform SDK and the nouter-platform CLI: keys, agents, environments, sessions, messages, models, usage and errors.",
-      "version": "0.6.0",
+      "version": "0.7.0",
       "license": "Apache-2.0",
       "keywords": [
         "nouter",

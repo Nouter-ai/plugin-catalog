@@ -136,6 +136,33 @@ The three accept `--json` for the raw response. These commands read agent sessio
 The `span.*` events are the trace of each model request: `span.model_request_end` shows its input and output tokens.
 The body of the request to the model is not in the API yet; [pending](pending.md) has the route and its owner.
 
+## Run a session from the CLI
+
+The cycle is `create`, `stream`, `send` and `archive`. They need a workspace credential with `sessions:write` and
+`sessions:read`: a workspace key, or a CLI session of someone with that role; an Admin API key of the organization
+gets a 403 `workspace_required`. `--environment` is required at create, and there is no default one.
+
+```sh
+nouter-platform sessions create --agent <agent-id> --environment <environment-id> --title "Order 1234"
+nouter-platform sessions stream <session-id>       # in another terminal, before sending
+nouter-platform sessions send <session-id> "Where is order 1234?"
+nouter-platform sessions archive <session-id> --yes
+```
+
+`sessions stream` first reads the history backwards from the newest event to the newest `user.message`, inclusive,
+and prints that turn in order; with no `user.message` it seeds the whole history. Then it follows the live stream and
+stops on `session.status_idle` (exit 0, or 1 with `retries_exhausted` or `credential_failed`),
+`session.status_terminated` and `session.deleted`. A stream that closes without a stop exits 1 with the message to run
+it again, and Ctrl-C exits 130. Agent text goes to stdout, while `[tool: …]`, `[error: …]`, `[redacted]` and
+`Idle (…)` go to stderr, so a pipe receives only the answer; `--json` writes one NDJSON event per line.
+
+Starting the seed at the newest `user.message` is what makes `send` and `stream` work back to back: an idle from an
+earlier turn does not end the command. A session that is already `terminated` or archived at open prints that there
+is nothing to stream and exits 0, without opening the stream.
+
+`sessions archive` asks for `--yes` and can't be undone. A CLI session asks to confirm it's you before archiving, and
+a `running` session gets a 409 `session_running`: wait until it goes idle. The command does not retry that 409.
+
 ## API routes
 
 All of these are in `api/openapi.yaml`. Archiving a session is the normal end of a conversation; hard deletion of a
@@ -165,6 +192,8 @@ session or a resource is outside this guide.
 ## Pitfalls
 
 - Open the stream before sending the event; the stream does not end by itself.
+- `sessions stream` seeds the last turn and skips an event id it already printed. It stays listening until a stop
+  event, so a session that never goes idle keeps it open until Ctrl-C (exit 130).
 - The first resumable event is not the answer, and a queued event is not an anchor: resuming with it gives `400`.
 - `user_profile_id` is fixed at create and cannot change after.
 - An output download returns a `Response`: read `arrayBuffer()`/`text()` or cancel `body`, or the connection stays

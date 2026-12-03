@@ -14,9 +14,9 @@ calls to run work on the user's behalf. It is not the Anthropic API. If the requ
 
 - This is Nouter, not Anthropic. If the repo already talks to `@anthropic-ai/sdk` directly, or to
   `api.anthropic.com`, stop and ask: moving a client to Nouter is a decision, not a translation.
-- This guide documents `@nouter/platform-cli` `>=0.6.0 <0.7.0`, in lockstep with `@nouter/platform`. Before you use a
+- This guide documents `@nouter/platform-cli` `>=0.7.0 <0.8.0`, in lockstep with `@nouter/platform`. Before you use a
   command, run `nouter-platform --version`: if the version is outside that range, install the matching one
-  (`npm i -g @nouter/platform-cli@0.6.0`, or the same version as a devDependency of the repo) and check again. The
+  (`npm i -g @nouter/platform-cli@0.7.0`, or the same version as a devDependency of the repo) and check again. The
   paths and flags in this guide are the ones of that range.
 - The code calls Nouter through the SDK `@nouter/platform` (sessions, messages, usage) or the CLI `nouter-platform`
   (agents, environments, keys). Raw HTTP only when the user explicitly asks. `client.platform.request` is the raw
@@ -122,6 +122,7 @@ accepts.
 | `nouter-platform workspaces archive <workspace-id> --yes` | Archive one; it can't be undone (`POST /v1/oma/workspaces/{id}/archive`) |
 | `nouter-platform workspaces rate-limits <workspace-id>` | Read its limits, inherited ones with `--include-inherited` (`GET /v1/oma/workspaces/{id}/rate_limits`) |
 | `nouter-platform workspaces rate-limits set <workspace-id> --model <model> --limiter <limiter> --value <n>` | Set one override; `--clear` removes it (`POST /v1/oma/workspaces/{id}/rate_limits`) |
+| `nouter-platform privacy export-requests get <export-request-id> --workspace <workspace-id>` | Show one person's data export request; the route asks for its workspace (`GET /v1/oma/privacy/export_requests/{exportRequestId}`) |
 | `nouter-platform webhooks list` | List the organization webhook endpoints |
 | `nouter-platform webhooks create --url <https-url> --event session.status_idled` | Create an endpoint and print its signing secret once |
 | `nouter-platform webhooks get <webhook-id>` | Show one endpoint, with the last four characters of its secret |
@@ -134,6 +135,13 @@ accepts.
 | `nouter-platform sessions list --agent <agent-id>` | List the agent sessions, filtered by status, person and date |
 | `nouter-platform sessions get <session-id>` | Show one session with its stats and its cost |
 | `nouter-platform sessions events <session-id>` | Print the trace of one session, one line per event |
+| `nouter-platform sessions create --agent <agent-id> --environment <environment-id>` | Create a session; it needs a workspace credential with `sessions:write` and the environment is required, with no default (`POST /v1/sessions`) |
+| `nouter-platform sessions send <session-id> <text>` | Send one `user.message`; the text comes from the positional, `-f` or stdin, one at a time (`POST /v1/sessions/{sessionId}/events`) |
+| `nouter-platform sessions stream <session-id>` | Follow a session: the last turn from the history, then the live stream, until idle, terminated or deleted (`GET /v1/sessions/{sessionId}/events/stream`) |
+| `nouter-platform sessions archive <session-id> --yes` | Archive one; it can't be undone, a running session gets a 409, and a CLI session asks to confirm it's you (`POST /v1/sessions/{sessionId}/archive`) |
+| `nouter-platform sessions outputs list <session-id>` | List the files one session produced (`GET /v1/sessions/{sessionId}/outputs`) |
+| `nouter-platform sessions outputs get <session-id> <filename>` | Write one output to a file in 0600, never overwriting without `--force` (`GET /v1/sessions/{sessionId}/outputs/{filename}`) |
+| `nouter-platform sessions outputs get <session-id> <filename> --stdout` | Print the output to stdout: sanitized text in a terminal, byte-identical through a pipe |
 | `nouter-platform deployments list --agent <agent-id> --status active` | List the deployments, filtered by agent, status, dates and archived (`GET /v1/deployments`) |
 | `nouter-platform deployments get <deployment-id>` | Show one deployment with its state, schedule and next runs (`GET /v1/deployments/{deploymentId}`) |
 | `nouter-platform deployments create -f deployment.yaml` | Create one from a YAML or JSON document; a `${VAR}` token comes from the environment (`POST /v1/deployments`) |
@@ -144,6 +152,8 @@ accepts.
 | `nouter-platform deployments run <deployment-id>` | Run it now; a paused or archived one does not run (`POST /v1/deployments/{deploymentId}/run`) |
 | `nouter-platform deployment-runs list --trigger event` | List the runs, filtered by deployment, agent, trigger and outcome (`GET /v1/deployment_runs`) |
 | `nouter-platform deployment-runs get <run-id>` | Show one run with its trigger, session or error (`GET /v1/deployment_runs/{deploymentRunId}`) |
+| `nouter-platform models list` | List the catalogue, with its lifecycle and data policy (`GET /v1/models`) |
+| `nouter-platform models get <model-id>` | One model by exact id, with its data policy (`GET /v1/models/{modelId}`) |
 | `nouter-platform usage --days 7 --group-by day,model` | Read the usage and the cost, one page at a time |
 | `nouter-platform usage limits --agent-id <agent-id>` | Read the effective usage limits of the organization, or of an agent |
 | `nouter-platform usage rate-limits` | Read the deployment's request limits per minute and per day, and one entry per API key |
@@ -192,17 +202,32 @@ accepts.
   owner and the plan.
 - `sessions` reads agent sessions, not the login sessions of `auth sessions`, and it needs a **workspace** credential:
   an organization key gets a 403 `workspace_required`.
+- `sessions outputs get` writes at 0600 and does not overwrite without `--force`; in a terminal `--stdout` only prints
+  text (a binary goes with `-o` or a redirect), and the filename is a name, not a path.
+- `sessions send` takes the text from one place: the positional, `-f` or stdin. A message that starts with `-` goes
+  after `--`, or through `-f` or stdin.
+- `sessions stream` seeds the last turn first: from the newest `user.message` (inclusive), or the whole history if
+  there is none. A stop in that seed ends the command; without one it stays listening, so pass it a session that is
+  waiting for an answer. The stop is `Idle (<reason>).` or `Session terminated.` on stderr, and Ctrl-C exits 130.
+- `sessions archive` asks for `--yes`, can't be undone, and a CLI session asks to confirm it's you; a `running`
+  session gives 409 `session_running`, so wait until it is idle.
 - `workspaces` (`GET /v1/oma/workspaces`) reads with `org_workspaces:read` and archives or sets limits with
   `org_workspaces:admin`. A CLI session gets a 403 `organization_required`, and so does a workspace key; use an
   **Admin API key** of the organization.
+- `models list` reads with a login session; a workspace key needs `models:read` (the `backend` preset does not include
+  it, and `GET /v1/models` also accepts `messages:write`). An Admin API key does not work: it has no `models:read` and
+  the catalogue route is workspace-scoped.
+- `privacy export-requests get` reads with an **Admin API key** with `privacy:read` or `privacy:write`, which an
+  owner or an admin creates. A CLI session or a workspace key gets a 403 `organization_required`, and the route also
+  asks for `--workspace`.
 - The session cost is in cents (`"4"` is `$0.04`) and the usage cost is in micro-USD (`"3402110"` is `$3.402110`).
   Do not mix the two units, and do not convert one into the other.
 - A skill is published from its directory. A console `display_name` that differs from the frontmatter `name` makes
   `apply` create a second skill; see [skills](references/skills.md).
 
 The rest of the contract —dreams, memory stores, tunnels, trigger events, user profiles and vaults (beyond the
-path in [end to end](references/end-to-end.md)), tenants, telemetry, billing, audit events, privacy, IP allowlists,
-model cards and the admin settings— is outside this guide. The
+path in [end to end](references/end-to-end.md)), tenants, telemetry, billing, audit events, the creation and download
+of person data exports, IP allowlists, model cards and the admin settings— is outside this guide. The
 test classifies those families by prefix: each `FUERA` entry covers its path and everything under it, unless it fixes
 methods, which covers only those; a new route outside them fails the test until it is documented. What is not in
 `api/openapi.yaml` yet, with its owner, is in [pending](references/pending.md).
