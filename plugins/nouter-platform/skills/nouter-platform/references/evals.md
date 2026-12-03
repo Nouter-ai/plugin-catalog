@@ -36,6 +36,7 @@ All keys are optional and an unknown key is an error:
 | `concurrency` | The trials at a time, from 1 to 32; defaults to 4. |
 | `timeout_seconds` | The time for each trial; the case can override it. |
 | `budget_per_case` | The cost cap per case, in cents; the case can override it. |
+| `vaults` | The vaults for every case; a case can override them with its own `vaults`. |
 
 `timeout_seconds` and `budget_per_case` are inherited: a case without its own value uses the manifest one. The
 command flag wins over the manifest and the manifest wins over the default.
@@ -47,8 +48,10 @@ command flag wins over the manifest and the manifest wins over the default.
   `[A-Za-z0-9][A-Za-z0-9._-]{0,127}`.
 - `case.yaml` is for a multi-turn case: `messages` is the complete list and the body of `prompt.md` is not used.
   If both are present, it is an error. It accepts `messages`, `setup_files`, `setup_script`, `timeout_seconds`,
-  `canary`, `budget`, `tags` and `description`. A `runs` inside the case is not accepted: runs are set in the
-  manifest or with `--runs`.
+  `canary`, `budget`, `vaults`, `tags` and `description`. A `runs` inside the case is not accepted: runs are set in
+  the manifest or with `--runs`.
+- `vaults` is a list of non-empty ids; `[]` means no vault for that case and wins over the manifest. The runner
+  never sees a secret: it only passes the ids to the Session.
 - `setup_files` is a list of `{ path, content }`; `setup_script` runs in the Session sandbox. `canary` marks a
   control case. `budget` is in cents, as an integer or a string of digits.
 
@@ -67,6 +70,23 @@ of its type. The name is the file without `.md` and does not repeat within the c
 In `regex`, `flags` accepts `i`, `m`, `s` and `u`; `match` picks `contains` or `not_contains`. A type or option
 outside the table is an error naming the grader; it is never silently ignored. The `reward` sent is always a
 `composite`: each grader is a component with its weight, and its value is 0 or 1.
+
+## Vaults and the user profile
+
+`--vault <vault-id>` attaches that vault to every Session of the cases and may be repeated; it replaces the
+`vaults:` of the suite and of the cases. Without the flag, `vaults:` in `suite.yaml` is the default and a case can
+override it with `vaults:` in its `case.yaml`; `vaults: []` in a case means no vault. An empty list in `suite.yaml`
+is an error. A vault that does not exist or is archived fails the run with 404 `Vault <id> was not found` before
+any trial starts.
+
+```text
+nouter-platform eval ./evals --vault vault_test
+```
+
+If the agent policy has `requires_user_profile`, the platform gives each trial a synthetic profile and archives it
+when the run closes; the suite does not set one. A credential of type `environment_variable` is exposed to the
+agent as an environment variable: if the agent prints it, the value stays in the Session trajectory. Prefer
+`static_bearer` or `mcp_oauth` credentials for eval vaults.
 
 ## Score and threshold
 
@@ -103,12 +123,18 @@ producing the report, there is no document.
 | --- | --- |
 | 0 | Every case scored at or above the threshold, with no errors. |
 | 1 | A case below the threshold or with an error, the suite did not load, the run failed, or the API failed. |
+| 2 | Partial run: `--max-cost-usd` stopped trials before they started; the report is still written. |
 | 64 | Invalid `eval` usage: unknown flag, out-of-range value, or an absolute directory or one with `..`. |
 | 130 | Interrupted with SIGINT (Ctrl-C) or SIGTERM. |
 
-A code 2 is not used: there is no partial run or cost ceiling. If the process is interrupted it prints
-`interrupted; run <id> keeps running on the platform` on stderr and exits 130; the run is not cancelled, and it can
-be cancelled through the API.
+A code 2 wins over 0 and 1, but it is partial, not a pass: the trials that started are still scored and can be below
+the threshold or in error. `partialReason` is `cost_ceiling` when the ceiling stopped trials and `cost_unavailable`
+when the list cost could not be read and the run stopped to avoid spending blind; the table prints a closing line and
+the JSON document carries `partial`, `partialReason`, `run.maxCostUsd` and `run.listCostCents`. If the server does not
+confirm the ceiling it was sent, the CLI cancels the run, deletes the ephemeral resources and exits 1. A run that does
+not finish within `--wait-timeout` also exits 1. If the process is interrupted it prints
+`interrupted; run <id> keeps running on the platform` on stderr and exits 130; the run is not
+cancelled, and it can be cancelled through the API.
 
 The CLI uses `POST /v1/oma/evals/benchmarks` to create the ephemeral benchmark, `POST /v1/oma/evals/runs` to start
 the run, `GET /v1/oma/evals/runs/{runId}` to wait for it and `DELETE /v1/oma/evals/runs/{runId}` and
@@ -150,10 +176,15 @@ whatever it could not archive is listed on stderr. Leftover agents named `*-eval
 ## Cost and security
 
 Each run pays for `cases × runs` managed Sessions plus sandbox. The CLI prints that number before creating the
-run; `--runs 1` is for iterating and 3 is the default to trust a change. The only per-conversation cap is the case
-`budget`, in cents; the organization spend caps are the overall ceiling. There is no per-suite cost ceiling or
-confirmation: review the size of the suite and of each case before running it. The gate pays for a full suite per
-`apply` attempt, on top of the apply itself.
+run; when every selected case has a budget it also prints their sum (`Σ budget × runs`). `--runs 1` is for
+iterating and 3 is the default to trust a change. The per-conversation cap is the case `budget`, in cents; the
+organization spend caps are the overall ceiling.
+
+`--max-cost-usd <usd>` (at most six decimals, greater than zero) caps the run's list-price cost estimate, not the
+bill: it is checked before each trial starts, trials already in flight finish, and it does not include session hours
+or the sandbox. Without the flag there is no ceiling, and there is no confirmation prompt: review the printed plan,
+the budget cap and the ceiling, and pass the flag explicitly in CI. The run closes `completed` with `partial: true`
+and exits 2 with the partial results. The gate pays for a full suite per `apply` attempt, on top of the apply itself.
 
 Cases are repo files and carry no secrets. The CLI does not interpolate `${VAR}` in the suite: a `${VAR}` in a
 case stays literal. The report carries no credentials or case content, and parse errors show path, line and
