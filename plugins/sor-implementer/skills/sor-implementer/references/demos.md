@@ -44,7 +44,7 @@ Una vez vencida, el partner ya no puede extenderla; durante los **14 días de gr
 pedido del partner. Pasada la gracia, el reconciliador **borra la demo** (por default, a los 14 días del vencimiento).
 
 **Se borra a mano** sin los 30 días de gracia de una empresa real —una demo declaró que no tiene datos que proteger— y
-pide un login de los últimos 10 minutos:
+pide una elevación:
 
 ```sh
 nouter-sor demo delete <demo> --reason "la demo ya no se usa"

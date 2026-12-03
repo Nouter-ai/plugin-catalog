@@ -56,9 +56,12 @@ agents: [agent({
 - Los canales y el traspaso a una persona todavía no están.
 
 **El portal del aprendiz es un sitio de audiencia `learner`, y el bloque de esa audiencia existe** desde L2-1 sobre
-`learning.learner_session`, `learning.enrollment` y `learning.attendance`: el aprendiz entra con una invitación y lee su
-agenda, su inscripción y su asistencia. Lo que la plataforma no trae es la aplicación: la armás vos con `site build` y la
-publicás con `site publish`; tu contacto la da de alta y despliega el runtime.
+`learning.learner_session`, `learning.enrollment`, `learning.attendance` y `learning.learner_level`, y después sobre las
+entidades de `party` y `core.Notice`: el aprendiz entra con una invitación y lee su agenda, su inscripción, su asistencia
+y su nivel. La lista entera, con sus campos y sus verbos, está en [el LMS](lms.md#qué-ve-el-alumno). Lo que la plataforma
+no trae es la aplicación: la armás vos con `site build` y la das de alta con `site provision` y publicás con
+`site publish`. En un sandbox, `site publish` dispara el despliegue del runtime (lo corre control); en producción, el alta
+y el despliegue siguen siendo de tu contacto.
 
 ## Lo que hacés vos y lo que hace tu contacto
 
@@ -67,15 +70,23 @@ publicás con `site publish`; tu contacto la da de alta y despliega el runtime.
 | La declaración (`site()` y `agent()`) en el `module.ts`, con su historial regenerado y publicada | vos |
 | El armado de los archivos del sitio en tu máquina | vos, con `nouter-sor site build` |
 | La prueba del front en tu máquina contra el sitio de un sandbox, antes de publicar | vos, con `nouter-sor site dev` |
+| El alta del sitio en un sandbox, con sus redirecciones | vos, con `nouter-sor site provision` (el origen se deriva de la terna) |
 | La publicación de esos archivos en el ambiente | vos, con `nouter-sor site publish` |
-| El alta del sitio en el ambiente (`sor site provision`, con su origen y sus redirecciones) y el despliegue del runtime | tu contacto de Nouter |
+| El estado del sitio, su URL, la versión que sirve y su configuración pública | vos, con `nouter-sor site status` |
+| El alta y el despliegue en producción | tu contacto de Nouter (fila 6.1) |
 
 ```sh
-nouter-sor site build <dir> --entry <archivo> --out <dir>
+nouter-sor site build <dir> --entry <archivo> [--trusted-types <política>]… --out <dir> [--source-ref <commit|ref>]
 nouter-sor site types --manifest <archivo> --site <slug> --out <dir> [--check]
 nouter-sor site openapi --out <ruta>
-nouter-sor site publish <empresa> <ambiente> <sitio> --from <dir> --reason "…"
+nouter-sor site publish <empresa> <ambiente> <sitio> --from <dir> [--ack-write-verb <verbo>]… [--source-ref <commit|ref>] --reason "…"
+nouter-sor site provision <empresa> <ambiente> <sitio> --ui-redirect <url>… --agent-redirect <url>… --reason "…"
+nouter-sor site status <empresa> <ambiente> <sitio>
 ```
+
+`--source-ref` anota de qué commit o referencia salió el sitio; sin la bandera, la CLI toma el commit del repo donde
+corre, y fuera de un repo la versión queda sin fuente. Una referencia con otra forma (letras, dígitos y `. _ / @ : + -`,
+hasta 200) sale `64`.
 
 `site types` tampoco usa sesión ni red: desde el manifest compuesto de la empresa escribe el `.d.ts` y el
 `site.schema.json` del sitio, con solo lo que el `expose` deja ver de su audiencia. `--check` no escribe y sale `1` si los
@@ -85,12 +96,28 @@ hoy lo baja tu contacto.
 `site openapi` escribe el documento del runtime que viaja con la CLI (`runtime-openapi.json`), byte a byte: es la forma
 legible del contrato del navegador, para leerlo o para un mock, sin abrir sesión.
 
-`site build` no usa sesión ni red: arma los archivos en tu máquina. Para probar el front antes de publicar, `nouter-sor site
+`site build` no usa sesión ni red: arma los archivos en tu máquina. Con `--trusted-types <nombre>` declarás una política de
+Trusted Types del bundle (no se admiten `default` ni `allow-duplicates`). Para probar el front antes de publicar, `nouter-sor site
 dev` lo sirve en tu máquina y reenvía la API al sitio de un sandbox, con la sesión de una persona de prueba (abajo, «Probar el
-front en tu máquina»). `site publish` los sube al ambiente y **pide un login de
-los últimos 10 minutos** —`platform.site.publish` está entre los verbos que lo exigen—, igual que promover: si la sesión
-venció, se vuelve a entrar y se repite. El alta y el despliegue no son del delegado: hasta que tu contacto los corre, el sitio
-está declarado y publicado, pero no se sirve.
+front en tu máquina»). `site publish` los sube al ambiente y **pide una elevación** —`platform.site.publish` está entre
+los verbos que la exigen—, igual que promover: si el servicio contesta `ELEVATION_REQUIRED`, se corre el `elevate` de la
+sesión y se repite. `--ack-write-verb <verbo>` reconoce cada escritura —y cada lectura fuera del techo
+del sitio— que tu aplicación llame: sin ese reconocimiento, la publicación la rechaza. `site provision` también pide una
+elevación: da de alta el sitio en un sandbox con las
+redirecciones que cuelgan del origen derivado, y no recibe los secretos de los clientes (los deja entregados). `site status`
+es una lectura sin `--reason`: muestra el estado, la URL, los hosts, la versión que sirve y la **configuración pública**, que
+es exactamente el `/config.json` del sitio. En producción, el alta y el despliegue siguen siendo de tu contacto: hasta que
+los corre, el sitio está declarado y publicado, pero no se sirve.
+
+## El acceso de una persona al sitio
+
+Una persona entra al sitio con su acceso (`party.external_access`), y el ciclo es fijo:
+
+- `create` lo deja `invited`, y la invitación la manda `site.invitation.send`.
+- Pasa a `active` solo cuando la persona canjea la invitación en el sitio: ningún verbo lo activa en su nombre.
+- Con el acceso `active`, `suspend` lo pausa y `reactivate` lo vuelve a abrir.
+- `revoke` lo cierra para siempre, desde cualquiera de los tres estados. Para frenar una invitación que todavía no se canjeó,
+  se revoca: `suspend` y `reactivate` sobre un acceso `invited` dan `INVALID_TRANSITION`.
 
 ## Probar el front en tu máquina
 
@@ -134,6 +161,17 @@ cerrás y volvés a arrancar, la URL cambia.
 - La sesión de prueba usa los topes reales del sitio: un front que consulta en bucle ve `429`, como lo vería publicado.
 - La CSP local es mínima: solo limita a dónde se conecta tu front. La CSP estricta del runtime (arriba) se prueba publicando
   en el sandbox.
+
+Para volver a una versión anterior no hace falta rearmar nada: `site rollback` vuelve a publicar una que el historial del
+sitio ya tiene, y **el contenido sale del servidor, no de un directorio**. El `--hash` es el `bundle_hash` que devolvió una
+publicación anterior; el historial lo lee el equipo con `sor site bundles` y te pasa el hash. El rollback es una publicación
+nueva: **pide la misma elevación** que `site publish` y el ack de los verbos que hoy son escritura o no están declarados.
+En un ambiente `production` un delegado no lo puede correr —contesta `FORBIDDEN` con `release_requires_approval`—: lo hace una
+persona de la empresa con `site.admin`.
+
+```sh
+nouter-sor site rollback <empresa> <ambiente> <sitio> --hash <bundle_hash> [--ack-write-verb <ref>]… --reason "…"
+```
 
 ## Una aplicación hecha con un bundler (React y Vite)
 

@@ -9,7 +9,7 @@ genérico. Es el centro del trabajo: el CRM y el LMS se configuran con datos, y 
 | Archivo | Qué es |
 | --- | --- |
 | `tenant.json` | la empresa (`tenant`), la versión de la plataforma (`sor`, un SHA completo), los módulos de la plataforma (`core`, `crm`) y el nombre de la extensión (`ext`) |
-| `modules/ext/module.ts` | la extensión: los campos `ext_`, los índices, los roles `ext.<rol>`, los sitios y los agentes |
+| `modules/ext/module.ts` | la extensión: los campos `ext_`, las entidades propias, los enums, las reglas, los índices, los roles `ext.<rol>`, los sitios, las plantillas de correo (`mail_templates`) y los agentes |
 | `modules/ext/schema-history.json` | el historial de las migraciones de la extensión, que **emite la plataforma** en el ensayo (`model check --write`), no vos |
 
 **La carpeta de la extensión lleva esos dos archivos y nada más**: el build de publicación se niega si encuentra otro, un
@@ -24,6 +24,13 @@ repo. **Corré `nouter-sor model types` el primer día y después de cada cambio
 `model lint` da `types_missing` o `types_stale` y sale `1` si faltan o son de otro SHA, y `model check` y `model publish`
 solo avisan. Un `@nouter/sor-dsl` vendorizado en `modules/ext/node_modules` corta el build con `65`; el del
 `node_modules` de la raíz, de un `pnpm install` viejo, solo avisa.
+
+**En un monorepo, el `typescript` de la raíz sirve para el paquete.** `model lint` busca `node_modules/typescript` desde el
+repo pedido hacia arriba, como Node: si el paquete no tiene uno propio, usa el de la raíz del monorepo. La caminata parte
+del camino real —resuelve symlinks— y se detiene, inclusive, en el primer ancestro que tenga `.git` o
+`pnpm-workspace.yaml`: no ejecuta un `tsc` de fuera del repo; sin ese centinela, mira solo el repo pedido. Lo que se hereda
+es el binario; el `tsconfig.json` y el directorio de trabajo siguen siendo los del repo de la empresa. Si no lo encuentra,
+sale `69` y el mensaje dice desde qué directorio buscó y hasta dónde llegó.
 
 ### El `tenant.json` y el `module.ts`, mínimos
 
@@ -103,6 +110,130 @@ nouter-sor model publish --commit $(git rev-parse HEAD) --dir sor --reason "…"
 - **El `import` es el mismo**, `@nouter/sor-dsl`: no se vuelve relativo por estar en una subcarpeta.
 - **El tope de 10 MiB es del archivo comprimido del modelo**, no del repo: lo de afuera no cuenta.
 
+## Qué puede declarar la extensión
+
+La extensión es **el módulo de la empresa** —se llama `ext` y la plataforma lo marca con `tenant`— y se arma con el
+mismo `module()` que un módulo de la plataforma (`api/kernel/dsl/module.ts`); la build le admite un subconjunto
+cerrado. Lo que sigue no es una restricción del repositorio: lo rechaza la build de la plataforma, con el mensaje que se
+cita, y lo que no entra se pide al núcleo.
+
+| Declara | Con qué | Lo cierra |
+| --- | --- | --- |
+| Campos `ext_` sobre una entidad de la plataforma | `extends: [{ entity, fields }]`, con los tipos de campo de [Los campos](#los-campos) | `EXTENSION_FIELD_TYPES` y `extensionField` (`api/kernel/dsl/extension.ts`), y `extensionFieldProblems` (`api/kernel/manifest/build-checks.ts`) |
+| Renombrar un campo `ext_` | `renamed_from: "ext_viejo"` en el campo nuevo | `extensionField` y `resolveExtensions` (`api/kernel/dsl/extension.ts`) |
+| Retirar un campo `ext_` | `drop_field: ["ext_viejo"]` en la entrada `extends` | `resolveExtensions` (`api/kernel/dsl/extension.ts`) |
+| Una entidad propia | `entity("ext", "<Entidad>", …)`; la tabla es `ext_<entidad>` y el id `ext.<Entidad>` | `extensionEntityProblems` y `ownEntityProblems` (`api/kernel/manifest/build-checks.ts`) |
+| Enums propios | `t.enumType(...)` en `enums`, o un `enum` en línea | `module()` (`api/kernel/dsl/module.ts`) |
+| Reglas de la empresa | `rule("ext.<Entidad>.<regla>", { entity, code, assert })`, atadas con `invariants`, `update` o `archive` | `tenantRuleProblems` (`api/kernel/manifest/build-checks.ts`) |
+| Roles | `role({ name: "ext.<rol>", scopes })` | `rolesInvalidos` (`api/kernel/manifest/build-checks.ts`) |
+| Sitios, plantillas de correo y agentes | `site()`, `mailTemplate()` y `agent()` | `siteBuildProblems`, `mailTemplateBuildProblems` y `agentBuildProblems` (`api/kernel/manifest/build-checks.ts`) |
+
+El namespace es de la empresa: el módulo se llama `ext`, sus roles llevan el prefijo `ext.` —«el módulo de la empresa
+declara sus roles como ext.<rol>» (`rolesInvalidos`)— y sus campos el prefijo `ext_`; una entidad propia no se llama `ext`
+ni empieza con `ext_` (su tabla sería `ext_ext…`), porque «el módulo de una empresa se llama `ext`» (`tenantProblems`) y
+un nombre propio no toma el que es de todos: «su tabla "ext_…" repite el prefijo "ext_" (o la entidad se llama "ext"): el
+namespace es de la empresa» (`extensionEntityProblems`).
+
+### Renombrar y retirar un campo
+
+Un campo `ext_` se renombra con `renamed_from` en el nombre nuevo, y se retira con `drop_field` en la entrada `extends`.
+Las dos son cambios de forma guardada y **piden plan expand/contract**: el renombre copia la columna vieja a la nueva y el
+retiro la borra, y lo que se declara es el estado final. El nombre viejo no puede seguir en `fields` ni en la `surface`, y
+un campo no se renombra y se retira en la misma entrada. El `model-change.json` del repo lo cuenta con su `requires`,
+su `plan` y su `evidence` (`templates/tenant-repo/README.md` lo documenta); la plataforma lo contrasta al publicar
+(`api/platform/release.ts`).
+
+Los tipos y las reglas de un campo `ext_` —la clase, el `pii_shape`, la `ref` a una entidad sin `archive`, el
+`sql_default` y los `indexes`— son los de [Los campos](#los-campos), y el sujeto que exige un `pii` es el de
+[El mapeo](#el-mapeo-antes-de-escribir-nada). Acá va solo lo que es propio de la empresa.
+
+### Lo que la build rechaza
+
+- **Sobre una entidad de la plataforma solo se agregan campos.** No hay `computed`, `attachment`, `json` ni
+  `secret_ref`: «es computed; una extensión agrega…» (`extensionField`), y la clase `secret` cae con «…la empresa no
+  declara el puntero a un secreto de la plataforma» (`extensionField`, `api/kernel/dsl/extension.ts`).
+- **La `ref` de la empresa es `restrict` o `nullify`, nunca `cascade`**, y una `nullify` es `optional`; una ref a
+  `core.User` declara `on_deactivate` (`extensionField`: «on_delete es restrict o nullify, nunca cascade» y «una ref
+  nullify tiene que ser opcional»).
+- **Un dato personal necesita un sujeto que sea la parte.** En una entidad de la plataforma, el destino declara
+  `data_subject` o un `data_subject_ref` a `party.Party`, y la build lo exige («es pii y … no declara un sujeto de
+  datos», `extensionFieldProblems`); en una entidad propia, «el único sujeto de un objeto propio es la parte»
+  (`extensionEntityProblems`).
+- **La entidad propia es un subconjunto cerrado**: «una entidad propia declara escalares, enum en línea, money, ref,
+  computed con formula() y rollup sobre una relación propia», y nada de `json`, `attachment` ni `secret_ref`
+  (`extensionEntityProblems`), y una clave que no está en el subconjunto —`tx_triggers`, `contexts`— cae con «…que una
+  entidad propia no admite en esta etapa» (`ownEntityProblems`).
+- **La empresa no ejecuta código en la transacción**: «una regla de empresa no tiene check» (`tenantRuleProblems`), no
+  hay `tx_trigger` («la empresa no escribe en la transacción», `extensionEntityProblems`), «una transición de la empresa
+  solo mueve sus entidades» (`extensionEntityProblems`) y va con `confirmation: "none"`.
+- **La lógica de la empresa no lee la plataforma**: una regla lee solo entidades propias, y «el settings_schema de la
+  empresa sigue cerrado» (`tenantRuleProblems`: «la empresa no lee la plataforma en la transacción»). `contexts` y
+  `evidence` los declara solo la plataforma: «solo la plataforma los declara» (`contextBuildProblems`) y «solo la
+  plataforma declara evidencia» (`evidenceProblems`).
+- **Los sitios, las plantillas y los agentes son del módulo de la empresa**: un módulo sin la marca `tenant` que los
+  declare falla con «solo el módulo de la empresa los declara» (`siteBuildProblems` y `agentBuildProblems`) y «solo el
+  módulo de la empresa las declara» (`mailTemplateBuildProblems`, por las plantillas).
+
+### Un ejemplo
+
+Un campo `ext_` sobre una sesión del LMS, una entidad propia con su rol y el mismo `module()` de siempre:
+
+```ts
+import { entity, everyone, input, module, role, t } from "@nouter/sor-dsl";
+
+export const ext = module({
+  name: "ext",
+  version: "0.1.0",
+  enums: [],
+  entities: [
+    entity("ext", "SessionNote", {
+      fields: {
+        session: t.ref("learning.Session", { class: "internal", on_delete: "restrict", doc: "The session the note is about." }),
+        body: t.text({ class: "internal", doc: "The note." }),
+      },
+      permissions: { read: everyone(), create: everyone() },
+      create: { input: [input("session"), input("body")] },
+      services: [],
+      surface: { verbs: ["create", "get"], fields: ["id", "session", "body", "version"] },
+      doc: {
+        summary: "A note the teacher keeps about a session.",
+        verbs: {
+          create: { summary: "Creates a note.", keywords: ["note", "create"], idempotency: "Same key, same note.",
+            example: "return await api.ext.session_note.create({ session_id: \"018f6a8a-0000-7000-8000-000000000001\", body: \"Room change.\" });" },
+          get: { summary: "Reads one note.", keywords: ["note", "read"],
+            example: "return await api.ext.session_note.get({ id: \"018f6a8a-0000-7000-8000-000000000011\" });" },
+        },
+      },
+    }),
+  ],
+  extends: [
+    {
+      entity: "learning.Session",
+      fields: {
+        ext_room: t.string({ class: "internal", max_length: 40, optional: true, renamed_from: "ext_previous_room",
+          doc: "The room of the session." }),
+      },
+      drop_field: ["ext_retired_room"],
+    },
+  ],
+  roles: [role({
+    name: "ext.teacher",
+    scopes: ["learning:read_session", "ext:read_session_note", "ext:create_session_note"],
+    doc: "Keeps notes about sessions.",
+  })],
+});
+```
+
+El `ref` a `learning.Session` vale porque una sesión no publica `archive` (C3789); si lo publicara, iría un `string`
+con el id. `ext_room` es `optional` porque la sesión tiene `create`: un `ext_` requerido sin `sql_default` haría caer
+cada alta de la plataforma con `23502`. El `renamed_from` y el `drop_field` del ejemplo también pasan la build; en un
+cambio real piden el plan expand/contract de arriba.
+
+`everyone()` en la lectura no abre la fila a cualquiera: el scope del verbo y la
+RLS del módulo son la puerta, y la empresa puede acotarla con `rel`, `member_of_unit` o los constructores de siempre. Un
+sitio, una plantilla o un agente se declaran en el mismo `module()`, con las claves `sites`, `mail_templates` y
+`agents`.
+
 ## El mapeo, antes de escribir nada
 
 El mapeo es una tabla y es lo primero que se escribe, porque decide dónde va cada cosa:
@@ -126,27 +257,27 @@ necesitan un sujeto al que sellar. Los subtipos de la parte (`party.Person`, `pa
 `learning`, `Enrollment`, `Attendance`, `GroupMembership`, `LearnerLevel` y `LearnerSession` lo tienen; `crm.Account`,
 `crm.Opportunity` y `learning.Lesson`, que no, no los admiten: el build falla.
 
-Hasta (A) (C3789): no declares una entidad propia con `data_subject_ref` a `party.Party` ni a sus subtipos
-`party.Person` y `party.Account`, ni `grants` sobre una propia que publique `archive`; el `archive` de la parte (por el
-`data_subject_ref`) o el de la propia (por los `grants`) da `INTERNAL`. Hasta entonces, un dato personal de la empresa
-va como campo `ext_` `pii` sobre `party.Person` o `party.Account`. Para una `ref` restrict a una archivable, el hint de
-la build: «Usá un campo string con el id (sin FK) hasta (A); ver C3789».
+Hasta (A) (C3789), el sujeto de una entidad propia y una `ref` a una entidad que publica `archive` tienen la salida que
+fija [Los campos](#los-campos): no se declara, o va como un `string` con el id.
 
 ## Los campos
 
 Los tipos con columna propia: `string`, `text`, `email`, `int`, `bigint`, `decimal`, `bool`, `date`, `timestamp`, `enum`,
-una `ref` a una entidad de la plataforma que **no publique `archive`** (un subtipo de la parte tampoco vale: cuenta como
-`party.Party`; `on_delete` `restrict` o `nullify`, nunca `cascade`; una `ref` a `core.User` declara `on_deactivate`) y un
-`money` en las monedas que publica la plataforma.
+`ref` y `money`. Una `ref` va a una entidad de la plataforma que **no publique `archive`** (un subtipo de la parte tampoco
+vale: cuenta como `party.Party`; `on_delete` `restrict` o `nullify`, nunca `cascade`; una `ref` a `core.User` declara
+`on_deactivate`) y un `money` en las monedas que publica la plataforma.
 
 - **La clase**: `public`, `internal`, `pii` o `sensitive`.
 - **Una `ref` hacia una entidad que publica `archive` no se puede (C3789)**: deja el `archive` de esa entidad en
   `INTERNAL` y la build la rechaza; `nullify` tampoco, porque una entidad que publica `archive` no la recibe (L20-R7).
   La salida es un `string` con el id, sin FK ni integridad referencial: «Usá un campo string con el id (sin FK) hasta
   (A); ver C3789». Los subtipos cuentan como su supertipo: una `ref` a `party.Person` o a `party.Account` deja el
-  `archive` de `party.Party` en `INTERNAL`. El sujeto de una entidad propia (`data_subject_ref`) la plataforma lo exige
-  como `ref` a `party.Party`, y archivar la parte que lo tiene contesta `INTERNAL`: por eso, hasta (A), no se declara
-  (ver arriba).
+  `archive` de `party.Party` en `INTERNAL`. Hasta (A) no declares una entidad propia con `data_subject_ref` a
+  `party.Party` ni a sus subtipos `party.Person` y `party.Account`, ni `grants` sobre una propia que publique `archive`;
+  el `archive` de la parte (por el `data_subject_ref`) o el de la propia (por los `grants`) da `INTERNAL`. El sujeto de
+  una entidad propia (`data_subject_ref`) la plataforma lo exige como `ref` a `party.Party`, y archivar la parte que lo
+  tiene contesta `INTERNAL`: por eso, hasta (A), no se declara (ver arriba). Hasta entonces, un dato personal de la
+  empresa va como campo `ext_` `pii` sobre `party.Person` o `party.Account`.
 - **Un campo `pii`** declara su `pii_shape` (`name`, `email`, `phone`, `document`, `date`, `amount` o `free_text`), se
   enmascara al leer, no se busca, no se filtra, no se ordena —solo admite un índice único— y sobre un subtipo de la parte se
   escribe con `update`, en los estados que abre el `editable` del destino.
@@ -185,7 +316,7 @@ nouter-sor model check --commit <sha> --write --reason "…"
 
 **El ensayo lo corre el servidor sobre el archivo del commit**, con la misma plataforma del `sor` de tu `tenant.json`: dice
 si el `schema-history.json` que tenés commiteado es el que la plataforma emite. Con `--dir <ruta>` si el repo no es el
-directorio actual. El ensayo no pide un login fresco, pero sí sesión (`login`).
+directorio actual. El ensayo no pide una elevación, pero sí sesión (`login`).
 
 - **El veredicto es el código de salida:** `0` `ok`, el historial está al día; `3` `history_stale`, la declaración cambió y
   el historial commiteado quedó atrás; `4` `HISTORY_DRIFT`, `breaking` o `invalid`, el historial no es una versión anterior
@@ -200,8 +331,8 @@ directorio actual. El ensayo no pide un login fresco, pero sí sesión (`login`)
   del objeto, el build local ve una clave que hereda (por ejemplo `pii`) y el publicado no la ve porque no se serializa, así
   que ese campo queda como si no lo hubieras declarado —y no hay ruta que el ensayo pueda nombrarte—. Si no se pudo
   recalcular (el `module.ts` no carga, por
-  ejemplo), queda la línea genérica de que el modelo no compuso. **El `4` también es el de una sesión vencida o
-  ausente** (el mismo número, a propósito): el mensaje —y el `record.verdict` del `--json`— dicen cuál de los dos.
+  ejemplo), queda la línea genérica de que el modelo no compuso. **El `4` es solo el veredicto.** Si además no hay
+  sesión, o venció, el código es `77`: el mensaje —y el `record.verdict` o el `error` del `--json`— dicen cuál de los dos.
 - **Cuando el modelo no compone, la respuesta trae además `record.log_tail`** (en texto, bajo «log de la composición (cola
   redactada)»): la cola del log del paso compose, hasta 40 líneas u 8 KiB, con los secretos con forma conocida, las
   credenciales de una URL y los paths absolutos del worker tapados o vueltos relativos. Es para no depender de un log del
@@ -243,9 +374,16 @@ fresco**, porque no es destructivo y tiene que poder correr desde una integraci�
 `nouter-sor tenant show <empresa>`) trae `promote.accepts_platform_sha` —en texto, «el promote acepta entregas de la
 plataforma `<12>`»—: el SHA que sirve hoy `control--prod`, el mismo para toda la instalación. Componé contra ese commit (el
 `sor` del `tenant.json` y la versión de `@nouter/sor-cli`): una release con otro SHA se publica igual, pero el promote la
-rechaza con `platform_not_served`. Si el valor es `null`, el servicio no tiene procedencia y ninguna promoción pasa: avisá a
-tu contacto de Nouter. **`platform_ref` del ambiente no es eso**: es la plataforma de lo que el ambiente tiene desplegado
-—la imagen con la que se creó, si nunca se promovió—, no la que el promote acepta. Ver [los comandos](commands.md#ambientes-y-promoción).
+rechaza con `platform_not_served`. **El paso que lo empareja es `nouter-sor tenant pin --latest`**: mueve el `sor` al SHA
+servido, escribe `.nouter/types/` de ese SHA e imprime la versión de la CLI que se instala; **instalá esa versión** (con la
+línea que imprime) antes de volver a publicar: hasta que el lockfile no la traiga, `model check` y `model publish` siguen
+saliendo `64` porque la CLI y el `sor` no son el mismo commit. Si el promote venía rechazando con
+`platform_ref_not_served`, era este el paso que faltaba. Si `nouter-sor tenant pin --help` no nombra `--latest`, o el
+comando sale `64`, la CLI del repo es anterior: la receta manual de [los comandos](commands.md#cambiar-de-plataforma) la
+sube a una versión que ya lo trae, y desde entonces cada subida es `--latest`. Si el valor es `null`, el servicio no tiene procedencia y
+ninguna promoción pasa: avisá a tu contacto de Nouter. **`platform_ref` del ambiente no es eso**: es la plataforma de lo que
+el ambiente tiene desplegado —la imagen con la que se creó, si nunca se promovió—, no la que el promote acepta. Ver
+[los comandos](commands.md#cambiar-de-plataforma).
 
 Lo que pasa después:
 
@@ -303,7 +441,7 @@ modelo no está en la raíz del repo, y con `SOR_API` exportado mientras tu acce
    terminar sale `0` si salió o `3` si falló, con el diagnóstico y su `path:line`.
 7. Con `0`, `nouter-sor model status <empresa> --commit <sha> --metadata-ref` imprime el `<commit>+<plataforma>` del
    promote.
-8. `nouter-sor login` **de nuevo** —el promote pide un login de los últimos 10 minutos— y
+8. Elevá la sesión —el promote pide una elevación— y corré
    `nouter-sor environment promote <empresa> sbx-1 <metadata_ref> --reason "primer promote al sandbox"`.
 
 Si el build falla: se corrige en el repo y se publica **otro commit** (o se vuelve a publicar el mismo con una clave de

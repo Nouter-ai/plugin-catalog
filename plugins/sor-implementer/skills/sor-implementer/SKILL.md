@@ -2,7 +2,7 @@
 name: sor-implementer
 description: Implementar, configurar o extender una empresa del SOR desde un partner delegado: entrar con `nouter-sor`, leer y promover ambientes, configurar el CRM y el LMS con el MCP, extender el modelo de la empresa en su repo y declarar un sitio. Usar cuando alguien de un partner delegado implementa una empresa de Nouter —su CRM, su LMS, su modelo y su sitio— desde su propia terminal.
 metadata:
-  nouter-sor-cli-min: "0.1.6"
+  nouter-sor-cli-min: "0.1.9"
 ---
 
 # Implementar una empresa del SOR
@@ -113,22 +113,26 @@ export SOR_API=<la URL del servicio de prueba>
 ```
 
 Si la terminal no tiene navegador (una VM, un SSH, Claude Code), el login va en **dos pasos**: el primero imprime el link
-para abrirlo en la máquina donde sí tenés navegador, y termina sin esperar nada; el segundo recibe de vuelta la dirección a
-la que te llevó el navegador. **Ninguno de los dos pide una terminal interactiva**, así que los puede correr el agente: corre
-el primero, le muestra el link a la persona, ella entra y le devuelve la dirección, y el agente corre el segundo.
+para abrirlo en la máquina donde sí tenés navegador, y termina sin esperar nada; el segundo recibe el `code#state` que
+muestra la página de vuelta del servicio. **Ninguno de los dos pide una terminal interactiva**, así que los puede correr el
+agente: corre el primero, le muestra el link a la persona, ella entra y le devuelve el `code#state`, y el agente corre el
+segundo.
 
 ```sh
 nouter-sor login --paste --api <la URL del servicio>
-# 1. abre el link en tu navegador, entrás con tu usuario y el navegador vuelve a http://127.0.0.1:53682/callback?code=…
-# 2. esa página NO carga en tu máquina —no hay nadie escuchando ahí—; copiá su dirección de la barra y pegala:
-nouter-sor login --paste 'http://127.0.0.1:53682/callback?code=…&state=…' --api <la URL del servicio>
+# 1. abrí el link en tu navegador y entrá: la página de vuelta del servicio (…/cli/callback) muestra el `code#state`
+# 2. copiá ese `code#state` y pegálo en la segunda invocación:
+nouter-sor login --paste '<code>#<state>' --api <la URL del servicio>
 ```
 
-**La sesión dura 12 h desde el login o 2 h sin uso, lo primero que pase**, y se corta con `logout`. Lo **destructivo o que
+**La sesión dura 7 días desde el login o 24 h sin uso, lo primero que pase**, y se corta con `logout`. Lo **destructivo o que
 concede acceso** —emitir una credencial, refrescar, promover, hacer rollback, reanudar un procedimiento, crear un ambiente,
-activar la empresa, cambiar la política de clientes, publicar un sitio y crear, borrar o transferir una demo— pide además un
-**login de los últimos 10 minutos**: si el servicio contesta que no es fresco, se vuelve a entrar y se repite. **Publicar el
-modelo no lo pide**: no es destructivo y tiene que poder correr desde una integración.
+activar la empresa, cambiar la política de clientes, publicar un sitio y crear, borrar o transferir una demo— pide además
+una **elevación**: 2 h desde la elevación, con un tope de 8 h desde el step-up (una elevación nueva abre otra ventana). Si
+el servicio contesta `ELEVATION_REQUIRED`, se corre el `elevate` de la sesión y se repite. Si el paso elevado tiene que
+correr sin navegador en la misma máquina, el `elevate --paste` de la sesión hace lo mismo que el `login --paste`: imprime el
+link y el segundo paso pega la URL de vuelta del loopback (`http://127.0.0.1:…/callback?code=…&state=…`), que no carga.
+**Publicar el modelo no la pide**: no es destructivo y tiene que poder correr desde una integración.
 
 Los detalles, los plazos y la trampa del `auth_time` están en [los comandos](references/commands.md#entrar).
 
@@ -158,7 +162,7 @@ prueba. `prod` recibe lo que antes pasó por el sandbox, con una promoción (pas
 
 `sbx-1` puede ser una **copia anonimizada** de producción o un sandbox **vacío**; lo fija el alta y lo dice `environment
 status`. Si es una copia, `environment refresh` la vuelve a copiar desde producción —pisando lo del sandbox— y `rollback`
-vuelve atrás a una entrega que el ambiente ya sirvió. Los dos piden **login fresco**: `refresh` copia datos de producción y
+vuelve atrás a una entrega que el ambiente ya sirvió. Los dos piden una **elevación**: `refresh` copia datos de producción y
 `rollback` cambia lo que corre.
 
 ## 5. Conectar Claude Code al MCP de un ambiente
@@ -243,7 +247,7 @@ nouter-sor environment promote <empresa> <ambiente> <commit>+<sha de la platafor
 ```
 
 La publicación compila el modelo en el build de Nouter y deja la imagen del commit; la promoción la lleva al ambiente y pide
-**login fresco**. El `metadata_ref` es `<commit>+<sha de la plataforma>`: el `sha` es el `sor` del `tenant.json` que compiló
+una **elevación**. El `metadata_ref` es `<commit>+<sha de la plataforma>`: el `sha` es el `sor` del `tenant.json` que compiló
 ese commit. Un commit sin publicar da `not_published`, y un `metadata_ref` que no es `<commit>+<sha>` da `no_ci_release`. Los
 detalles, el piso de la plataforma y los otros rechazos, en [los comandos](references/commands.md#ambientes-y-promoción).
 
@@ -254,8 +258,9 @@ nouter-sor logout
 claude mcp logout sor-<empresa>-<ambiente>
 ```
 
-`logout` revoca la sesión en WorkOS y borra el archivo local, aunque esté vencida. **Cerrá la sesión antes de las 12 h**: una
+`logout` revoca la sesión en WorkOS y borra el archivo local, aunque esté vencida. **Cerrá la sesión antes de los 7 días**: una
 sesión que se deja vencer sin `logout` deja el consentimiento en WorkOS, y el login siguiente puede nacer vencido.
+Si algo falla antes de cerrar, [los errores](references/errors.md) tiene el próximo paso de cada `code`.
 
 ## Lo que no hacés
 
@@ -274,6 +279,9 @@ Un comando que no es del delegado no existe para la CLI: sale `64` con «no es u
 guía te manda a uno, es un error de la guía: reportalo en el canal de feedback (abajo).
 
 ## Reportar un problema
+
+Antes de reportar, mirá [los errores](references/errors.md): cada `code` y cada `kind` tienen su próximo paso, y la
+sección de soporte dice qué contar cuando nada de eso alcanza.
 
 Un error del producto o un pedido de una función se reporta en el canal público de feedback, no en el repo del SOR ni en el de
 la empresa:
