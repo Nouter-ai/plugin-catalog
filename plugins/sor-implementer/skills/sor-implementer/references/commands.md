@@ -22,29 +22,33 @@ Sin `--json`, cada comando imprime texto legible: una línea por elemento, sin `
 
 **`error.hint` es lo que hay que hacer**, y siempre nombra el comando que lo resuelve. `stage` dice dónde falló: `usage`,
 `auth`, `request`, `verb`, `procedure` o `transport`. El campo `cli_hint` es del servicio hacia la CLI; no se interpreta a
-mano.
+mano. **Cada `code` y cada `kind` tienen su próximo paso en [los errores](errors.md).**
 
 ## Los códigos de salida
 
 | Código | Qué significa |
 | --- | --- |
 | `0` | salió bien |
+| `1` | `tenant pin --check` con el `sor` del `tenant.json` atrás, `model lint` con hallazgos (PIN_BEHIND), o `model types --check` con `.nouter/types/` faltante o viejo |
 | `2` | el servicio contestó un error: su `code`, `message` y `hint` dicen por qué |
-| `3` | se cortó la conexión antes del resultado; lo hecho quedó anotado y se repite con la misma `--idempotency-key` |
-| `4` | falta el login: no hay sesión, venció, es de otro servicio, o el comando pide un login de los últimos 10 minutos |
+| `3` | se cortó la conexión antes del resultado; lo hecho quedó anotado y se repite con la misma `--idempotency-key`; también el veredicto `history_stale` de `model check` y los veredictos `policy` o `metadata` de `mcp check` |
+| `4` | el veredicto de `model check` que tenés que corregir; el `--json` dice cuál |
 | `5` | el verbo se comprometió y su procedimiento falló en un paso; se reanuda con `environment resume` |
 | `64` | error de uso: un comando que no existe, un argumento o una bandera que falta |
 | `65` | la CLI y el servicio no se entienden: la API es otra e incompatible, o contestó algo que no se puede leer |
-| `69` | el control no está o pidió esperar, o GCP no dejó verificar un paso del `tenant onboard --check`. En el `--json`, el control caído no trae pasos y sí el `code` de su `error`; GCP deja un paso en `no verificable`, sin `error`. Se espera lo que diga y se repite |
+| `69` | el control no está o pidió esperar, GCP no dejó verificar un paso del `tenant onboard --check`, o `mcp check` no pudo leer el ambiente. En el `--json`, el control caído no trae pasos y sí el `code` de su `error`; GCP deja un paso en `no verificable`, sin `error`. Se espera lo que diga y se repite |
 | `70` | una falla interna de la CLI |
+| `75` | el build sigue en vuelo; se vuelve a preguntar (IN_FLIGHT) |
+| `77` | falta el login: no hay sesión, venció (7 días desde el login, o 24 h sin uso), es de otro servicio, o el comando pide una elevación vigente; se arregla con `login --paste` o con el `elevate` de la sesión, según cuál de los dos falte |
 
 Un comando de operación **exige `--reason "…"`**: el motivo llega al verbo y queda en su evento. Uno sin motivo (o en
 blanco) sale `64` antes de mirar la sesión y sin llamar a la API. Las lecturas puras no lo llevan —pasarlo es `64`—;
 `model status` lo pide en el verbo y manda un motivo fijo si no lo pasás.
 
-**Los números se pisan a propósito, y lo que desambigua es el `--json`.** Los veredictos de `model check` y de `mcp check`
-usan dos de esos números: `history_stale` sale `3` (el mismo `3` de una conexión cortada) y `HISTORY_DRIFT`, `breaking` o
-`invalid`, `4` (el mismo `4` de un login vencido). Es la práctica de las CLI grandes: `gh` distingue cuatro casos —éxito,
+**Los números se pisan a propósito, y lo que desambigua es el `--json`.** Los veredictos usan tres de esos números:
+`model check` da `3` para `history_stale` (el mismo `3` de una conexión cortada) y `4` para `HISTORY_DRIFT`, `breaking` o
+`invalid` (el veredicto que tenés que corregir); `mcp check` da `3` para `policy` o `metadata` y `69` cuando no pudo leer
+el ambiente. Es la práctica de las CLI grandes: `gh` distingue cuatro casos —éxito,
 error, cancelado, y `4` sin login— y deja el detalle para el `--json`
 ([la tabla](https://cli.github.com/manual/gh_help_exit-codes)); `gcloud` solo promete cero o distinto de cero y manda a
 parsear el log estructurado para saber qué pasó
@@ -74,17 +78,18 @@ mano admite hasta 200 caracteres (`A-Za-z0-9._:-`).
 | `nouter-sor login --api <url>` | abre la sesión con tu identidad |
 | `nouter-sor logout` | revoca la sesión y borra el archivo local |
 | `nouter-sor access` | tu identidad, tu partner y tus delegaciones, con su nivel y su vencimiento |
+| `nouter-sor releases [--all \| --version <v> \| --platform <sha> \| --support] [--online]` | la nota de la CLI que viaja con el paquete y el estado de soporte; sin argumentos, la versión instalada con la referencia de su plataforma, y `--online` trae las fechas de npm y la nota del espejo |
 | `nouter-sor tenant list` | las empresas sobre las que tenés delegación |
 | `nouter-sor tenant show <empresa>` | una empresa y sus ambientes |
 | `nouter-sor credential list <empresa>` | las credenciales de agente de una empresa |
-| `nouter-sor credential issue <empresa> <ambiente> --owner <user_id> --scope <scope>… --reason "…"` | emite una credencial de agente; el secreto se ve una sola vez |
+| `nouter-sor credential issue <empresa> <ambiente> --owner <user_id> --scope <scope>… [--expires-at <instante>] [--label <texto>] --reason "…"` | emite una credencial de agente; el secreto se ve una sola vez; `--expires-at` la vence en ese instante y `--label` es el nombre corto de la credencial en el registro de la empresa; la lista del delegado no lo muestra, lo ve el operador |
 | `nouter-sor credential revoke <credential_id> --reason "…"` | la revoca |
 | `nouter-sor control-credential issue <empresa> --scope <scope>… [--expires-at <instante>] [--label <texto>] --reason "…"` | emite la credencial del plano de control para la CI de la empresa; el `client_id` y el `client_secret` se ven una sola vez |
 | `nouter-sor control-credential revoke <credential_id> --reason "…"` | revoca la credencial del plano de control |
 | `nouter-sor control-credential list <empresa>` | las credenciales del plano de control de una empresa |
 | `nouter-sor tenant activate <empresa> --nouter-space-id <32 hex> --reason "…"` | activa la empresa de un espacio de tu delegación pendiente |
-| `nouter-sor environment create <empresa> <sbx-N> --type sandbox_full --from prod --reason "…"` | crea un sandbox de la empresa; el sink, la imagen y el vencimiento salen de ella |
-| `nouter-sor environment set-client-policy <empresa> <ambiente> --client <client_id> --scope <scope>… --reason "…"` | cambia los clientes de un ambiente que no es producción |
+| `nouter-sor environment create <empresa> <sbx-N> --type sandbox_full --from prod [--image sha256:…] [--connector <id>=<modo>]… [--blob-strategy <s>] [--expires-at <instante>] --reason "…"` | crea un sandbox de la empresa; el sink sale de ella. `--image` es la imagen del ambiente, `--connector` fija el modo de un conector (`<id>=<modo>`, repetible), `--blob-strategy` es `redact` o `empty` según el tipo y `--expires-at` el vencimiento (14 días por defecto, tope de 90) |
+| `nouter-sor environment set-client-policy <empresa> <ambiente> --client <client_id> (--scope <scope>… \| --scope '*' \| --remove) --reason "…"` | cambia los clientes de un ambiente que no es producción; `--remove` saca el cliente de la política |
 | `nouter-sor environment status <empresa> <ambiente>` | el ambiente y el procedimiento que esté corriendo |
 | `nouter-sor environment events <empresa> <ambiente> [--since <instante>] [--until <instante>] [--limit <n>] [--cursor <cursor>] [--type <tipo>] [--aggregate-type <tipo>] [--decision <allow\|deny>] [--verb <verbo>]` | los eventos y las decisiones de autorización del ambiente, cerrados y paginados; nunca el `payload` ni el `before` |
 | `nouter-sor environment logs <empresa> <ambiente> [--origin <origen>] [--execution <uuid>] [--call <uuid>] [--verb <verbo>] [--error-code <código>] [--level <nivel>] [--since <instante>] [--until <instante>] [--limit <n>] [--cursor <cursor>]` | las llamadas a verbos del ambiente con su `error_code`; en la v1, sin `stdout` ni `stderr` |
@@ -94,18 +99,21 @@ mano admite hasta 200 caracteres (`A-Za-z0-9._:-`).
 | `nouter-sor environment refresh <empresa> <ambiente> --reason "…"` | vuelve a copiar producción (anonimizada) sobre un sandbox que es copia |
 | `nouter-sor environment promote <empresa> <ambiente> <commit>+<sha> [--dry-run] --reason "…"` | promueve un commit publicado a un ambiente; con `--dry-run` no aplica nada y dice qué cambiaría |
 | `nouter-sor environment rollback <empresa> <ambiente> [<commit>+<sha>] --reason "…"` | vuelve un ambiente atrás |
-| `nouter-sor site build <dir> --entry <archivo> --out <dir>` | arma un sitio en tu máquina; no usa sesión ni red |
+| `nouter-sor site build <dir> --entry <archivo> [--trusted-types <política>]… --out <dir> [--source-ref <commit\|ref>]` | arma un sitio en tu máquina; no usa sesión ni red |
 | `nouter-sor site types --manifest <archivo> --site <slug> --out <dir> [--check]` | los tipos de TypeScript y el esquema JSON de un sitio, desde el manifest compuesto; `--check` no escribe y sale `1` si están atrasados |
 | `nouter-sor site openapi --out <ruta>` | el documento OpenAPI del runtime que viaja con la CLI, escrito byte a byte; no usa sesión ni red |
 | `nouter-sor site dev --origin <origen> --front <dir\|url> (--session-file <ruta> \| --session-stdin) [--port <n>] [--spa]` | corre el front en tu máquina contra el sitio de un sandbox, con la sesión de una persona de prueba; tu front usa rutas relativas, y el comando no usa tu login ni el servicio de control ni habla con producción |
-| `nouter-sor site publish <empresa> <ambiente> <sitio> --from <dir> --reason "…"` | publica el sitio armado en un ambiente |
+| `nouter-sor site publish <empresa> <ambiente> <sitio> --from <dir> [--ack-write-verb <verbo>]… [--source-ref <commit\|ref>] --reason "…"` | publica el sitio armado en un ambiente |
+| `nouter-sor site rollback <empresa> <ambiente> <sitio> --hash <bundle_hash> [--ack-write-verb <ref>]… --reason "…"` | vuelve a publicar una versión que el historial del sitio ya tiene; el contenido sale del servidor, no de un directorio |
+| `nouter-sor site provision <empresa> <ambiente> <sitio> --ui-redirect <url>… --agent-redirect <url>… --reason "…"` | da de alta un sitio en un sandbox; el origen se deriva de la terna y cada redirección cuelga de él; pide una elevación |
+| `nouter-sor site status <empresa> <ambiente> <sitio>` | el estado, la URL, los hosts, la versión que sirve y la configuración pública, que es el `/config.json` del sitio |
 | `nouter-sor model publish --commit <sha> [--dir <ruta>] [--dry-run] --reason "…"` | publica el modelo de un commit (con `--dry-run`, solo el archivo y el digest) |
 | `nouter-sor model check --commit <sha> [--dir <ruta>] [--write] --reason "…"` | ensaya el modelo del commit en el servidor y dice si el historial commiteado es el que la plataforma emite (con `--write`, el historial al día queda en `modules/ext/schema-history.json`) |
 | `nouter-sor model lint [--dir <ruta>]` | la capa local, sin sesión ni red: valida `tenant.json` y `schema-history.json`, la frontera de `modules/` y, si el repo trae `typescript`, compila contra el DSL; `0` sin hallazgos, `1` con hallazgos, `65` lo ilegible y `69` si no pudo typechequear |
 | `nouter-sor model types [--dir <ruta>] [--check]` | escribe en `.nouter/types/` los tipos del DSL del `sor` del `tenant.json` que publica la plataforma, con `stamp.json` y `README.md`; se commitea. Con `--check` no usa sesión ni red: `0` al día y `1` si el sello no coincide |
 | `nouter-sor model status <empresa> [--commit <sha>] [--metadata-ref]` | cómo salió el build de una publicación: si salió (`0`), si falló (`3`, con el diagnóstico) o si sigue en vuelo (`75`); con `--metadata-ref`, solo el `<commit>+<plataforma>` que se promueve |
 | `nouter-sor model pull <empresa> [--commit <sha>] [--dir <ruta>] [--force] --reason "…"` | baja el archivo del modelo publicado (el de la última publicación exitosa, o el del commit), verifica el sha256 contra el digest y lo extrae en `--dir`; el `tenant.json` que baja es el publicado, con su `sor`; sin `--force` no pisa un archivo distinto |
-| `nouter-sor tenant pin --commit <sha> [--dir <ruta>] [--check] --reason "…"` | mueve el `sor` del `tenant.json` al `platform_sha` de la publicación de ese commit (con `--check`, no escribe y sale `1` si está atrás) |
+| `nouter-sor tenant pin --commit <sha> \| --latest [--dir <ruta>] [--check] --reason "…"` | mueve el `sor` del `tenant.json` al `platform_sha` de la publicación de ese commit o, con `--latest`, al SHA que sirve `control--prod` (y escribe `.nouter/types/` de ese SHA e imprime la versión exacta de `@nouter/sor-cli` que se instala); con `--check`, no escribe y sale `1` si está atrás |
 
 ## Instalar
 
@@ -174,23 +182,24 @@ un `64` que dice los dos SHAs y cómo emparejarlos. Lo que los empareja es la re
 Pasar el repo a otra plataforma es **un solo commit con cuatro cambios**: el `sor` de `tenant.json`, la devDependency
 `@nouter/sor-cli` a la versión cuyo `nouter.platformRef` es ese SHA, el lockfile que actualiza el gestor, y los tipos de
 `.nouter/types/` del SHA nuevo. **Lo hacés vos**: el script con el que Nouter lo hace en los repos de su organización abre
-el PR con una cuenta de esa organización, y no llega a un repo de afuera. Y **`nouter-sor tenant pin` no sirve para esto**:
-mueve el `sor` a la plataforma con la que **ya se publicó** un commit de tu repo, no a una nueva, y no toca el
-`package.json`.
+el PR con una cuenta de esa organización, y no llega a un repo de afuera.
 
-1. **El SHA al que vas**, 40 hex. Es el que sirve el plano de control: lo dice el aviso `platform_ref_not_served` de
-   `model check` («este plano sirve …»), o el `floor` de un rechazo `platform_below_floor`. Si nadie te pidió uno, el de
-   la última CLI publicada.
-2. **La versión de la CLI de ese SHA.** El registro lista cada versión con su `nouter.platformRef`:
+1. **El comando.** En la raíz del repo, con la CLI del lockfile:
 
    ```sh
-   npm view '@nouter/sor-cli@*' version nouter.platformRef --json
+   nouter-sor tenant pin --latest --reason "subir a la plataforma que acepta el promote"
    ```
 
-   Si ninguna versión trae tu SHA, todavía no hay CLI para esa plataforma: no se sube a mano, se le avisa a tu contacto de
-   Nouter.
-3. **Los tres cambios.** En `tenant.json`, `sor` pasa a ese SHA y nada más del archivo cambia. La dependencia sube
-   exacta, con el gestor de tu lockfile, que actualiza el lockfile en el mismo paso:
+   Mueve el `sor` al **SHA que sirve `control--prod`** —el mismo que acepta el promote—, escribe `.nouter/types/` de ese
+   SHA e imprime la versión exacta de `@nouter/sor-cli` que le corresponde y la línea para instalarla; con pnpm, además,
+   la línea de `minimumReleaseAgeExclude` de esa versión (abajo). No toca el `package.json` ni el `pnpm-workspace.yaml`. Es idempotente: con el pin ya en ese SHA no escribe y sale `0`; con `--check`, no escribe y sale `1` si
+   está atrás.
+
+   **La CLI del repo tiene que traer `--latest`.** Si `nouter-sor tenant pin --help` no lo nombra, o el comando sale `64`
+   con `uso:`, la CLI del repo es anterior: va la receta manual del paso 3, que sube la CLI a una versión que ya lo trae.
+   Desde entonces, cada subida es `--latest`.
+2. **La versión de la CLI que imprime** es la última publicada cuyo `nouter.platformRef` es ese SHA. Instalala con la
+   línea que el comando imprime, según el lockfile del repo, que actualiza el lockfile en el mismo paso:
 
    ```sh
    npm install --save-dev --save-exact @nouter/sor-cli@<versión>
@@ -198,11 +207,22 @@ mueve el `sor` a la plataforma con la que **ya se publicó** un commit de tu rep
    yarn add --dev --exact @nouter/sor-cli@<versión>
    ```
 
-   Con `minimumReleaseAge` de pnpm, la versión nueva pide su excepción (arriba). Después corré
-   `nouter-sor model types`: baja los tipos de la plataforma nueva y reescribe `.nouter/types/` con el sello de ese SHA.
-   Si el `tsconfig.json` no tiene el `paths`, sumalo (`"paths": { "@nouter/sor-dsl": ["./.nouter/types/index.d.ts"] }` en
-   `compilerOptions`); si el `package.json` declara `@nouter/sor-dsl`, sacalo y reinstalá con el lockfile. El `import` del
-   `module.ts` no cambia. En los repos de Nouter lo hace el bump.
+   Con `minimumReleaseAge` de pnpm, la versión nueva pide su excepción (arriba).
+3. **Si el repo no tiene la CLI instalada, la tiene pero es anterior a `--latest`, o el comando no pudo resolver la
+   versión**, va la receta manual: es la que deja la CLI en una versión que ya trae la bandera. El SHA es el que sirve
+   `control--prod`: lo dice el aviso `platform_ref_not_served` de `model check` («este plano sirve …»), o el `floor` de un
+   rechazo `platform_below_floor`. El registro lista cada versión con su `nouter.platformRef`:
+
+   ```sh
+   npm view '@nouter/sor-cli@*' version nouter.platformRef --json
+   ```
+
+   Si ninguna versión trae tu SHA, todavía no hay CLI para esa plataforma: no se sube a mano, se le avisa a tu contacto de
+   Nouter. En `tenant.json`, `sor` pasa a ese SHA y nada más del archivo cambia. Después corré `nouter-sor model types`:
+   baja los tipos de la plataforma nueva y reescribe `.nouter/types/` con el sello de ese SHA. Si el `tsconfig.json` no
+   tiene el `paths`, sumalo (`"paths": { "@nouter/sor-dsl": ["./.nouter/types/index.d.ts"] }` en `compilerOptions`); si el
+   `package.json` declara `@nouter/sor-dsl`, sacalo y reinstalá con el lockfile. El `import` del `module.ts` no cambia. En
+   los repos de Nouter lo hace el bump.
 4. **Comprobar.** `nouter-sor --version` muestra los primeros siete hex del SHA nuevo, y
    `nouter-sor model types --check` sale `0` con `.nouter/types/` al día. Después,
    `nouter-sor model check --commit <sha> --write --reason "…"` ensaya el modelo contra la plataforma nueva; si deja
@@ -225,7 +245,8 @@ nouter-sor credential issue <empresa> <ambiente> --owner <user_id> --scope <scop
 - **`--scope`** se repite (`--scope learning:read --scope crm:write`), y los scopes no pueden pasar el nivel de tu delegación.
 - **`--expires-at`** es opcional (por defecto, 90 días) y **no puede pasar el vencimiento de la delegación**: si lo pasa,
   `INVALID_ARGUMENT` en `expires_at` con `reason: after_delegation` y el `max` que sí acepta.
-- **`--label`** es texto libre, para reconocerla después en `credential list`.
+- **`--label`** es texto libre: el nombre corto de la credencial en el registro de la empresa. **La lista del delegado no
+  lo muestra** (`credential list` no lo trae): lo ve el operador.
 
 **El secreto se ve una sola vez**: la salida trae `credential_id`, `client_id` y `client_secret`, y la propia CLI avisa
 «Guardalo ahora: no se vuelve a mostrar». El token se pide con `client_credentials` contra el AuthKit del ambiente; no se
@@ -307,24 +328,29 @@ menos de lo que debería, se piden a tu contacto de Nouter: no se arreglan desde
 **Los comandos de sesión no están en la tabla de la audiencia** (`login`, `logout`, `whoami` y `help`, y `version` aparte), porque `runCli` los
 atiende antes; su forma es la de siempre.
 
-- **`login`** abre la sesión con PKCE y la vuelta escuchada en `127.0.0.1:53682`; si el puerto está ocupado, o no hay
-  navegador, `--paste` imprime el link y pide pegar la URL de vuelta. Son **dos pasos**: el primero no espera la sesión, y el
-  segundo recibe la dirección a la que volvió el navegador (`nouter-sor login --paste 'http://127.0.0.1:53682/callback?code=…'`).
-  **Esa página no carga en tu máquina** —no hay nadie escuchando ahí, o el login todavía no escucha—: se copia su dirección
-  de la barra del navegador y se pega. **Ninguno de los dos pasos pide una terminal interactiva**: el agente los puede
-  correr solo, con la persona en el medio para abrir el link y devolver la dirección. `claude mcp login` no es así: espera
-  la dirección en la misma corrida y pide una terminal interactiva (ver [el MCP](#el-mcp)).
+- **`login`** abre la sesión con PKCE; con navegador, escucha la vuelta en `127.0.0.1:53682` y la abre sola. Si el puerto
+  está ocupado o no hay navegador, `--paste` imprime el link y la sesión va en **dos pasos**: el primero no espera la sesión,
+  y el segundo recibe el `code#state` que muestra la página de vuelta del servicio
+  (`nouter-sor login --paste '<code>#<state>'`). Esa página es `${api}/cli/callback`: muestra el `code#state` y lo ofrece
+  para copiar; no hay que esperar nada en tu máquina. **Ninguno de los dos pasos pide una terminal interactiva**: el agente
+  los puede correr solo, con la persona en el medio para abrir el link y devolver el `code#state`. `claude mcp login` no es
+  así: espera la dirección en la misma corrida y pide una terminal interactiva (ver [el MCP](#el-mcp)).
 - **El servicio** sale de `--api`, después de `SOR_API`, después del que quedó en la sesión y, al final, de producción;
   **`login` no mira la sesión**. **Mientras tu acceso esté en la instalación de prueba, `SOR_API` es obligatorio**: sin él,
   `login` va a producción, que todavía no tiene habilitado el login de delegados, y sale `64` con el comando para entrar a
   la de prueba.
-- **La sesión** dura 12 h desde el login o 2 h sin uso; cada pedido renueva el token si le quedan menos de 30 s, y pasadas
-  las 12 h no renueva: sale `4` y pide entrar de nuevo.
-- **El login fresco** (10 minutos) lo piden `credential issue`, `control-credential issue`, `environment create`,
-  `environment refresh`, `environment promote`, `environment rollback`, `environment resume`, `environment
-  set-client-policy`, `tenant activate`, `site publish`, `demo create`, `demo delete`, `demo transfer` y `demo withdraw`;
-  **`model publish` no**. Si el servicio contesta `FRESH_LOGIN_REQUIRED`, la
-  CLI lo dice y no reintenta sola: se vuelve a entrar y se repite.
+- **La sesión** dura 7 días desde el login o 24 h sin uso, lo primero que pase; pasados los 7 días no se renueva y sale
+  `77` con el comando para entrar de nuevo. El servidor mueve `last_used_at` con cada comando.
+- **La elevación** (el `elevate` de la sesión) es el step-up que piden los comandos destructivos o los que conceden acceso:
+  `credential issue`, `control-credential issue`, `environment create`, `environment refresh`, `environment promote`,
+  `environment rollback`, `environment resume`, `environment set-client-policy`, `tenant activate`, `site publish`,
+  `site provision`, `site rollback`, `demo create`, `demo delete`, `demo transfer` y `demo withdraw`; **`model publish`
+  no**. Vale 2 h desde la elevación, con un tope de 8 h desde el step-up (una elevación nueva abre otra ventana). Si el
+  servicio contesta `ELEVATION_REQUIRED` (o su alias `FRESH_LOGIN_REQUIRED`), la CLI lo dice y no reintenta sola: se corre
+  el `elevate` de la sesión y se repite. Sin navegador en la misma máquina, el `elevate --paste` de la sesión va en dos
+  pasos como el `login --paste`: el primero imprime el link y el segundo pega la URL de vuelta del loopback
+  (`http://127.0.0.1:…/callback?code=…&state=…`), que no carga.
+  **En producción hoy no anda**: esa operación se le pide a Nouter (C3341). No se reintenta antes de eso.
 - **La trampa del `auth_time`**: el instante fresco lo pone AuthKit, no la CLI. Un login que AuthKit resolvió con una
   autorización vieja (por ejemplo, la sesión del navegador ya abierta) puede volver sin ser fresco; en ese caso la CLI
   revoca esa autorización y pide repetir el login, y a veces hay que salir de la cuenta en la página de AuthKit —o borrar sus
@@ -346,9 +372,21 @@ consulta al servicio). Con `--json`, `record` trae `principal_kind`, `client`, `
 partner cada 24 h.
 
 **`environment create`** crea un sandbox de una empresa delegada: `sandbox_full` (una copia anonimizada de su producción,
-`--from prod`) o `sandbox_empty`, con nombre `sbx-<n>` de 1 a 999. **No elegís lo que es de la empresa**: el sink, la imagen
-de un sandbox vacío sin `--image` y el vencimiento salen de ella y de tu delegación. El tope es de sandboxes vivos por
-empresa, entre partners, y no cuenta el que quedó trabado.
+`--from prod`) o `sandbox_empty`, con nombre `sbx-<n>` de 1 a 999. **El sink es de la empresa**; lo demás sale de ella o de
+tu delegación si no lo pasás, y podés fijarlo:
+
+- **`--image`**: la imagen de la plataforma que corre el ambiente. `production` la exige. Un `sandbox_full` o un
+  `sandbox_empty` sin ella hereda la imagen de su origen o de la producción de la empresa; la excepción es un `sandbox_empty`
+  cuando producción sirve una release de la empresa: ahí, sin `--image`, contesta `INVALID_ARGUMENT` con
+  `production_runs_a_release`, así que le pasás la imagen de la plataforma.
+- **`--blob-strategy`**: con qué arrancan los archivos. Un `sandbox_full` siempre redacta, así que toma `redact` o nada
+  (`empty` es un error); un `sandbox_empty` arranca sin archivos, así que toma `empty` o nada; `production` no lo toma.
+  `copy` no está: copia sin anonimizar y pide una aprobación que esta versión no tiene.
+- **`--expires-at`**: cuándo vence, en el futuro y a lo sumo 90 días; sin él, 14 días (o el vencimiento de tu delegación, el
+  menor); si lo pasás de la delegación, contesta `INVALID_ARGUMENT` con `after_delegation`. `production` no vence y lo
+  rechaza si viene.
+
+El tope es de sandboxes vivos por empresa, entre partners, y no cuenta el que quedó trabado.
 
 **`environment set-client-policy`** cambia la política de clientes de un ambiente que **no es de producción**: un `prod`
 contesta `FORBIDDEN` con `production_environment`, y los clientes por defecto de la instalación no se tocan. Con
@@ -403,15 +441,16 @@ a un comando:
 | `model status` `3` | el diagnóstico ya está impreso con su `path:line`: se arregla el modelo o el build, se corre `nouter-sor model check --write` y se pushea; el mismo commit no se republica |
 | `model status` `75` | sigue en vuelo: se espera y no se promueve; `nouter-sor model status <empresa> --commit <sha>` vuelve a preguntar |
 | `not_published` en el promote | el commit no tiene publicación de esa plataforma: `nouter-sor model publish --commit <sha>` y se espera su build |
-| `PIN_BEHIND` de `tenant pin --check` | el `sor` no es la plataforma con la que se publicó ese commit: `nouter-sor tenant pin --commit <sha> --reason "…"` lo escribe en `tenant.json`, y si la CLI del repo no es la de ese SHA, el mismo commit la sube ([cambiar de plataforma](#cambiar-de-plataforma)) |
+| `PIN_BEHIND` de `tenant pin --commit <sha> --check` | el `sor` no es la plataforma con la que se publicó ese commit: `nouter-sor tenant pin --commit <sha> --reason "…"` lo escribe en `tenant.json`, y si la CLI del repo no es la de ese SHA, el mismo commit la sube ([cambiar de plataforma](#cambiar-de-plataforma)) |
+| `PIN_BEHIND` de `tenant pin --latest --check` | el `sor` está atrás de la plataforma que sirve `control--prod`: `nouter-sor tenant pin --latest --reason "…"` lo mueve, escribe `.nouter/types/` e imprime la versión de la CLI; instalala con la línea que imprime y commiteá los cuatro cambios ([cambiar de plataforma](#cambiar-de-plataforma)) |
 | el aviso «tu plataforma está detrás de main» | es un aviso, no un error: el build sigue. Para pasar a la plataforma nueva, [cambiar de plataforma](#cambiar-de-plataforma); `tenant pin` no la cambia |
 
 **`environment refresh`** vuelve a copiar producción —anonimizada— sobre un sandbox que es copia (`sandbox_full`): la misma
-base y los mismos secretos, con los datos **pisados** por los de producción. Por eso **pide login fresco**. Su sujeto es ese
+base y los mismos secretos, con los datos **pisados** por los de producción. Por eso **pide una elevación**. Su sujeto es ese
 tipo y ninguno más: un `prod` contesta `INVALID_ARGUMENT` porque no tiene de dónde copiar, y un sandbox **vacío** no se
 refresca —se rehace con el alta, que no es del delegado—. El tipo lo fija el alta; el `refresh` no lo cambia.
 
-**`environment rollback`** devuelve el tráfico a una revisión anterior, sobre la misma base, y también pide login fresco. Va
+**`environment rollback`** devuelve el tráfico a una revisión anterior, sobre la misma base, y también pide una elevación. Va
 al `metadata_ref` que le pases —uno que el ambiente ya sirvió— o, sin argumento, al de antes del vigente. La precondición es
 dura: no puede haber corrido una migración `contract` (ni `destructive`) desde ese ref; si corrió, el procedimiento se corta
 en `plan` con `contract_since` y el rechazo trae el motivo. Vuelve la revisión que esa promoción registró, con su imagen y
@@ -462,13 +501,13 @@ entrega— y **no aplica nada**: no escribe el despliegue ni un evento, no migra
 `verification.ok` con su `reason` y su `detail` acotado, `would_change` y cada cambio de `changes`, así que un
 `metadata_ref` que no verificaría es `200` con `verification.ok: false`, no un error. La salida del comando es `0` cuando el
 plan corrió, aunque `would_change` sea verdadero: **el veredicto va en la salida y en el `--json`, no en el código de
-salida**. Lleva `--reason` como el promote y no pide login fresco (es una lectura); un ambiente inexistente sigue siendo
+salida**. Lleva `--reason` como el promote y no pide una elevación (es una lectura); un ambiente inexistente sigue siendo
 `NOT_FOUND`.
 
-**Qué escribe cada comando** (el verbo es el que va a `verb` en el `--json` y, cuando el verbo escribe, al evento; el login
-fresco, lo que el servicio le pide):
+**Qué escribe cada comando** (el verbo es el que va a `verb` en el `--json` y, cuando el verbo escribe, al evento; la
+elevación, lo que el servicio le pide):
 
-| Comando | Verbo | Login fresco |
+| Comando | Verbo | Elevación |
 | --- | --- | --- |
 | `nouter-sor tenant activate` | `platform.tenant.activate` | sí |
 | `nouter-sor environment create` | `platform.environment.create` | sí |
@@ -482,13 +521,19 @@ fresco, lo que el servicio le pide):
 | `nouter-sor control-credential issue` | `platform.control_credential.issue` | sí: entrega un secreto con el que se publica y se promueve |
 | `nouter-sor control-credential revoke` | `platform.control_credential.revoke` | no: corta acceso |
 | `nouter-sor site publish` | `platform.site.publish` | sí |
+| `nouter-sor site rollback` | `platform.site.publish` | sí |
+| `nouter-sor site provision` | `platform.site.provision` | sí |
+| `nouter-sor site status` | — (lee `GET /v1/sites/…`) | no |
 | `nouter-sor model publish` | `platform.model.publish` | no: tiene que poder correr desde una integración |
 | `nouter-sor model check` | `platform.model.check` | no |
 | `nouter-sor model status` | `platform.model.publication` | no |
 | `nouter-sor tenant pin` | `platform.model.publication` | no |
 
-Las lecturas —`access`, `tenant list`, `tenant show`, `credential list`, `control-credential list`, `environment status`— no
-llaman a un verbo: leen una ruta del control y quedan en `delegate_reads`. **`model status` es la excepción**: es una
+Las lecturas —`access`, `tenant list`, `tenant show`, `credential list`, `control-credential list`, `environment status`,
+`site status`— no
+llaman a un verbo: leen una ruta del control y quedan en `delegate_reads`. **`releases` es local**: lee la nota y el
+estado de soporte que viajan en el paquete, no usa tu sesión (salvo `--online`, que sale a npm y al espejo público) y no
+queda en `delegate_reads` porque no llega al control. **`model status` es la excepción**: es una
 lectura por el camino de un verbo (`platform.model.publication`), así que va en `verb` y cuenta en `delegate_reads`, pero
 **no escribe evento** (es `calls_only`: no reserva clave, no guarda respuesta y no deja hecho); como no escribe, **no lleva
 clave de idempotencia** y volver a preguntar no repite nada.

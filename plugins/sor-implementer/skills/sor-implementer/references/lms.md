@@ -38,25 +38,52 @@ Esto es lo que se puede modelar y configurar; el resto está diseñado y todaví
 **Un ejemplo es un ejemplo.** Una academia de idiomas con niveles y cohortes semanales es un caso, no el producto: el
 procedimiento es el de arriba, y lo que la empresa pida de distinto va al mapeo y se declara como `ext_` o se pide al núcleo.
 
+## Qué ve el alumno
+
+El bloque `external.learner` de cada entidad es la superficie del alumno: un sitio de audiencia `learner` la expone, la
+invitación lo identifica y el `read` —`ext_self(...)` sobre la persona del acceso— acota cada fila a lo suyo. Son las
+ocho entidades de la tabla, de `core`, `party` y `learning`, con su `read`, sus verbos y sus escrituras: **no es una
+superficie nueva ni una tool aparte**, y lo que el alumno no puede ver no se declara.
+
+| Entidad | Campos que lee | `read` | ¿Solo lo suyo? | Verbos | Escribe |
+| --- | --- | --- | --- | --- | --- |
+| `core.Notice` | `id`, `state`, `level`, `subject`, `body`, `created_at`, `expires_at`, `read_at` | `ext_self("person")` | sí | `query` | `mark_read` (self) |
+| `learning.Attendance` | `id`, `session`, `status`, `minutes` | `ext_self("learner")` | sí | `query` | — |
+| `learning.Enrollment` | `id`, `course_version`, `offering`, `group`, `source`, `state`, `access_until` | `ext_self("learner")` | sí | `query` | — |
+| `learning.LearnerLevel` | `id`, `competency`, `scale`, `level`, `effective_from`, `source` | `ext_self("learner")` | sí | `query` | — |
+| `learning.LearnerSession` | `id`, `session`, `starts_at`, `ends_at`, `timezone`, `location_label`, `join_url`, `kind`, `status` | `ext_self("learner")` | sí | `query` | — |
+| `party.ContactPoint` | `id`, `party`, `type`, `value`, `is_primary`, `verified_at`, `status` | `ext_self("party")` | sí | `query` | — |
+| `party.Party` | `id`, `kind`, `status` | `ext_self("id")` | sí | `query` | — |
+| `party.Person` | `id`, `party`, `given_name`, `family_name`, `second_family_name`, `preferred_name`, `name_order` | `ext_self("party")` | sí | `query` | — |
+
+**El alumno lee lo suyo y escribe solo donde el bloque abre una escritura.** Hoy el único que la abre es `core.Notice`,
+con `mark_read`, la transición del propio sujeto (`writes: { mark_read: { scope: "self" } }`); fuera de eso, este corte no
+abre otra. Los `pii` del techo son los del propio sujeto —los nombres de `party.Person`, el `value` de `party.ContactPoint`
+y el `subject` y el `body` del aviso—: el `read` es la persona del acceso, ningún bloque declara `third_party_pii`, y la
+tabla no publica ningún campo fuera de los que declara el bloque. El `join_url` del aula virtual solo viaja por
+`LearnerSession` al bloque externo; la superficie interna no lo publica. La tabla sale de la declaración: si una entidad
+suma o pierde su bloque `learner`, o cambia sus campos o sus verbos, esta tabla cambia con ella.
+
 ## Lo que todavía no
 
 Está diseñado y no implementado; si el negocio lo pide el 15/12, se dice que no se puede, con nombre y apellido:
 
-- **Un portal armado por la plataforma**: no lo hay. El bloque externo `learner` **sí existe** desde L2-1 sobre
-  `learning.learner_session`, `learning.enrollment` y `learning.attendance`: el aprendiz entra por un sitio de audiencia
-  `learner` con una invitación y lee lo suyo —su agenda, su inscripción, su asistencia—; la aplicación del sitio la armás
-  vos ([el sitio](sites.md)).
+- **Un portal armado por la plataforma**: no lo hay. El bloque externo `learner` **sí existe** sobre las ocho entidades de
+  la tabla de arriba —las cuatro de `learning` desde L2-1, las de `party` desde X1a1 (T4) y `core.Notice` desde P5—: sus
+  avisos, su agenda, su inscripción, su asistencia, su nivel, su perfil y sus datos de contacto; la aplicación del sitio la
+  armás vos ([el sitio](sites.md)).
 - **La lista de espera, la promoción y el traslado** entre ofertas o grupos, y **el cupo por cuenta** patrocinante.
 - **La evaluación** (banco de preguntas, intentos, notas) y **la credencial** (Open Badges): no entran en este corte.
 - **La aprobación de la corrección de una sesión cerrada**, la **excepción de una ocurrencia** (cancelar o mover una clase de
   la serie) y la **disponibilidad del instructor**.
 - **Extender el LMS más allá de un campo**: los derivados sobre una entidad de `learning`, los adjuntos, los punteros a
-  secretos, los renombres y las transiciones o reglas sobre una entidad ajena. Eso es una petición al núcleo, no una
+  secretos y las transiciones o reglas sobre una entidad ajena. Eso es una petición al núcleo, no una
   configuración: una entidad propia **no puede ser hija** de una de `learning` (el `hasMany` y el `rollup` solo valen dentro
   de `ext`).
 
 Lo que sí se puede: un `ext_` sobre las entidades del LMS —un código de aula, una sede, una bandera, un dato personal donde
-haya sujeto— con el mismo recorrido de [el modelo](model.md); una entidad propia (`entity("ext", "LessonNote", …)`), con su
+haya sujeto— con el mismo recorrido de [el modelo](model.md), que es donde se explica cómo se renombra o se retira un campo
+(`renamed_from` y `drop_field`, con su plan expand/contract: [Renombrar y retirar un campo](model.md#renombrar-y-retirar-un-campo)); una entidad propia (`entity("ext", "LessonNote", …)`), con su
 tabla y su migración `xNNNN`, y con `rule`, `formula` y `rollup` (`transactional`) sobre ella desde XP1B; y un rol
 `ext.<rol>` que ajuste quién ve qué.
 
