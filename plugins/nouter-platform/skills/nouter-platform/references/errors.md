@@ -54,11 +54,13 @@ which reads both envelopes into one shape:
 | `errorCode` | `string \| null` | `details.error_code`, `error_code`, or `null` |
 | `retryable` | `boolean` | whether the call can be retried |
 | `requestId` | `string \| null` | the `request_id` for support, or `null` |
+| `retryAfterSeconds` | `number \| null` | the seconds of `Retry-After` on a `429` or `503`, or `null` |
 
-It also carries the human `message`, from `Error`. `retryable` depends on the envelope: in the `ApiError` envelope it is
-the body's `error.retryable === true` and nothing else, so a `5xx` the body marks not retryable stays `false`; in the
-`text` envelope, which has no `retryable`, it is `true` for `429` or `5xx`; and when there was no response at all (a
-connection error or a timeout) it is `true`.
+`retryAfterSeconds` comes from the `Retry-After` response header, in whole seconds, and is `null` when the response
+does not carry it; it does not change `retryable`. It also carries the human `message`, from `Error`. `retryable`
+depends on the envelope: in the `ApiError` envelope it is the body's `error.retryable === true` and nothing else, so a
+`5xx` the body marks not retryable stays `false`; in the `text` envelope, which has no `retryable`, it is `true` for
+`429` or `5xx`; and when there was no response at all (a connection error or a timeout) it is `true`.
 
 ```ts
 import { NouterPlatform, PlatformApiError } from "@nouter/platform";
