@@ -32,3 +32,20 @@ export function parseFrontmatter(text: string): { name: string; description: str
   if (!out.description) throw new Error("el frontmatter no tiene description");
   return { name: out.name, description: out.description };
 }
+
+// `metadata.nouter-sor-cli-min` del frontmatter de un SKILL.md (SKCM de sor): la CLI mínima que la guía supone. Es un mapa
+// plano de string a string (la spec de Agent Skills: «A map from string keys to string values»), con el valor con o sin
+// comillas. `null` si no está.
+export function cliMinOf(text: string): string | null {
+  const m = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
+  if (!m) return null;
+  let enMetadata = false;
+  for (const linea of m[1].split(/\r?\n/)) {
+    if (/^metadata:\s*$/.test(linea)) { enMetadata = true; continue; }
+    if (!enMetadata) continue;
+    if (/^\S/.test(linea)) { enMetadata = false; continue; }
+    const v = /^\s+nouter-sor-cli-min:\s*(.+?)\s*$/.exec(linea);
+    if (v) return v[1].replace(/^(["'])(.*)\1$/, "$2");
+  }
+  return null;
+}

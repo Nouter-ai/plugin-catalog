@@ -62,6 +62,7 @@ están acá: viajan dentro de `RULE_VIOLATION`, en `details.violations[]` (ver
 | `FORBIDDEN` | forbidden | el permiso del verbo dijo que no | leé `field` y `details`; si la autorización no es tuya, pedíselo a Nouter |
 | `GRANT_LIMIT_REACHED` | exhausted | el sujeto ya tiene el máximo de concesiones activas | esperá a que venza una, o pedíselo a Nouter para revocar una |
 | `IDEMPOTENCY_KEY_REUSED` | conflict | la misma clave se usó con otro pedido | corregí la `--idempotency-key`: una clave es de un pedido exacto; usá una nueva para el nuevo |
+| `IMPORT_ONLY_ARGUMENT` | invalid_input | el campo solo lo puede mandar la importación, con una corrida válida, y este pedido no la trae | corregí el pedido: sacá ese campo de la entrada; el valor llega con el archivo de la corrida, y la importación lo escribe por vos |
 | `IMPORT_REQUESTER_WITHOUT_PARTY` | invalid_input | el archivo es de una importación (`purpose: import_staging`) y la persona por la que actuás todavía no tiene parte | corregí: creá la parte de esa persona y repetí el `request_upload`; el archivo es de su parte, no de la tuya |
 | `INSUFFICIENT_SCOPE` | forbidden | el scope que pide el verbo no es tuyo en este ambiente | pedíselo a Nouter: `details.required_scope` y `details.cause` dicen qué falta y por qué |
 | `INTERNAL` | internal | una invariante de la plataforma se rompió | pedíselo a Nouter con el `execution_id` |

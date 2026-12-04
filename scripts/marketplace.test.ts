@@ -65,6 +65,26 @@ test("la versión y el nombre del marketplace son los de plugin.json; el plugin 
   assert.match((await marketplaceErrors(raiz)).join(" | "), /name[^|]*nouter[\s\S]*owner|owner[\s\S]*name/);
 });
 
+test("SKCM: metadata.sor.cliMin del plugin.json y metadata.nouter-sor-cli-min del SKILL.md dicen lo mismo", async () => {
+  // Un plugin con una skill cuyo frontmatter trae (o no) el mínimo, y un plugin.json con (o sin) metadata.sor.cliMin.
+  const conMinimo = async (enSkill: string | null, enManifest: unknown): Promise<string> => {
+    const root = await repo([ok()]);
+    const dir = join(root, "plugins/sales");
+    await mkdir(join(dir, "skills/guia"), { recursive: true });
+    const meta = enSkill === null ? "" : `metadata:\n  nouter-sor-cli-min: "${enSkill}"\n`;
+    await writeFile(join(dir, "skills/guia/SKILL.md"), `---\nname: guia\ndescription: d\n${meta}---\n\n# Guía\n`);
+    const manifest = { name: "sales", version: "1.0.0", ...(enManifest === undefined ? {} : { metadata: { sor: { cliMin: enManifest } } }) };
+    await writeFile(join(dir, ".claude-plugin/plugin.json"), JSON.stringify(manifest));
+    return (await marketplaceErrors(root)).join(" | ");
+  };
+  assert.equal(await conMinimo("0.1.11", "0.1.11"), "", "iguales");
+  assert.equal(await conMinimo(null, undefined), "", "ninguno de los dos");
+  assert.match(await conMinimo("0.1.11", "0.2.0"), /nouter-sor-cli-min 0\.1\.11 y plugin\.json metadata\.sor\.cliMin 0\.2\.0/, "distintos, con los dos números");
+  assert.match(await conMinimo("0.1.11", undefined), /0\.1\.11 y plugin\.json no tiene metadata\.sor\.cliMin/, "falta en el plugin.json");
+  assert.match(await conMinimo(null, "0.1.11"), /cliMin 0\.1\.11 y ningún SKILL\.md/, "falta en el SKILL.md");
+  assert.match(await conMinimo("0.1.11", 11), /semver exacto/, "no es un string");
+});
+
 test("licenseOf reconoce las cinco licencias libres y nada más", async () => {
   assert.equal(licenseOf(APACHE), "Apache-2.0");
   const mit = "MIT License\n\nCopyright (c) 2025 X\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software";
