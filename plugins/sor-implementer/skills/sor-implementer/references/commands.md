@@ -87,7 +87,7 @@ mano admite hasta 200 caracteres (`A-Za-z0-9._:-`).
 | `nouter-sor control-credential issue <empresa> --scope <scope>… [--expires-at <instante>] [--label <texto>] --reason "…"` | emite la credencial del plano de control para la CI de la empresa; el `client_id` y el `client_secret` se ven una sola vez |
 | `nouter-sor control-credential revoke <credential_id> --reason "…"` | revoca la credencial del plano de control |
 | `nouter-sor control-credential list <empresa>` | las credenciales del plano de control de una empresa |
-| `nouter-sor tenant activate <empresa> --nouter-space-id <32 hex> --reason "…"` | activa la empresa de un espacio de tu delegación pendiente |
+| `nouter-sor tenant activate <empresa> --nouter-space-id <32 hex> [--async] --reason "…"` | activa la empresa de un espacio de tu delegación pendiente; con `--async`, contesta con la operación en vez de esperar el alta |
 | `nouter-sor environment create <empresa> <sbx-N> --type sandbox_full --from prod [--image sha256:…] [--connector <id>=<modo>]… [--blob-strategy <s>] [--expires-at <instante>] --reason "…"` | crea un sandbox de la empresa; el sink sale de ella. `--image` es la imagen del ambiente, `--connector` fija el modo de un conector (`<id>=<modo>`, repetible), `--blob-strategy` es `redact` o `empty` según el tipo y `--expires-at` el vencimiento (14 días por defecto, tope de 90) |
 | `nouter-sor environment set-client-policy <empresa> <ambiente> --client <client_id> (--scope <scope>… \| --scope '*' \| --remove) --reason "…"` | cambia los clientes de un ambiente que no es producción; `--remove` saca el cliente de la política |
 | `nouter-sor environment set-approval-client <empresa> <ambiente> --client <client_…\|URL del CIMD> --reason "…"` | pone el cliente que firma las aprobaciones de la página de un ambiente que no es producción y despliega una revisión nueva con la misma imagen |
@@ -112,8 +112,9 @@ mano admite hasta 200 caracteres (`A-Za-z0-9._:-`).
 | `nouter-sor model publish --commit <sha> [--dir <ruta>] [--dry-run] --reason "…"` | publica el modelo de un commit (con `--dry-run`, solo el archivo y el digest) |
 | `nouter-sor model check --commit <sha> [--dir <ruta>] [--write] --reason "…"` | ensaya el modelo del commit en el servidor y dice si el historial commiteado es el que la plataforma emite (con `--write`, el historial al día queda en `modules/ext/schema-history.json`) |
 | `nouter-sor model lint [--dir <ruta>]` | la capa local, sin sesión ni red: valida `tenant.json` y `schema-history.json`, la frontera de `modules/` y, si el repo trae `typescript`, compila contra el DSL; `0` sin hallazgos, `1` con hallazgos, `65` lo ilegible y `69` si no pudo typechequear |
-| `nouter-sor model types [--dir <ruta>] [--check]` | escribe en `.nouter/types/` los tipos del DSL del `sor` del `tenant.json` que publica la plataforma, con `stamp.json` y `README.md`; se commitea. Con `--check` no usa sesión ni red: `0` al día y `1` si el sello no coincide |
+| `nouter-sor model types [--dir <ruta>] [--check] [--platform <sha>]` | escribe en `.nouter/types/` los tipos del DSL del `sor` del `tenant.json` (o del SHA de `--platform`) que publica la plataforma, con `stamp.json` y `README.md`; se commitea. Con `--check` no usa sesión ni red: `0` al día y `1` si el sello no coincide |
 | `nouter-sor model status <empresa> [--commit <sha>] [--metadata-ref]` | cómo salió el build de una publicación: si salió (`0`), si falló (`3`, con el diagnóstico) o si sigue en vuelo (`75`); con `--metadata-ref`, solo el `<commit>+<plataforma>` que se promueve |
+| `nouter-sor model publications <empresa> [--limit <n>]` | el historial de publicaciones de la empresa, las más nuevas primero (10 por defecto, de 1 a 20): el estado de cada build, el commit, la fecha y el `metadata_ref` que acepta `environment promote`; sale `0` con o sin filas |
 | `nouter-sor model pull <empresa> [--commit <sha>] [--dir <ruta>] [--force] --reason "…"` | baja el archivo del modelo publicado (el de la última publicación exitosa, o el del commit), verifica el sha256 contra el digest y lo extrae en `--dir`; el `tenant.json` que baja es el publicado, con su `sor`; sin `--force` no pisa un archivo distinto |
 | `nouter-sor tenant pin --commit <sha> \| --latest [--dir <ruta>] [--check] --reason "…"` | mueve el `sor` del `tenant.json` al `platform_sha` de la publicación de ese commit o, con `--latest`, al SHA que sirve `control--prod` (y escribe `.nouter/types/` de ese SHA e imprime la versión exacta de `@nouter/sor-cli` que se instala); con `--check`, no escribe y sale `1` si está atrás |
 
@@ -142,7 +143,10 @@ guía, `nouter-sor <comando>` es esa invocación; nunca `npx sor` ni `npx nouter
 `@nouter/sor-dsl`, y lo resuelve el `paths` del `tsconfig.json` a `./.nouter/types/index.d.ts`: los tipos que ese comando
 baja de la plataforma para el `sor` de tu `tenant.json` y deja en el repo, con su `stamp.json`, para que los commitees.
 El primer día, después de `login`, el primer paso es `nouter-sor model types`; se repite después de cada cambio de
-plataforma (el bump). `model lint` da `types_missing` o `types_stale` y sale `1` si faltan o son de otro SHA; `model check`
+plataforma (el bump). Con `--platform <sha>` baja los de otro SHA de 40 hex sin tocar el `tenant.json`, y el sello queda
+para ese SHA: sirve para compilar contra la plataforma que el promote va a aceptar antes de mover el pin. Un `--platform` que
+no es un SHA de 40 hex en minúscula sale `64` antes de la red, y un SHA que no publicó sus tipos contesta
+`TYPES_NOT_PUBLISHED`. `model lint` da `types_missing` o `types_stale` y sale `1` si faltan o son de otro SHA; `model check`
 y `model publish` solo avisan. Un `@nouter/sor-dsl` vendorizado en `modules/ext/node_modules` corta el build con `65`; el
 del `node_modules` de la raíz, de un `pnpm install` viejo, solo avisa.
 
@@ -220,7 +224,8 @@ el PR con una cuenta de esa organización, y no llega a un repo de afuera.
    ```
 
    Si ninguna versión trae tu SHA, todavía no hay CLI para esa plataforma: no se sube a mano, se le avisa a tu contacto de
-   Nouter. En `tenant.json`, `sor` pasa a ese SHA y nada más del archivo cambia. Después corré `nouter-sor model types`:
+   Nouter. Antes de mover el pin podés probar: `nouter-sor model types --platform <sha>` baja los tipos de ese SHA y
+   compilás contra ellos sin tocar el `tenant.json`. En `tenant.json`, `sor` pasa a ese SHA y nada más del archivo cambia. Después corré `nouter-sor model types`:
    baja los tipos de la plataforma nueva y reescribe `.nouter/types/` con el sello de ese SHA. Si el `tsconfig.json` no
    tiene el `paths`, sumalo (`"paths": { "@nouter/sor-dsl": ["./.nouter/types/index.d.ts"] }` en `compilerOptions`); si el
    `package.json` declara `@nouter/sor-dsl`, sacalo y reinstalá con el lockfile. El `import` del `module.ts` no cambia. En
@@ -377,7 +382,11 @@ consulta al servicio). Con `--json`, `record` trae `principal_kind`, `client`, `
 **`tenant activate`** es el alta delegada: crea la empresa del espacio de una delegación tuya pendiente, con su
 `nouter_tenant` y su región tomados de esa delegación —por eso **no llevan `--nouter-tenant` ni `--region`**— y su `prod` en
 `provisioning`, que el procedimiento termina de crear, con su Organization de WorkOS. Con el tope de activaciones del
-partner cada 24 h.
+partner cada 24 h. El alta tarda minutos; con **`--async`** la CLI no espera: el verbo corre entero y, si su procedimiento
+sigue abierto, el servicio contesta con una operación, y la CLI imprime la operación, la ejecución, el monitor
+(`environment status <empresa> prod`), el `Retry-After` y la `idempotency-key` que usó, y no sondea. Seguí con
+`environment status`; **no repitas el alta con otra clave**, que es otra alta. Un replay con la misma clave puede contestar
+con el desenlace (`done: true` y su `outcome`).
 
 **`environment create`** crea un sandbox de una empresa delegada: `sandbox_full` (una copia anonimizada de su producción,
 `--from prod`) o `sandbox_empty`, con nombre `sbx-<n>` de 1 a 999. **El sink es de la empresa**; lo demás sale de ella o de
@@ -447,6 +456,16 @@ esperar entre intentos. Un diagnóstico `unavailable` —el bucket de la empresa
 publicación de otra empresa, una que no existe y una que la RLS no deja leer dan el mismo `NOT_FOUND`, así que la respuesta
 no deja adivinar si existe.
 
+**Cuál promover.** `model status` contesta por un commit; para elegir qué commit promover,
+`nouter-sor model publications <empresa>` lista las últimas publicaciones, las más nuevas primero (`--limit`, de 1 a 20;
+10 por defecto). Cada línea dice el estado del build, el commit corto, la fecha y el `metadata_ref`
+(`<commit>+<plataforma>`). Se promueve una fila en `success`: una `failed` o una `expired` (no hubo lugar en la fila de
+builds) no es un commit publicado, y una en la cola dice desde hace cuánto espera. El código no es un veredicto: sale
+`0` con o sin filas, y una empresa sin publicaciones imprime «sin publicaciones». Para esperar un build en un script, se
+usa `model status`. Con `--json` va el `record` del verbo tal cual (`{ publications: [...] }`). Es una lectura: sin
+`--reason`, la CLI manda «lectura de model publications». Una respuesta que no entiende sale `65`, y `--limit` fuera de
+rango, `64`, sin pedido.
+
 **El bucle del partner** —publicar, esperar el build, promover y subir el pin— sale con cinco desenlaces, y cada uno manda
 a un comando:
 
@@ -489,6 +508,14 @@ recompilar el mismo commit con el mismo `tenant.json` da el mismo `sha`. Lo que 
 la plataforma de lo desplegado, no la que el control exige, y esa la dice `promote.accepts_platform_sha` de la misma
 lectura—, con la receta de [cambiar de plataforma](#cambiar-de-plataforma): mergeado, se publica ese commit y se promueve
 **ese** `metadata_ref`, cuyo `sha` ya es el nuevo. El `platform_unknown` es otra cosa: un `sha` que no está en la plataforma no se arregla subiendo nada, se rehace.
+
+**`environment health`** es la foto agregada del ambiente en una ventana (30 minutos por defecto, 24 h como máximo): las
+ejecuciones (`total`, `running`, `failed`, `partial`, `error_rate` y `p95_ms`), las alertas y los umbrales con que se
+calcularon, el piso al que se recortó `--since` y si la ventana cortó ítems (`truncated`). Las alertas son un conjunto
+cerrado: `error_rate` (aviso desde 5 %, crítico desde 20 %) y `latency_p95` (aviso desde 5.000 ms, crítico desde 15.000 ms),
+las dos solo con 20 ejecuciones terminadas o más, `deployment_failed` (crítico) y `environment_not_active` (aviso). Miralo
+antes y después de un promote, en vez de leer los logs uno por uno. Es una lectura con su propio tope (6 por minuto por
+delegación); al pasarlo sale `69` con el `Retry-After` del servicio.
 
 **`environment events`** lee los eventos de dominio y las decisiones de autorización del ambiente, los más nuevos primero
 dentro de la página: cada ítem dice su `origin` (`event` o `authz`), su hora y sus ids, y el tipo y el agregado del evento
