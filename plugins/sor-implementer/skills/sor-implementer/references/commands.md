@@ -92,6 +92,7 @@ mano admite hasta 200 caracteres (`A-Za-z0-9._:-`).
 | `nouter-sor environment set-client-policy <empresa> <ambiente> --client <client_id> (--scope <scope>… \| --scope '*' \| --remove) --reason "…"` | cambia los clientes de un ambiente que no es producción; `--remove` saca el cliente de la política |
 | `nouter-sor environment set-approval-client <empresa> <ambiente> --client <client_…\|URL del CIMD> --reason "…"` | pone el cliente que firma las aprobaciones de la página de un ambiente que no es producción y despliega una revisión nueva con la misma imagen |
 | `nouter-sor environment status <empresa> <ambiente>` | el ambiente y el procedimiento que esté corriendo |
+| `nouter-sor environment health <empresa> <ambiente> [--since <instante>] [--until <instante>]` | la salud del ambiente en una ventana (30 minutos por defecto, 24 h como máximo): las ejecuciones, las alertas y los umbrales; es una lectura y no lleva `--reason` |
 | `nouter-sor environment events <empresa> <ambiente> [--since <instante>] [--until <instante>] [--limit <n>] [--cursor <cursor>] [--type <tipo>] [--aggregate-type <tipo>] [--decision <allow\|deny>] [--verb <verbo>]` | los eventos y las decisiones de autorización del ambiente, cerrados y paginados; nunca el `payload` ni el `before` |
 | `nouter-sor environment logs <empresa> <ambiente> [--origin <execution\|runtime\|worker\|all>] [--execution <uuid>] [--call <uuid>] [--verb <verbo>] [--error-code <código>] [--level <nivel>] [--since <instante>] [--until <instante>] [--limit <n>] [--cursor <cursor>]` | las llamadas a verbos del ambiente y las líneas estructuradas de su runtime y su worker, sin texto libre |
 | `nouter-sor mcp <empresa> <ambiente>` | la dirección del MCP del ambiente y la línea `claude mcp add` para conectarlo |
@@ -525,7 +526,8 @@ entrega— y **no aplica nada**: no escribe el despliegue ni un evento, no migra
 `metadata_ref` que no verificaría es `200` con `verification.ok: false`, no un error. La salida del comando es `0` cuando el
 plan corrió, aunque `would_change` sea verdadero: **el veredicto va en la salida y en el `--json`, no en el código de
 salida**. Lleva `--reason` como el promote y no pide una elevación (es una lectura); un ambiente inexistente sigue siendo
-`NOT_FOUND`.
+`NOT_FOUND`. El plan y la segunda lectura de `environment status` —los contract pendientes— comparten un mismo tope de 4
+por minuto por delegación: la ficha que gasta uno se descuenta del otro.
 
 **Qué escribe cada comando** (el verbo es el que va a `verb` en el `--json` y, cuando el verbo escribe, al evento; la
 elevación, lo que el servicio le pide):
