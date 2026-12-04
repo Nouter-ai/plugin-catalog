@@ -329,13 +329,16 @@ menos de lo que debería, se piden a tu contacto de Nouter: no se arreglan desde
 **Los comandos de sesión no están en la tabla de la audiencia** (`login`, `logout`, `whoami` y `help`, y `version` aparte), porque `runCli` los
 atiende antes; su forma es la de siempre.
 
-- **`login`** abre la sesión con PKCE; con navegador, escucha la vuelta en `127.0.0.1:53682` y la abre sola. Si el puerto
-  está ocupado o no hay navegador, `--paste` imprime el link y la sesión va en **dos pasos**: el primero no espera la sesión,
-  y el segundo recibe el `code#state` que muestra la página de vuelta del servicio
-  (`nouter-sor login --paste '<code>#<state>'`). Esa página es `${api}/cli/callback`: muestra el `code#state` y lo ofrece
-  para copiar; no hay que esperar nada en tu máquina. **Ninguno de los dos pasos pide una terminal interactiva**: el agente
-  los puede correr solo, con la persona en el medio para abrir el link y devolver el `code#state`. `claude mcp login` no es
-  así: espera la dirección en la misma corrida y pide una terminal interactiva (ver [el MCP](#el-mcp)).
+- **`login`** abre la sesión con PKCE; con navegador, escucha la vuelta en `127.0.0.1:53682` y la abre sola. En una
+  máquina sin navegador —una sesión SSH sin `DISPLAY`, `WAYLAND_DISPLAY`, `BROWSER` ni WSL, o un Linux sin sesión
+  gráfica— pasa solo al **modo pegado**; `--paste` lo fuerza en cualquier máquina y `--browser` lo apaga (las dos juntas
+  son `64`). El modo pegado va en **dos pasos**: el primero imprime el link, sale `0` y no espera la sesión; el segundo
+  recibe el `code#state` que muestra la página de vuelta del servicio
+  (`nouter-sor login --paste '<code>#<state>'`), con o sin `--paste` cuando lo eligió la detección. Esa página es
+  `${api}/cli/callback`: muestra el `code#state` y lo ofrece para copiar; no hay que esperar nada en tu máquina.
+  **Ninguno de los dos pasos pide una terminal interactiva**: el agente los puede correr solo, con la persona en el medio
+  para abrir el link y devolver el `code#state`. `claude mcp login` no es así: espera la dirección en la misma corrida y
+  pide una terminal interactiva (ver [el MCP](#el-mcp)).
 - **El servicio** sale de `--api`, después de `SOR_API`, después del que quedó en la sesión y, al final, de producción;
   **`login` no mira la sesión**. **Mientras tu acceso esté en la instalación de prueba, `SOR_API` es obligatorio**: sin él,
   `login` va a producción, que todavía no tiene habilitado el login de delegados, y sale `64` con el comando para entrar a
@@ -349,9 +352,11 @@ atiende antes; su forma es la de siempre.
   `site provision`, `site rollback`, `demo create`, `demo delete`, `demo transfer` y `demo withdraw`; **`model publish`
   no**. Vale 2 h desde la elevación, con un tope de 8 h desde el step-up (una elevación nueva abre otra ventana). Si el
   servicio contesta `ELEVATION_REQUIRED` (o su alias `FRESH_LOGIN_REQUIRED`), la CLI lo dice y no reintenta sola: se corre
-  el `elevate` de la sesión y se repite. Sin navegador en la misma máquina, el `elevate --paste` de la sesión va en dos
-  pasos como el `login --paste`: el primero imprime el link y el segundo pega la URL de vuelta del loopback
-  (`http://127.0.0.1:…/callback?code=…&state=…`), que no carga.
+  el `elevate` de la sesión y se repite. En una máquina sin navegador, el `elevate` de la sesión también pasa solo al modo
+  pegado (`--paste` lo fuerza y `--browser` lo apaga) y va en dos pasos como el `login --paste`: el primero imprime el
+  link, sale `0` y deja el pendiente; el segundo pega la URL de vuelta del loopback
+  (`http://127.0.0.1:…/callback?code=…&state=…`), que no carga, con o sin `--paste`; el `elevate --paste` explícito hace
+  lo mismo.
   **En producción hoy no anda**: esa operación se le pide a Nouter (C3341). No se reintenta antes de eso.
 - **La trampa del `auth_time`**: el instante fresco lo pone AuthKit, no la CLI. Un login que AuthKit resolvió con una
   autorización vieja (por ejemplo, la sesión del navegador ya abierta) puede volver sin ser fresco; en ese caso la CLI

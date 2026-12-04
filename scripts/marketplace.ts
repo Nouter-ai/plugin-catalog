@@ -6,6 +6,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { CATEGORIES } from "./categories.ts";
 import { FLAGS } from "./flags.ts";
+import { cliMinOf } from "./frontmatter.ts";
 
 export const LICENSES = ["Apache-2.0", "MIT", "BSD-2-Clause", "BSD-3-Clause", "ISC"] as const;
 // Las que se suman a la del item y valen solo para archivos de fuente (hoy la de las fuentes de canvas-design).
@@ -148,6 +149,33 @@ const ROOT_KEYS = ["name", "owner", "plugins"];
 // Lo que ejecuta código o abre una puerta en la máquina de quien instala: nunca entra al Directory.
 const RISKY = ["hooks", "mcpServers", "lspServers"];
 
+// SKCM (sor): la CLI mínima de una skill de Nouter se escribe dos veces, `metadata.nouter-sor-cli-min` en el SKILL.md
+// (la fuente, copiada de sor) y `metadata.sor.cliMin` en el plugin.json (lo que lee el tren de la CLI). Tienen que decir
+// lo mismo: si un SKILL.md del plugin trae el mínimo, el plugin.json lo trae igual, y al revés.
+async function cliMinErrors(at: string, manifest: Record<string, unknown>, dir: string): Promise<string[]> {
+  const skillsDir = join(dir, "skills");
+  const nombres = existsSync(skillsDir) ? (await readdir(skillsDir, { withFileTypes: true })).filter((d) => d.isDirectory()).map((d) => d.name).sort() : [];
+  const enSkills: { skill: string; cliMin: string }[] = [];
+  for (const n of nombres) {
+    const texto = await readFile(join(skillsDir, n, "SKILL.md"), "utf8").catch(() => null);
+    const cliMin = texto === null ? null : cliMinOf(texto);
+    if (cliMin !== null) enSkills.push({ skill: n, cliMin });
+  }
+  const meta = isObj(manifest.metadata) ? manifest.metadata : undefined;
+  const sor = meta !== undefined && isObj(meta.sor) ? meta.sor : undefined;
+  const enManifest = sor?.cliMin;
+  const errors: string[] = [];
+  if (enManifest !== undefined && (typeof enManifest !== "string" || !SEMVER.test(enManifest))) {
+    errors.push(`${at}: plugin.json metadata.sor.cliMin tiene que ser semver exacto (${JSON.stringify(enManifest)})`);
+  }
+  for (const { skill, cliMin } of enSkills) {
+    if (enManifest === undefined) errors.push(`${at}: skills/${skill}/SKILL.md dice metadata.nouter-sor-cli-min ${cliMin} y plugin.json no tiene metadata.sor.cliMin`);
+    else if (enManifest !== cliMin) errors.push(`${at}: skills/${skill}/SKILL.md dice metadata.nouter-sor-cli-min ${cliMin} y plugin.json metadata.sor.cliMin ${String(enManifest)}`);
+  }
+  if (enManifest !== undefined && enSkills.length === 0) errors.push(`${at}: plugin.json dice metadata.sor.cliMin ${String(enManifest)} y ningún SKILL.md trae metadata.nouter-sor-cli-min`);
+  return errors;
+}
+
 export async function marketplaceErrors(root: string): Promise<string[]> {
   const errors: string[] = [];
   const file = join(root, ".claude-plugin/marketplace.json");
@@ -183,6 +211,7 @@ export async function marketplaceErrors(root: string): Promise<string[]> {
       if (manifest.name !== name) errors.push(`${at}: plugin.json dice name ${String(manifest.name)}`);
       for (const k of RISKY) if (k in manifest) errors.push(`${at}: plugin.json lleva ${k}, que no entra al Directory`);
       if (manifest.version !== p.version) errors.push(`${at}: plugin.json dice version ${String(manifest.version)} y el marketplace ${String(p.version)}`);
+      errors.push(...await cliMinErrors(at, manifest, dir));
     }
     const author = isObj(p.author) ? p.author.name : undefined;
     const x = p["x-nouter"];

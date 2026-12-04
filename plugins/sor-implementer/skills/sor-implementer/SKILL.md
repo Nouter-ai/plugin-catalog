@@ -45,6 +45,10 @@ es tu login.
 
 ## 1. Instalar la CLI
 
+Esta guía supone `nouter-sor` **0.1.11** o posterior (`metadata.nouter-sor-cli-min`). Corré `nouter-sor --version`: si
+la versión es menor, subí la CLI del repo de la empresa (`references/commands.md`, «Instalar») antes de seguir; un
+comando o una bandera de la guía puede no existir en la vieja.
+
 **La CLI va en el repo de la empresa, no en la máquina.** El `package.json` del repo la fija como dependencia de
 desarrollo y exacta; se instala con el gestor del repo (el de su lockfile) y se usa con su ejecutor, desde la raíz:
 
@@ -112,11 +116,14 @@ donde el login de delegados todavía no está habilitado: el `login` sale `64` y
 export SOR_API=<la URL del servicio de prueba>
 ```
 
-Si la terminal no tiene navegador (una VM, un SSH, Claude Code), el login va en **dos pasos**: el primero imprime el link
-para abrirlo en la máquina donde sí tenés navegador, y termina sin esperar nada; el segundo recibe el `code#state` que
-muestra la página de vuelta del servicio. **Ninguno de los dos pide una terminal interactiva**, así que los puede correr el
-agente: corre el primero, le muestra el link a la persona, ella entra y le devuelve el `code#state`, y el agente corre el
-segundo.
+En una máquina sin navegador, `login` pasa **solo** al modo pegado: una sesión SSH sin `DISPLAY`, `WAYLAND_DISPLAY`,
+`BROWSER` ni WSL, o un Linux sin sesión gráfica. `--paste` lo fuerza en cualquier máquina y `--browser` lo apaga (vuelve
+al flujo de navegador); las dos juntas son un error de uso (`64`). `nouter-sor login --browser` fuerza el flujo de
+navegador aunque la detección elija el pegado. El modo pegado va en **dos pasos**: el primero imprime el link para
+abrirlo en la máquina donde sí tenés navegador, sale `0` y termina sin esperar nada; el segundo recibe el `code#state`
+que muestra la página de vuelta del servicio, con o sin `--paste`. **Ninguno de los dos pide una terminal interactiva**,
+así que los puede correr el agente: corre el primero, le muestra el link a la persona, ella entra y le devuelve el
+`code#state`, y el agente corre el segundo.
 
 ```sh
 nouter-sor login --paste --api <la URL del servicio>
@@ -129,9 +136,11 @@ nouter-sor login --paste '<code>#<state>' --api <la URL del servicio>
 concede acceso** —emitir una credencial, refrescar, promover, hacer rollback, reanudar un procedimiento, crear un ambiente,
 activar la empresa, cambiar la política de clientes, publicar un sitio y crear, borrar o transferir una demo— pide además
 una **elevación**: 2 h desde la elevación, con un tope de 8 h desde el step-up (una elevación nueva abre otra ventana). Si
-el servicio contesta `ELEVATION_REQUIRED`, se corre el `elevate` de la sesión y se repite. Si el paso elevado tiene que
-correr sin navegador en la misma máquina, el `elevate --paste` de la sesión hace lo mismo que el `login --paste`: imprime el
-link y el segundo paso pega la URL de vuelta del loopback (`http://127.0.0.1:…/callback?code=…&state=…`), que no carga.
+el servicio contesta `ELEVATION_REQUIRED`, se corre el `elevate` de la sesión y se repite. En una máquina sin navegador, el
+`elevate` de la sesión también pasa solo al modo pegado (`--paste` lo fuerza y `--browser` lo apaga) y va en dos pasos como
+el `login --paste`: el primero imprime el link, sale `0` y deja el pendiente; el segundo pega la URL de vuelta del loopback
+(`http://127.0.0.1:…/callback?code=…&state=…`), que no carga, con o sin `--paste`; el `elevate --paste` explícito hace lo
+mismo.
 **Publicar el modelo no la pide**: no es destructivo y tiene que poder correr desde una integración.
 
 Los detalles, los plazos y la trampa del `auth_time` están en [los comandos](references/commands.md#entrar).
