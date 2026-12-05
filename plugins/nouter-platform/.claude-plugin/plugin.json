@@ -1,6 +1,6 @@
 {
   "name": "nouter-platform",
-  "version": "0.7.0",
+  "version": "0.9.0",
   "description": "Build on the Nouter platform API with the @nouter/platform SDK and the nouter-platform CLI: keys, agents, environments, sessions, messages, models, usage and errors.",
   "author": { "name": "Nouter" },
   "license": "Apache-2.0",

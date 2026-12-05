@@ -75,6 +75,28 @@ An environment `config` that omits `networking` (or `packages`) keeps the stored
 back to a default, write the default itself, for example `networking: { type: unrestricted }`; omitting it changes
 nothing.
 
+## From the CLI
+
+`environments create` and `environments update` are the imperative path for one environment; `apply` is the declarative
+path for a repository of documents and reconciles by name. Use the two commands for a one-off change:
+
+```sh
+nouter-platform environments create --name acme-support --config '{"type":"cloud"}'
+nouter-platform environments update env_123 --description 'Support sandbox'
+nouter-platform environments update env_123 --remove-metadata owner --json
+```
+
+Both take `--body <path|->`, the body of the route (not an `apply` document): the flags win over its keys. `--config`
+is a JSON object with a `type` of `cloud`, `self_hosted` or `none` (or `null`), and `update` replaces the whole config;
+in Nouter, `update --config null` resets it to `cloud` instead of keeping the stored one. `--metadata` merges key by
+key over the `metadata` of `--body`, and the flag wins on a shared key. `--metadata k=` stores the empty string, so a
+key is deleted only with `--remove-metadata` (or `--clear-description` and `--clear-scope` for the other fields).
+
+Environment names are not unique: two creates with the same name coexist, and `apply` updates the first match. The two
+write commands don't retry; a create that failed without an HTTP status may have created the environment, so read it
+with `environments get` before retrying. Server errors are printed as they come (`describeApiFailure`), with no
+translation. Routes and scopes are in [API routes](#api-routes).
+
 ## Secrets never go in the file
 
 `${NAME}` interpolation works only in `mcp_servers[].env` and `_oma.acp.agent.env`, and it reads `NAME` from the process
@@ -96,7 +118,8 @@ login has. A `ci` key or a `developer` cannot write it, so that manifest is appl
 
 ## Read them from the SDK
 
-The CLI writes; the SDK reads. The official Managed Agents tree is under `client.beta`, with the beta header:
+The CLI lists and shows; the SDK reads the full definition. The official Managed Agents tree is under `client.beta`,
+with the beta header:
 
 ```ts
 import { NouterPlatform } from "@nouter/platform";
@@ -113,6 +136,115 @@ for await (const version of client.beta.agents.versions.list(agent.id, {}, beta)
 }
 const environment = await client.beta.environments.retrieve(environmentId, {}, beta);
 ```
+
+## Vaults and credentials
+
+A vault holds the credentials that a session or an integration uses; a vault can be ephemeral, and an ephemeral one
+belongs to a session. The responses never return the secret, only the type and the fields that describe it. These
+commands cover the thirteen routes:
+
+| Command | What it does | Scope |
+| --- | --- | --- |
+| `nouter-platform vaults list [--include-archived]` | List the vaults, auto-paginated | `vaults:read` |
+| `nouter-platform vaults get <vault-id>` | Show one vault, with its dates and `Ephemeral: yes` when it is | `vaults:read` |
+| `nouter-platform vaults create --display-name <name>` | Create one; `--metadata` repeats `key=value` and `--ephemeral` marks a session vault | `vaults:write` |
+| `nouter-platform vaults update <vault-id>` | Update the name or patch the metadata | `vaults:write` |
+| `nouter-platform vaults archive <vault-id> --yes` | Archive one; irreversible and elevated | `vaults:admin` |
+| `nouter-platform vaults delete <vault-id> --yes` | Delete one and its credentials; irreversible and elevated | `vaults:admin` |
+| `nouter-platform vaults credentials list <vault-id> [--include-archived]` | List the credentials, auto-paginated | `vaults:read` |
+| `nouter-platform vaults credentials get <vault-id> <credential-id>` | Show one credential by type, without its secret | `vaults:read` |
+| `nouter-platform vaults credentials create <vault-id> --auth ./cred.json` | Create one from the `auth` JSON of the contract | `vaults:write` |
+| `nouter-platform vaults credentials update <vault-id> <credential-id> --auth -` | Push a new token or patch the name and metadata | `vaults:write` |
+| `nouter-platform vaults credentials archive <vault-id> <credential-id> --yes` | Archive one; irreversible and elevated | `vaults:admin` |
+| `nouter-platform vaults credentials delete <vault-id> <credential-id> --yes` | Delete one; irreversible and elevated | `vaults:admin` |
+| `nouter-platform vaults credentials mcp-oauth-validate <vault-id> <credential-id>` | Probe an `mcp_oauth` credential against its MCP server | `vaults:write` |
+
+The flags that shape a write:
+
+| Flag | Where | Effect |
+| --- | --- | --- |
+| `--auth <path\|->` | credentials create, credentials update | The `auth` object of the contract, from a file or stdin; never inline |
+| `--display-name <name>` | vaults create, vaults update, credentials create, credentials update | The name; it cannot be empty after trimming |
+| `--clear-display-name` | credentials update | Send `display_name: null` |
+| `--metadata <key=value>` | vaults create, vaults update, credentials create, credentials update | Repeatable; merges key by key |
+| `--remove-metadata <key>` | vaults update, credentials update | Repeatable; sends `null` for each key |
+| `--include-archived` | vaults list, credentials list | Include the archived ones |
+| `--ephemeral` | vaults create | Mark the vault of a session with `_oma.ephemeral` |
+| `--yes` | vaults archive, vaults delete, credentials archive, credentials delete | Confirm an irreversible write |
+
+The `auth` type is one of `mcp_oauth`, `static_bearer`, `environment_variable` or `cap_cli`. `cap_cli` is an extension
+of Nouter: the reference API does not have it, and `mcp-oauth-validate` rejects it with 400 because it is not an MCP
+credential. The secret goes in the file or in stdin and never in `argv`:
+
+```sh
+nouter-platform vaults credentials create vlt_123 --auth ./cred.json
+nouter-platform vaults credentials update vlt_123 vcrd_456 --auth - < ./cred.json
+```
+
+## Memory stores
+
+A memory store keeps the memories of one agent or one project as plain UTF-8 files under `/`. Every write leaves a
+version: `created`, `modified` or `deleted`, with the content, the actor and the date, so the store is a small audit
+trail. The store is created with `memory-stores create`; `apply` does not know about stores.
+
+```sh
+nouter-platform memory-stores create --name notes --description "Project notes"
+nouter-platform memory-stores memories create memstore_123 --path /notes/todo.md --content-file ./todo.md
+nouter-platform memory-stores memories list memstore_123 --path-prefix /notes/ --depth 1
+nouter-platform memory-stores memories get memstore_123 mem_456 --content
+nouter-platform memory-stores memory-versions list memstore_123 --operation modified --since 2026-12-01
+nouter-platform memory-stores memory-versions redact memstore_123 memver_789 --yes
+```
+
+The content enters by `--content` or by `--content-file <path|->`, and it is measured in UTF-8 bytes against 102,400
+before the request; `--content ""` is a valid empty memory. On the way out, `--content` writes the bytes through a pipe
+and the sanitized text in a terminal, and it is mutually exclusive with `--json`. A repeated path is a 409
+`memory_path_conflict_error`, and a live head is a 409 `memory_version_live_head` when it is redacted.
+
+| Flag | Where | Effect |
+| --- | --- | --- |
+| `--name <name>` | stores create, stores update | The name; it can't be empty |
+| `--description <text>` | stores create, stores update | Free text, up to 1,024 characters |
+| `--clear-description` | stores update | Clears the description with `null` |
+| `--metadata <key=value>` | stores create, stores update | Sets one metadata key; repeat it |
+| `--remove-metadata <key>` | stores update | Removes one metadata key; repeat it |
+| `--include-archived` | stores list | Includes the archived stores |
+| `--since <date>` / `--until <date>` | stores list, memory-versions list | Filter by creation date, `YYYY-MM-DD` or RFC 3339 |
+| `--path-prefix <prefix>` | memories list | The prefix; it starts and ends with `/`, and it defaults to `/` |
+| `--depth <n>` | memories list | `1` groups the deeper memories into `memory_prefix` rows |
+| `--view basic\|full` | memories list, memory-versions list | Include the content; a full page holds 20 items |
+| `--content <text>` / `--content-file <path\|->` | memories create, memories update | The new content; on create exactly one, on update at most one |
+| `--path <path>` | memories create, memories update | The path; in the update it renames the memory |
+| `--expected-content-sha256 <sha>` | memories update, memories delete | Make the write conditional; 64 lowercase hex characters |
+| `--memory-id <memory-id>` | memory-versions list | Only the versions of this memory |
+| `--operation <kind>` | memory-versions list | `created`, `modified` or `deleted` |
+| `--api-key-id <api-key-id>` | memory-versions list | Only the versions written with this API key |
+| `--service-account-id <service-account-id>` | memory-versions list | Only the versions written with this service account |
+| `--session-id <session-id>` | memory-versions list | Only the versions written from this session |
+| `--yes` | stores archive and delete, memories delete, versions redact | Confirm an irreversible write |
+| `--json` | all fourteen commands | Print the raw object or list |
+
+The routes, with their scope:
+
+| Method | Path | Scope |
+| --- | --- | --- |
+| `GET` | `/v1/memory_stores` | `memory:read` |
+| `POST` | `/v1/memory_stores` | `memory:write` |
+| `GET` | `/v1/memory_stores/{memoryStoreId}` | `memory:read` |
+| `POST` | `/v1/memory_stores/{memoryStoreId}` | `memory:write` |
+| `DELETE` | `/v1/memory_stores/{memoryStoreId}` | `memory:admin` |
+| `POST` | `/v1/memory_stores/{memoryStoreId}/archive` | `memory:admin` |
+| `GET` | `/v1/memory_stores/{memoryStoreId}/memories` | `memory:read` |
+| `POST` | `/v1/memory_stores/{memoryStoreId}/memories` | `memory:write` |
+| `GET` | `/v1/memory_stores/{memoryStoreId}/memories/{memoryId}` | `memory:read` |
+| `POST` | `/v1/memory_stores/{memoryStoreId}/memories/{memoryId}` | `memory:write` |
+| `DELETE` | `/v1/memory_stores/{memoryStoreId}/memories/{memoryId}` | `memory:admin` |
+| `GET` | `/v1/memory_stores/{memoryStoreId}/memory_versions` | `memory:read` |
+| `GET` | `/v1/memory_stores/{memoryStoreId}/memory_versions/{memoryVersionId}` | `memory:read` |
+| `POST` | `/v1/memory_stores/{memoryStoreId}/memory_versions/{memoryVersionId}/redact` | `memory:admin` |
+
+A store that is mounted on a session appears in `sessions resources list` with its `memory_store_id`. Mounting one is
+not a flag of `sessions resources add` yet: that command takes a workspace file with `--file-id`.
 
 ## API routes
 
@@ -131,6 +263,24 @@ All of these are in `api/openapi.yaml`. Hard deletion of an environment exists i
 | `GET` | `/v1/environments/{environmentId}` | `environments:read` |
 | `POST` | `/v1/environments/{environmentId}` | `environments:write` |
 | `POST` | `/v1/environments/{environmentId}/archive` | `environments:admin` |
+
+The vault routes, with their scope:
+
+| Method | Path | Scope |
+| --- | --- | --- |
+| `GET` | `/v1/vaults` | `vaults:read` |
+| `POST` | `/v1/vaults` | `vaults:write` |
+| `GET` | `/v1/vaults/{vaultId}` | `vaults:read` |
+| `POST` | `/v1/vaults/{vaultId}` | `vaults:write` |
+| `DELETE` | `/v1/vaults/{vaultId}` | `vaults:admin` |
+| `POST` | `/v1/vaults/{vaultId}/archive` | `vaults:admin` |
+| `GET` | `/v1/vaults/{vaultId}/credentials` | `vaults:read` |
+| `POST` | `/v1/vaults/{vaultId}/credentials` | `vaults:write` |
+| `GET` | `/v1/vaults/{vaultId}/credentials/{credentialId}` | `vaults:read` |
+| `POST` | `/v1/vaults/{vaultId}/credentials/{credentialId}` | `vaults:write` |
+| `DELETE` | `/v1/vaults/{vaultId}/credentials/{credentialId}` | `vaults:admin` |
+| `POST` | `/v1/vaults/{vaultId}/credentials/{credentialId}/archive` | `vaults:admin` |
+| `POST` | `/v1/vaults/{vaultId}/credentials/{credentialId}/mcp_oauth_validate` | `vaults:write` |
 
 ## Pitfalls
 

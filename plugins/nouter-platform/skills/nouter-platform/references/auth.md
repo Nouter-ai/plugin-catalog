@@ -58,10 +58,11 @@ nouter-platform logout
 console at `/cli/login` and waits for the approval on a loopback server; the code never shows in the terminal.
 `login --paste` prints the console URL and reads the `code#state` from stdin without echo, for a remote session (SSH,
 Codespaces or a Linux machine without a display); with no flag the CLI detects a remote session and picks paste mode,
-saying which signal it saw. `--browser` and `--paste` win over the detection. `whoami` shows the organization, role and
-scopes, and with `--json` the installation and the session limits (expiry at seven days, the 24-hour idle cutoff and
-`elevated_until`). `auth status` says which credential the CLI would use (`API key (NOUTER_PLATFORM_API_KEY)`,
-`federation (rule …)`, `login token` or `none`) without exchanging anything and without printing it. `logout` revokes
+saying which signal it saw. `--browser` and `--paste` win over the detection. `whoami` shows the organization, the
+service account when the credential is one, role and scopes, and with `--json` the installation and the session
+limits (expiry at seven days, the 24-hour idle cutoff and `elevated_until`). `auth status` says which credential the
+CLI would use (`API key (NOUTER_PLATFORM_API_KEY)`, `federation (rule …)`, `login token` or `none`) without
+exchanging anything and without printing it. `logout` revokes
 the session in the server and then removes the local credential; if the server does not answer it removes the local one
 and exits 2. `logout --all` revokes every session of the user. `auth sessions list` lists the user's sessions,
 `auth sessions revoke <session-id>` revokes one, and `elevate` renews the two-hour step-up that the destructive verbs
@@ -87,6 +88,7 @@ or with a key minted with `keys:write`.
 nouter-platform keys list --json
 nouter-platform keys create --name acme-backend --preset backend
 nouter-platform keys create --scopes agents:read,usage:read --expires-at 2027-05-30T14:05:27.000Z
+nouter-platform keys create --name acme-sa --service-account-id svac_… --workspace-id wrkspc_…
 nouter-platform keys rotate ak_… --grace-period-seconds 3600 --yes
 nouter-platform keys revoke ak_… --yes
 ```
@@ -96,10 +98,13 @@ nouter-platform keys revoke ak_… --yes
 table prints it as ISO 8601 UTC.
 
 `keys create` posts to `POST /v1/oma/api_keys`. `--preset backend|ci` expands `KEY_PRESETS` and cannot be combined with
-`--scopes`; `--expires-at` takes an ISO 8601 instant and `--agent-id` binds the key to one agent. The new key is printed
-once on `stdout`, one line, so it can be redirected or piped to the secret manager; the metadata (id, name, scopes,
-expiry) goes to `stderr`. With `--json`, `stdout` carries the whole response, `key` included. The key never appears in
-an error message, not even when the server repeats it in the body of a failed request.
+`--scopes`; `--expires-at` takes an ISO 8601 instant and `--agent-id` binds the key to one agent.
+`--service-account-id svac_…` mints a key for a service account, and `--workspace-id wrkspc_…` picks the workspace
+where that key lives; `--workspace-id` needs `--service-account-id`, and the CLI checks both prefixes before calling the
+API. The new key is printed once on `stdout`, one line, so it can be redirected or piped to the secret manager; the
+metadata (id, name, scopes, expiry) goes to `stderr`. With `--json`, `stdout` carries the whole response, `key`
+included. The key never appears in an error message, not even when the server repeats it in the body of a failed
+request.
 
 ```ts
 import { NouterPlatform, KEY_PRESETS } from "@nouter/platform";
@@ -146,8 +151,9 @@ inhuman identity does not mint another, so those writes need a person's credenti
 ## Service accounts
 
 A **service account** (`svac_…`) is a non-human identity of the organization: no email, password or console login, with
-an organization role (`developer` or `admin`) and a membership per workspace. Writes need a person's credential; reads
-accept any credential with the `read` scope.
+an organization role (`developer` or `admin`) and a membership per workspace. Writes need a person's credential. Reads
+of a service account, an issuer or a rule are organization-class: an Admin API key or an organization key with the
+`read` scope reaches them, and a CLI session or a workspace key gets a `403` `organization_required`.
 
 ```sh
 nouter-platform service-accounts list --json

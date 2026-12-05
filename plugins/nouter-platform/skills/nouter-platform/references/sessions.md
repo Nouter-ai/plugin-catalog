@@ -92,9 +92,10 @@ same header and backoff. When in doubt, read the history at `GET /v1/sessions/{s
   `Response`, not text, so the bytes survive; **read or cancel `body`** or the connection stays taken. The two routes
   are `/v1/sessions/…`, so they do not go through `client.platform.request`.
 - **Resources** are what the session mounts (a repository, a file, a memory store), through
-  `client.beta.sessions.resources` (`list`, `add`, `retrieve`, `delete`).
+  `client.beta.sessions.resources` (`list`, `add`, `retrieve`, `update`, `delete`).
 - **Threads** are the sub-conversations the agent spawns, through `client.beta.sessions.threads` (`list`, `retrieve`,
-  `archive`), each with its own events and stream under `threads/{threadId}/events`.
+  `archive`); each has its own events at `threads/{threadId}/events` and its own stream at
+  `threads/{threadId}/stream`. The list accepts `limit` and `page` only: unlike `ant`, this API takes no `statuses`.
 
 ```js
 import { writeFile } from "node:fs/promises";
@@ -109,9 +110,18 @@ await writeFile("report.csv", bytes);
 for await (const thread of client.beta.sessions.threads.list(session.id, {}, beta)) {
   console.log(thread.id);
 }
+let repository;
 for await (const resource of client.beta.sessions.resources.list(session.id, {}, beta)) {
-  console.log(resource.id);
+  console.log(resource.id, resource.type);
+  if (resource.type === "github_repository") repository ??= resource;
 }
+// Only a `github_repository` resource takes a new token.
+const rotated = await client.beta.sessions.resources.update(
+  repository.id,
+  { session_id: session.id, authorization_token: process.env.GITHUB_TOKEN },
+  beta,
+);
+// `rotated` doesn't carry the token: never print the request body.
 ```
 
 If you only need the response headers, `await response.body?.cancel()` releases the connection without reading the
@@ -132,6 +142,31 @@ or comma-separated), `--since`/`--until` (a date or RFC 3339) and `--order`, and
 ones. `get` prints the session with its stats, its tokens and its cost; `events` prints the trace, one line per event.
 The three accept `--json` for the raw response. These commands read agent sessions, not the login sessions of
 `auth sessions`, and they need a workspace credential: an organization key gets a 403 `workspace_required`.
+
+The threads of a multiagent session have their own commands. `threads list` prints one row per thread, with its
+status, agent, parent, created time, cost and whether it is archived; `threads get` prints the detail lines of one
+thread; `threads events` prints its trace, one line per event; `threads stream` follows one thread until
+`session.thread_status_idle` or `session.thread_status_terminated`, and `--json` writes NDJSON. `threads archive`
+asks for `--yes`, can't be undone and leaves the thread `terminated`.
+
+```sh
+nouter-platform sessions threads list <session-id>
+nouter-platform sessions threads get <session-id> <thread-id>
+nouter-platform sessions threads events <session-id> <thread-id>
+nouter-platform sessions threads stream <session-id> <thread-id> --json
+nouter-platform sessions threads archive <session-id> <thread-id> --yes
+```
+
+`sessions update` changes a session with only the fields you pass: `--title <title>` or `--clear-title`,
+`--metadata key=value` and `--remove-metadata key` (a patch, where the removal sends `null`), `--budget <json>` or
+`--clear-budget --yes` (removing the budget is one-way), and `--vault-id`, repeated. It prints the session detail,
+or the raw response with `--json`, and a failed request warns that the change may have been applied anyway.
+
+```sh
+nouter-platform sessions update <session-id> --title "Order 1234"
+nouter-platform sessions update <session-id> --metadata team=payments --remove-metadata scratch
+nouter-platform sessions update <session-id> --vault-id <vault-id> --budget '{"type":"limit","max_list_cost":{"amount":"500","currency":"USD"}}'
+```
 
 The `span.*` events are the trace of each model request: `span.model_request_end` shows its input and output tokens.
 The body of the request to the model is not in the API yet; [pending](pending.md) has the route and its owner.
@@ -183,6 +218,8 @@ session or a resource is outside this guide.
 | `GET` | `/v1/sessions/{sessionId}/resources` | `sessions:read` |
 | `POST` | `/v1/sessions/{sessionId}/resources` | `sessions:write` |
 | `GET` | `/v1/sessions/{sessionId}/resources/{resourceId}` | `sessions:read` |
+| `POST` | `/v1/sessions/{sessionId}/resources/{resourceId}` | `sessions:write` |
+| `DELETE` | `/v1/sessions/{sessionId}/resources/{resourceId}` | `sessions:admin` |
 | `GET` | `/v1/sessions/{sessionId}/threads` | `sessions:read` |
 | `GET` | `/v1/sessions/{sessionId}/threads/{threadId}` | `sessions:read` |
 | `GET` | `/v1/sessions/{sessionId}/threads/{threadId}/events` | `sessions:read` |

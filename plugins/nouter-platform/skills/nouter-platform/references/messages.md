@@ -65,6 +65,30 @@ Fast belongs to the card and its surfaces. A card without `speeds.fast` answers 
 `405`, the platform normalizes it to a `404` `not_found_error` with `count_tokens is not supported for model X`. There
 is no local estimate; count differently or skip the estimate.
 
+## From the CLI
+
+The two routes have a command each, over the same Model Card and the same key:
+
+```sh
+nouter-platform messages create --model claude-sonnet-5-5 \
+  --message '{"role":"user","content":"Where is order 1234?"}' --max-tokens 1024
+nouter-platform messages count-tokens --model claude-sonnet-5-5 \
+  --message '{"role":"user","content":"Where is order 1234?"}'
+```
+
+The default output is text: `create` prints the text blocks of `content` on stdout and one line of metadata on
+stderr (`model=<id> stop_reason=<reason> input_tokens=<n> output_tokens=<n>`, with `-` in what is missing), and
+`count-tokens` prints `Input tokens: <n>`. With `--json`, both print the raw response on stdout and nothing on stderr.
+
+The credential is a **workspace API key** with `messages:write`: a CLI session of `login` fails in the CLI before the
+request, and an organization key gets a 403 `workspace_required`. The `backend` and `ci` presets do not include
+`messages:write`.
+
+Three divergences from the reference: `--max-tokens 0` is rejected, because the contract asks for
+`exclusiveMinimum: 0`; `--message` takes strict JSON, not the unquoted example; and `--body <path|->` carries the
+fields without a flag (`tools`, `thinking`, `metadata`…) mixed into the body, with the flags winning. There is no
+`--stream` in this stage, and a `stream: true` in `--body` is rejected.
+
 ## Message Batches
 
 `MESSAGE_BATCHES_ENABLED` mounts six routes for sending up to 100,000 Messages requests in one call and reading the

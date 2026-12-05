@@ -86,8 +86,9 @@ from its directory with `apply`, or keep the two names equal.
 
 ## From the SDK
 
-`client.platform.skills` types the four routes below. Every call sends `anthropic-beta: skills-2025-10-02`, the
-`POST`s keep `maxRetries: 0`, and an error is a `PlatformApiError`.
+`client.platform.skills` types the eight methods below. No call sends a beta header: the whole surface uses the
+stable form, with `skver_…` version ids, `source` as an object and `latest` resolved by the route. The `POST`s keep
+`maxRetries: 0`, and an error is a `PlatformApiError`.
 
 ```ts
 import { NouterPlatform } from "@nouter/platform";
@@ -98,25 +99,30 @@ const client = new NouterPlatform({
 });
 const files = [{ path: "SKILL.md", content: new TextEncoder().encode(skillMarkdown) }];
 const page = await client.platform.skills.list({ source: "custom", limit: 20 });
+const skill = await client.platform.skills.retrieve(page.data[0]!.id);
+const versions = await client.platform.skills.versions.list(skill.id, { limit: 20 });
+const latest = await client.platform.skills.versions.retrieve(skill.id, "latest");
 const created = await client.platform.skills.create({ files });
 const version = await client.platform.skills.versions.create(created.id, { files });
 // The zip comes back as the raw Response: read or cancel its body.
 const zip = await client.platform.skills.versions.content(created.id, version.id);
+await client.platform.skills.delete(created.id);
 ```
-
-The resource has no `retrieve` or `delete`: reading a skill, listing its version history and deleting it are the
-console's.
 
 ## API routes
 
-All of these are in `api/openapi.yaml` and need the beta `skills-2025-10-02`. A failed call without the beta is a
-`400`.
+All of these are in `api/openapi.yaml` and use the stable form, with no beta header. `DELETE` on a skill deletes it
+and every version.
 
 | Method | Path | Scope |
 | --- | --- | --- |
 | `GET` | `/v1/skills` | `skills:read` |
 | `POST` | `/v1/skills` | `skills:write` |
+| `GET` | `/v1/skills/{skillId}` | `skills:read` |
+| `DELETE` | `/v1/skills/{skillId}` | `skills:admin` |
 | `POST` | `/v1/skills/{skillId}/versions` | `skills:write` |
+| `GET` | `/v1/skills/{skillId}/versions` | `skills:read` |
+| `GET` | `/v1/skills/{skillId}/versions/{version}` | `skills:read` |
 | `GET` | `/v1/skills/{skillId}/versions/{version}/content` | `skills:read` |
 
 ## Pitfalls

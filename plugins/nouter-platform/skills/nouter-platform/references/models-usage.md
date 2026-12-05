@@ -65,6 +65,15 @@ for (const row of usage.rows) {
 The CSV export is the same report: `client.platform.usage.export({ days: "7" })` hits `GET /v1/oma/usage/export` with
 `format=csv` and returns the text.
 
+## The cost report
+
+`GET /v1/oma/cost` reads the cost of the organization in a range: `starting_at` and `ending_at`, `time_bucket_width`
+(`1m`, `1h` or `1d`), up to five `group_by[]` dimensions (`model`, `workspace_id`, `cost_type`, `token_type`, …) and the
+same `*_ids[]` filters as the usage report. Each row has its `group` and a `cost` whose `amount` and `list_amount`
+are decimal strings in cents with six decimals (`currency: "USD"`). `order_by` is `amount`, `list_amount` or
+`time`; pass the response's `next_page` back as `page`, an opaque cursor tied to the same filters.
+Reading needs `usage:read`; a workspace key only sees its own workspace.
+
 ## The usage from the CLI
 
 `nouter-platform usage` reads one page of the same ledger:
@@ -94,10 +103,14 @@ of `sessions get` shows the list cost in cents (`"4"` is `$0.04`). The two units
 
 ## The limits
 
-An owner or an admin sets the limits in the console; the guide reads the effective ones. `GET /v1/oma/usage_limits`
-(no `agent_id` is the organization, with one is that agent) returns one entry per level with `max_cost_micros` (the
-value of that level, `null` when it has none), `effective_max_cost_micros` (what applies, `null` when it is off) and
-`effective_from`, which says where the value comes from: `agent`, `organization`, `deployment` or `null` (off).
+An owner or an admin sets the limits in the console; the guide reads the effective ones. The owner or the admin can
+also set them from the CLI session: `POST /v1/oma/usage_limits` takes the closed organization authority
+`settings:admin`, only for that role, and asks for the session elevation first (`403 ELEVATION_REQUIRED` without it;
+`403 admin_required` for any other role, before the elevation). The write command is the CLI's, not this guide's.
+`GET /v1/oma/usage_limits` (no `agent_id` is the organization, with one is that agent) returns one entry per level with
+`max_cost_micros` (the value of that level, `null` when it has none), `effective_max_cost_micros` (what applies, `null`
+when it is off) and `effective_from`, which says where the value comes from: `agent`, `organization`, `deployment` or
+`null` (off).
 
 The CLI reads the same response: `nouter-platform usage limits` reads the organization's effective limits and
 `nouter-platform usage limits --agent-id <agent-id>` reads an agent's; `--json` prints the whole object.
@@ -155,6 +168,7 @@ All of these are in `api/openapi.yaml`. Writing the limits needs `settings:admin
 | --- | --- | --- |
 | `GET` | `/v1/models` | `models:read` or `messages:write` |
 | `GET` | `/v1/models/{modelId}` | `models:read` |
+| `GET` | `/v1/oma/cost` | `usage:read` |
 | `GET` | `/v1/oma/usage` | `usage:read` |
 | `GET` | `/v1/oma/usage/export` | `usage:read` |
 | `GET` | `/v1/oma/usage_limits` | `usage:read` |
