@@ -36,7 +36,7 @@ Un error de la API llega en el sobre del `--json` (`error`) o en el texto que im
 
 ## Los códigos
 
-Los 41 códigos publicados en el catálogo —`published` quiere decir que tienen región en el `.d.ts`, no que el delegado
+Los 60 códigos publicados en el catálogo —`published` quiere decir que tienen región en el `.d.ts`, no que el delegado
 los vea—. Los que el delegado recibe y no están publicados van en C4452. Los códigos de las reglas de una empresa no
 están acá: viajan dentro de `RULE_VIOLATION`, en `details.violations[]` (ver
 [un código de tu modelo](#un-código-de-tu-modelo)).
@@ -64,6 +64,25 @@ están acá: viajan dentro de `RULE_VIOLATION`, en `details.violations[]` (ver
 | `IDEMPOTENCY_KEY_REUSED` | conflict | la misma clave se usó con otro pedido | corregí la `--idempotency-key`: una clave es de un pedido exacto; usá una nueva para el nuevo |
 | `IMPORT_ONLY_ARGUMENT` | invalid_input | el campo solo lo puede mandar la importación, con una corrida válida, y este pedido no la trae | corregí el pedido: sacá ese campo de la entrada; el valor llega con el archivo de la corrida, y la importación lo escribe por vos |
 | `IMPORT_REQUESTER_WITHOUT_PARTY` | invalid_input | el archivo es de una importación (`purpose: import_staging`) y la persona por la que actuás todavía no tiene parte | corregí: creá la parte de esa persona y repetí el `request_upload`; el archivo es de su parte, no de la tuya |
+| `IMPORT_ACTIVE_LIMIT` | exhausted | la persona ya tiene tres corridas activas, o el ambiente diez | informá: terminá o cancelá una corrida y volvé a intentar; `details.scope` y `details.limit` dicen cuál tope se llenó |
+| `IMPORT_ENTITY_NOT_IMPORTABLE` | invalid_input | la entidad del verbo mapeado no declara `import` | corregí el mapeo con `details.row_type` y `details.entity`; si la entidad tiene que admitir importación, pedíselo a Nouter |
+| `IMPORT_FILE_EXPIRED` | invalid_input | el archivo de staging venció y la rutina ya lo purgó | corregí: subí el archivo de nuevo (el staging dura siete días) y arrancá una corrida nueva con ese `file_id` |
+| `IMPORT_FILE_NOT_FOUND` | invalid_input | el archivo no existe, no está comprometido o es de otra persona | corregí `file_id`: subí el archivo con la sesión de esta persona y esperá a que quede comprometido; las tres fallas dan el mismo código |
+| `IMPORT_FILE_NOT_STAGING` | invalid_input | el archivo no se subió como staging de importación | corregí `file_id`: una corrida usa el archivo de una subida de staging, no el adjunto de un registro |
+| `IMPORT_FORMAT_INVALID` | invalid_input | el `format` declarado no es el del archivo | corregí `format`: `csv` y `json` son los únicos, y `details.mime` dice qué es el archivo |
+| `IMPORT_HISTORY_NOT_DECLARED` | invalid_input | el mapeo escribe una fecha que la entidad no declara en `import.history` | corregí el mapeo: quitá esa columna o pedíselo a Nouter, que la entidad la declare |
+| `IMPORT_HISTORY_NOT_IN_CREATE` | invalid_input | un campo de `import.history` no lo escribe el verbo mapeado | corregí el mapeo: el verbo elegido tiene que escribir cada fecha histórica, o pedíselo a Nouter |
+| `IMPORT_IN_PROGRESS` | conflict | otra corrida del mismo `source_system` está aplicando el mismo id de origen | esperá a que la otra corrida termine, leé su estado y repetí |
+| `IMPORT_MAPPING_INVALID` | invalid_input | el mapeo no cierra: un verbo que no existe, una columna que no es entrada de su verbo o un `row_type` mal formado | corregí con `details.row_type`, `details.column` y `details.field`, y repetí |
+| `IMPORT_MISSING_FIELD` | invalid_input | una entrada obligatoria del verbo no está cubierta por el mapeo | corregí: sumá la columna que cubre `field` y repetí |
+| `IMPORT_PRINCIPAL_KIND` | forbidden | un servicio, una integración o un externo intentó arrancar una corrida | informá: una importación corre con la autoridad de una persona; que la arranque ella desde su sesión |
+| `IMPORT_SCOPE_DENIED` | forbidden | faltan scopes de los verbos, clases de campo o expansiones que el mapeo va a llamar | pedíselo a Nouter: `details.scopes` lista los que faltan y el rol que los concede |
+| `IMPORT_SOURCE_ID_CONFLICT` | conflict | el id de origen ya está mapeado a otra fila y el `on_existing` es `fail` | leé `details.id`: elegí `skip` o `update` para ese `row_type`, o corregí el archivo, y repetí |
+| `IMPORT_SOURCE_SYSTEM_NOT_OWNED` | forbidden | el `source_system` está registrado a otra unidad | pedíselo a Nouter: liberá el `source_system` con `core:import_any_source`, o usá la unidad que lo registró |
+| `IMPORT_UNIT_REQUIRED` | invalid_input | un `apply` llegó sin `unit_id` | corregí: pasá la unidad donde se escriben las filas; el seco puede omitirla |
+| `IMPORT_UNMAPPED_COLUMN` | invalid_input | una columna del archivo no está mapeada ni marcada `ignore` | corregí el mapeo con `details.column`: mapeala a una entrada del verbo, o marcala `ignore` |
+| `IMPORT_UNRESOLVED_REFERENCE` | invalid_input | una referencia del archivo no se pudo resolver | corregí el mapeo o la fila con `details.field` y `details.row_number`; el alias por `source_system` la resuelve dentro de la corrida |
+| `IMPORT_VERB_REQUIRES_APPROVAL` | invalid_input | el verbo mapeado pide una aprobación o una confirmación | corregí el mapeo: una corrida no abre aprobaciones; usá un verbo sin aprobación |
 | `INSUFFICIENT_SCOPE` | forbidden | el scope que pide el verbo no es tuyo en este ambiente | pedíselo a Nouter: `details.required_scope` y `details.cause` dicen qué falta y por qué |
 | `INTERNAL` | internal | una invariante de la plataforma se rompió | pedíselo a Nouter con el `execution_id` |
 | `INVALID_ARGUMENT` | invalid_input | la validación de la forma rechazó la entrada | corregí `field` con lo que dice `hint` y repetí |

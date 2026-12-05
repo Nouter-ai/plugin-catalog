@@ -70,7 +70,9 @@ y el despliegue siguen siendo de tu contacto.
 | La declaración (`site()` y `agent()`) en el `module.ts`, con su historial regenerado y publicada | vos |
 | El armado de los archivos del sitio en tu máquina | vos, con `nouter-sor site build` |
 | La prueba del front en tu máquina contra el sitio de un sandbox, antes de publicar | vos, con `nouter-sor site dev` |
-| El alta del sitio en un sandbox, con sus redirecciones | vos, con `nouter-sor site provision` (el origen se deriva de la terna) |
+| El alta del sitio en un `sandbox_empty` (o un `sandbox_partial`, si tu empresa tiene uno), con sus redirecciones | vos, con `nouter-sor site provision` (el origen se deriva de la terna) |
+| El alta del sitio en un `sandbox_full` (datos reales), igual que con `site dev` | tu contacto de Nouter: a vos el servidor te contesta `FORBIDDEN` con `reason: sandbox_full` |
+| El alta en un ambiente protegido o que no está activo (borrándose, congelado, por vencer o desincronizado) | tu contacto de Nouter: a vos, `FORBIDDEN` con `reason: protected_environment` o `environment_not_live` |
 | La publicación de esos archivos en el ambiente | vos, con `nouter-sor site publish` |
 | El estado del sitio, su URL, la versión que sirve y su configuración pública | vos, con `nouter-sor site status` |
 | El alta y el despliegue en producción | tu contacto de Nouter (fila 6.1) |
@@ -82,6 +84,29 @@ nouter-sor site openapi --out <ruta>
 nouter-sor site publish <empresa> <ambiente> <sitio> --from <dir> [--ack-write-verb <verbo>]… [--source-ref <commit|ref>] --reason "…"
 nouter-sor site provision <empresa> <ambiente> <sitio> --ui-redirect <url>… --agent-redirect <url>… --reason "…"
 nouter-sor site status <empresa> <ambiente> <sitio>
+```
+
+**El origen del sitio no se elige: sale de la terna.** Es `https://s-<empresa>--<ambiente>--<sitio>.nouter.page`, y
+`site provision` no lleva `--origin`. Las redirecciones cuelgan de ese host y cada bandera lleva su ruta: `--ui-redirect`
+es exactamente `<origen>/api/v1/auth/callback`, y `--agent-redirect`, `<origen>/api/v1/auth/agent/callback`. Otro host,
+un puerto o un dominio propio dan `INVALID_ARGUMENT` con `reason: host_not_origin`; en dev también se acepta una vuelta a
+loopback, para probar con `site dev`.
+
+Si la etiqueta `s-<empresa>--<ambiente>--<sitio>` pasa de 63 caracteres, se recorta: quedan hasta 51 caracteres (los
+primeros 51, sin los guiones del final), más `--` y los diez primeros hex del sha256 de la etiqueta entera, que podés calcular con
+`printf %s 's-<empresa>--<ambiente>--<sitio>' | sha256sum | cut -c1-10`. Si no querés calcularla, el primer
+`site provision` con una vuelta cualquiera contesta `INVALID_ARGUMENT` con la vuelta exacta en el mensaje
+(`one ui redirect URI must be the callback of origin, <origen>/api/v1/auth/callback`): repetilo con ese valor.
+`site status` da `NOT_FOUND` hasta el alta, así que no sirve para esto. Que la CLI arme sola las redirecciones cuando no
+pasás `--origin` está pedido y va a salir; hasta entonces, van a mano.
+
+Para la empresa `acme`, el ambiente `sbx-1` y el sitio `portal`:
+
+```sh
+nouter-sor site provision acme sbx-1 portal \
+  --ui-redirect https://s-acme--sbx-1--portal.nouter.page/api/v1/auth/callback \
+  --agent-redirect https://s-acme--sbx-1--portal.nouter.page/api/v1/auth/agent/callback \
+  --reason "alta del portal en el sandbox"
 ```
 
 `--source-ref` anota de qué commit o referencia salió el sitio; sin la bandera, la CLI toma el commit del repo donde
