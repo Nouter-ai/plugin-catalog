@@ -370,6 +370,25 @@ Se publica **un commit**, no un árbol sin commitear: la imagen y la marca se id
 el repo no es el directorio actual, y con `--dry-run` para ver el archivo y su digest **sin subir nada**. **No pide login
 fresco**, porque no es destructivo y tiene que poder correr desde una integración.
 
+**Antes de archivar y de pedir el build, `model publish` corre un chequeo previo sobre el commit** (no sobre el
+árbol de trabajo): que `modules/<extension>/schema-history.json` del commit pase las claves cerradas del servidor
+—el `extension` sale del `tenant.json` del mismo commit, y un repo sin ese archivo no falla— y que `@nouter/sor-cli`
+(y `@nouter/sor-dsl` si un repo viejo todavía la declara) estén en versión exacta, sin `^`, `~`, rangos ni comodines;
+un `package.json` ausente tampoco falla. Después de archivar el modelo, con el árbol ya limpio, compila el repo con
+el `typescript` del repo (o el de su workspace, si está dentro de un monorepo) y su `tsconfig.json` (`tsc -p tsconfig.json`, sin red), **solo si el `HEAD` es el `--commit`**:
+si no lo es, o si falta `typescript` o `tsconfig.json`, avisa que lo saltea y sigue. Si una regla falla, sale `65`
+**sin publicar nada** —ni sube el archivo, ni llama a la API, ni ocupa un lugar en la fila—: por stderr dice `el
+chequeo previo falló (<rule>): <detail>` y que corrijas o pases `--skip-precheck` para publicar igual; con `--json`,
+`record` es `{ verdict: "precheck_failed", rule, detail }` y `error` queda nulo. El chequeo corre siempre en
+`model publish`, **también con `--dry-run`**, y **no** corre en `model check`. La guarda de plataforma (que la CLI y
+el `sor` del `tenant.json` sean el mismo commit) corre antes y **no la saltea `--skip-precheck`**: esa bandera saltea
+solo las tres reglas del chequeo, avisa por stderr qué saltea, y no cambia el `64` de un modelo compuesto sobre otra
+plataforma. Si ya sabés qué regla falla y querés publicar igual, lo hacés así:
+
+```sh
+nouter-sor model publish --commit <sha> --skip-precheck --reason "…"
+```
+
 **Antes de publicar, mirá qué plataforma acepta el promote.** `nouter-sor environment status <empresa> <ambiente>` (o
 `nouter-sor tenant show <empresa>`) trae `promote.accepts_platform_sha` —en texto, «el promote acepta entregas de la
 plataforma `<12>`»—: el SHA que sirve hoy `control--prod`, el mismo para toda la instalación. Componé contra ese commit (el

@@ -35,7 +35,7 @@ mano. **Cada `code` y cada `kind` tienen su próximo paso en [los errores](error
 | `4` | el veredicto de `model check` que tenés que corregir; el `--json` dice cuál |
 | `5` | el verbo se comprometió y su procedimiento falló en un paso; se reanuda con `environment resume` |
 | `64` | error de uso: un comando que no existe, un argumento o una bandera que falta |
-| `65` | la CLI y el servicio no se entienden: la API es otra e incompatible, o contestó algo que no se puede leer |
+| `65` | la CLI y el servicio no se entienden: la API es otra e incompatible, o contestó algo que no se puede leer; también el chequeo previo de `model publish` que no pasó (sin publicar nada, con `record.verdict` `precheck_failed`) |
 | `69` | el control no está o pidió esperar, GCP no dejó verificar un paso del `tenant onboard --check`, o `mcp check` no pudo leer el ambiente. En el `--json`, el control caído no trae pasos y sí el `code` de su `error`; GCP deja un paso en `no verificable`, sin `error`. Se espera lo que diga y se repite |
 | `70` | una falla interna de la CLI |
 | `75` | el build sigue en vuelo; se vuelve a preguntar (IN_FLIGHT) |
@@ -43,7 +43,8 @@ mano. **Cada `code` y cada `kind` tienen su próximo paso en [los errores](error
 
 Un comando de operación **exige `--reason "…"`**: el motivo llega al verbo y queda en su evento. Uno sin motivo (o en
 blanco) sale `64` antes de mirar la sesión y sin llamar a la API. Las lecturas puras no lo llevan —pasarlo es `64`—;
-`model status` lo pide en el verbo y manda un motivo fijo si no lo pasás.
+las lecturas por el camino de un verbo (`model status`, `model publications` y `grant list`) lo aceptan y, si no lo
+pasás, mandan un motivo fijo.
 
 **Los números se pisan a propósito, y lo que desambigua es el `--json`.** Los veredictos usan tres de esos números:
 `model check` da `3` para `history_stale` (el mismo `3` de una conexión cortada) y `4` para `HISTORY_DRIFT`, `breaking` o
@@ -78,6 +79,7 @@ mano admite hasta 200 caracteres (`A-Za-z0-9._:-`).
 | `nouter-sor login --api <url>` | abre la sesión con tu identidad |
 | `nouter-sor logout` | revoca la sesión y borra el archivo local |
 | `nouter-sor access` | tu identidad, tu partner y tus delegaciones, con su nivel y su vencimiento |
+| `nouter-sor grant list` | tus sub-grants vivos: solo los `active` y sin vencer, con el nivel, el `workos_user_id`, la empresa, el vencimiento y la delegación; es de solo lectura y el `--reason` es opcional; con `--json`, `record.grants` |
 | `nouter-sor releases [--all \| --version <v> \| --platform <sha> \| --support] [--online]` | la nota de la CLI que viaja con el paquete y el estado de soporte; sin argumentos, la versión instalada con la referencia de su plataforma, y `--online` trae las fechas de npm y la nota del espejo |
 | `nouter-sor tenant list` | las empresas sobre las que tenés delegación |
 | `nouter-sor tenant show <empresa>` | una empresa y sus ambientes |
@@ -109,14 +111,14 @@ mano admite hasta 200 caracteres (`A-Za-z0-9._:-`).
 | `nouter-sor site rollback <empresa> <ambiente> <sitio> --hash <bundle_hash> [--ack-write-verb <ref>]… --reason "…"` | vuelve a publicar una versión que el historial del sitio ya tiene; el contenido sale del servidor, no de un directorio |
 | `nouter-sor site provision <empresa> <ambiente> <sitio> --ui-redirect <url>… --agent-redirect <url>… --reason "…"` | da de alta un sitio en un sandbox; el origen se deriva de la terna y cada redirección cuelga de él; pide una elevación |
 | `nouter-sor site status <empresa> <ambiente> <sitio>` | el estado, la URL, los hosts, la versión que sirve y la configuración pública, que es el `/config.json` del sitio |
-| `nouter-sor model publish --commit <sha> [--dir <ruta>] [--dry-run] --reason "…"` | publica el modelo de un commit (con `--dry-run`, solo el archivo y el digest) |
+| `nouter-sor model publish --commit <sha> [--dir <ruta>] [--dry-run] [--skip-precheck] --reason "…"` | publica el modelo de un commit (con `--dry-run`, solo el archivo y el digest); antes corre el chequeo previo del commit y, si falla, sale `65` sin publicar, y `--skip-precheck` lo saltea |
 | `nouter-sor model check --commit <sha> [--dir <ruta>] [--write] --reason "…"` | ensaya el modelo del commit en el servidor y dice si el historial commiteado es el que la plataforma emite (con `--write`, el historial al día queda en `modules/ext/schema-history.json`) |
 | `nouter-sor model lint [--dir <ruta>]` | la capa local, sin sesión ni red: valida `tenant.json` y `schema-history.json`, la frontera de `modules/` y, si el repo trae `typescript`, compila contra el DSL; `0` sin hallazgos, `1` con hallazgos, `65` lo ilegible y `69` si no pudo typechequear |
 | `nouter-sor model types [--dir <ruta>] [--check] [--platform <sha>]` | escribe en `.nouter/types/` los tipos del DSL del `sor` del `tenant.json` (o del SHA de `--platform`) que publica la plataforma, con `stamp.json` y `README.md`; se commitea. Con `--check` no usa sesión ni red: `0` al día y `1` si el sello no coincide |
 | `nouter-sor model status <empresa> [--commit <sha>] [--metadata-ref]` | cómo salió el build de una publicación: si salió (`0`), si falló (`3`, con el diagnóstico) o si sigue en vuelo (`75`); con `--metadata-ref`, solo el `<commit>+<plataforma>` que se promueve |
 | `nouter-sor model publications <empresa> [--limit <n>]` | el historial de publicaciones de la empresa, las más nuevas primero (10 por defecto, de 1 a 20): el estado de cada build, el commit, la fecha y el `metadata_ref` que acepta `environment promote`; sale `0` con o sin filas |
 | `nouter-sor model pull <empresa> [--commit <sha>] [--dir <ruta>] [--force] --reason "…"` | baja el archivo del modelo publicado (el de la última publicación exitosa, o el del commit), verifica el sha256 contra el digest y lo extrae en `--dir`; el `tenant.json` que baja es el publicado, con su `sor`; sin `--force` no pisa un archivo distinto |
-| `nouter-sor tenant pin --commit <sha> \| --latest [--dir <ruta>] [--check] --reason "…"` | mueve el `sor` del `tenant.json` al `platform_sha` de la publicación de ese commit o, con `--latest`, al SHA que sirve `control--prod` (y escribe `.nouter/types/` de ese SHA e imprime la versión exacta de `@nouter/sor-cli` que se instala); con `--check`, no escribe y sale `1` si está atrás |
+| `nouter-sor tenant pin --commit <sha> \| --latest [--dir <ruta>] [--check] --reason "…"` | mueve el `sor` del `tenant.json` al `platform_sha` de la publicación de ese commit o, con `--latest`, al SHA que sirve `control--prod` (y escribe `.nouter/types/` de ese SHA e imprime la versión exacta de `@nouter/sor-cli` que se instala); con `--check`, no escribe y sale `1` si está atrás; si la publicación del commit sigue en la fila, no mueve el pin, dice desde hace cuánto espera y sale `75` |
 
 ## Instalar
 
@@ -199,7 +201,8 @@ el PR con una cuenta de esa organización, y no llega a un repo de afuera.
    Mueve el `sor` al **SHA que sirve `control--prod`** —el mismo que acepta el promote—, escribe `.nouter/types/` de ese
    SHA e imprime la versión exacta de `@nouter/sor-cli` que le corresponde y la línea para instalarla; con pnpm, además,
    la línea de `minimumReleaseAgeExclude` de esa versión (abajo). No toca el `package.json` ni el `pnpm-workspace.yaml`. Es idempotente: con el pin ya en ese SHA no escribe y sale `0`; con `--check`, no escribe y sale `1` si
-   está atrás.
+   está atrás. Si venías de `tenant pin --commit <sha>` y la publicación de ese commit sigue en la fila, el pin no se
+   mueve, dice desde hace cuánto espera (el mismo texto que `model status`) y sale `75`.
 
    **La CLI del repo tiene que traer `--latest`.** Si `nouter-sor tenant pin --help` no lo nombra, o el comando sale `64`
    con `uso:`, la CLI del repo es anterior: va la receta manual del paso 3, que sube la CLI a una versión que ya lo trae.
@@ -223,13 +226,13 @@ el PR con una cuenta de esa organización, y no llega a un repo de afuera.
    npm view '@nouter/sor-cli@*' version nouter.platformRef --json
    ```
 
-   Si ninguna versión trae tu SHA, todavía no hay CLI para esa plataforma: no se sube a mano, se le avisa a tu contacto de
-   Nouter. Antes de mover el pin podés probar: `nouter-sor model types --platform <sha>` baja los tipos de ese SHA y
-   compilás contra ellos sin tocar el `tenant.json`. En `tenant.json`, `sor` pasa a ese SHA y nada más del archivo cambia. Después corré `nouter-sor model types`:
-   baja los tipos de la plataforma nueva y reescribe `.nouter/types/` con el sello de ese SHA. Si el `tsconfig.json` no
-   tiene el `paths`, sumalo (`"paths": { "@nouter/sor-dsl": ["./.nouter/types/index.d.ts"] }` en `compilerOptions`); si el
-   `package.json` declara `@nouter/sor-dsl`, sacalo y reinstalá con el lockfile. El `import` del `module.ts` no cambia. En
-   los repos de Nouter lo hace el bump.
+   Si ninguna versión trae tu SHA, todavía no hay CLI para esa plataforma: no se sube a mano, se le avisa a tu contacto
+   de Nouter. Antes de mover el pin podés probar: `nouter-sor model types --platform <sha>` baja los tipos de ese SHA y
+   compilás contra ellos sin tocar el `tenant.json`. En `tenant.json`, `sor` pasa a ese SHA y nada más del archivo
+   cambia. Después corré `nouter-sor model types`: baja los tipos de la plataforma nueva y reescribe `.nouter/types/`
+   con el sello de ese SHA. Si el `tsconfig.json` no tiene el `paths`, sumalo (`"paths": { "@nouter/sor-dsl":
+   ["./.nouter/types/index.d.ts"] }` en `compilerOptions`); si el `package.json` declara `@nouter/sor-dsl`, sacalo y
+   reinstalá con el lockfile. El `import` del `module.ts` no cambia. En los repos de Nouter lo hace el bump.
 4. **Comprobar.** `nouter-sor --version` muestra los primeros siete hex del SHA nuevo, y
    `nouter-sor model types --check` sale `0` con `.nouter/types/` al día. Después,
    `nouter-sor model check --commit <sha> --write --reason "…"` ensaya el modelo contra la plataforma nueva; si deja
@@ -376,6 +379,10 @@ atiende antes; su forma es la de siempre.
 vencimiento, sin tokens. Es el `whoami` del delegado (en el equipo, el `whoami` local no cuenta como uso; acá `access` sí
 consulta al servicio). Con `--json`, `record` trae `principal_kind`, `client`, `user`, `session`, `partners` y
 `delegations`.
+
+**`grant list`** muestra tus **sub-grants vivos**: solo los `active` y sin vencer, con el nivel, la persona, la empresa,
+el vencimiento y la delegación. Es con lo que comprobás que tu sub-grant sigue vivo y hasta cuándo; con `--json`, viene
+en `record.grants`.
 
 ## El alta y los sandboxes
 
@@ -586,10 +593,11 @@ Las lecturas —`access`, `tenant list`, `tenant show`, `credential list`, `cont
 `environment events`, `environment logs`, `site status`— no
 llaman a un verbo: leen una ruta del control y quedan en `delegate_reads`. **`releases` es local**: lee la nota y el
 estado de soporte que viajan en el paquete, no usa tu sesión (salvo `--online`, que sale a npm y al espejo público) y no
-queda en `delegate_reads` porque no llega al control. **`model status` es la excepción**: es una
-lectura por el camino de un verbo (`platform.model.publication`), así que va en `verb` y cuenta en `delegate_reads`, pero
-**no escribe evento** (es `calls_only`: no reserva clave, no guarda respuesta y no deja hecho); como no escribe, **no lleva
-clave de idempotencia** y volver a preguntar no repite nada.
+queda en `delegate_reads` porque no llega al control. **`model status`, `model publications` y `grant list` son la
+excepción**: son lecturas por el camino de un verbo (`platform.model.publication`, `platform.model.publications` y
+`platform.partner_member_grant.grant_list`), así que van en `verb` y cuentan en `delegate_reads`, pero
+**no escriben evento** (son `calls_only`: no reservan clave, no guardan respuesta y no dejan hecho); como no escriben, **no
+llevan clave de idempotencia** y volver a preguntar no repite nada.
 
 **Lo que queda registrado**: cada verbo escribe su evento con `via` (la delegación, el cliente y si fue a mano o por una
 integración) y, en la publicación, `platform.model.published`. **Las lecturas también quedan**: el control anota cada lectura

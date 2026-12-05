@@ -2,7 +2,7 @@
 name: sor-implementer
 description: Implementar, configurar o extender una empresa del SOR desde un partner delegado: entrar con `nouter-sor`, leer y promover ambientes, configurar el CRM y el LMS con el MCP, extender el modelo de la empresa en su repo y declarar un sitio. Usar cuando alguien de un partner delegado implementa una empresa de Nouter —su CRM, su LMS, su modelo y su sitio— desde su propia terminal.
 metadata:
-  nouter-sor-cli-min: "0.2.0"
+  nouter-sor-cli-min: "0.2.1"
 ---
 
 # Implementar una empresa del SOR
@@ -45,7 +45,7 @@ es tu login.
 
 ## 1. Instalar la CLI
 
-Esta guía supone `nouter-sor` **0.2.0** o posterior (`metadata.nouter-sor-cli-min`). Corré `nouter-sor --version`: si
+Esta guía supone `nouter-sor` **0.2.1** o posterior (`metadata.nouter-sor-cli-min`). Corré `nouter-sor --version`: si
 la versión es menor, subí la CLI del repo de la empresa (`references/commands.md`, «Instalar») antes de seguir; un
 comando o una bandera de la guía puede no existir en la vieja.
 
@@ -153,6 +153,10 @@ nouter-sor access
 
 Dice tu identidad, tu partner y cada delegación con su empresa, su nivel y su vencimiento, sin tokens. Es lo primero que se
 mira cuando algo da `NOT_FOUND`: si la empresa no está ahí, no hay delegación vigente sobre ella.
+
+**`grant list` es la otra lectura de tu acceso:** da tus sub-grants vivos —solo los `active` y sin
+vencer—, con el nivel, la persona, la empresa, el vencimiento y la delegación. Es con lo que comprobás que tu
+sub-grant sigue vivo y hasta cuándo.
 
 ```sh
 nouter-sor tenant list
