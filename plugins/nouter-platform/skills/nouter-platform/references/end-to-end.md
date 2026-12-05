@@ -104,33 +104,45 @@ The person travels as `external_id` and then as `user_profile_id`; it never goes
 ## 3. The per-session credential in a vault
 
 One ephemeral vault per session holds the short-lived token (300 s in the example) that the organization's system
-issues for the person. The token never goes in a file. The five steps:
+issues for the person. The token is never stored: it travels in stdin, or else in a file created with mode `0600` that
+you delete after the command. The five steps:
 
 1. Ask the organization's system for the person's short-lived token.
-2. Create the vault with `POST /v1/vaults` (201): `display_name`, `metadata` and `_oma: { "ephemeral": true }`. Without
-   the mark, platform never deletes it.
-3. Add the credential with `POST /v1/vaults/{vaultId}/credentials` (201): `type: "static_bearer"`, `token` and
-   `mcp_server_url`. The `mcp_server_url` must be exactly the agent's `url` from step 1.
+2. Create the vault with `vaults create`, with the name, the metadata and `--ephemeral`. Without the mark, platform
+   never deletes it:
+
+   ```sh
+   nouter-platform vaults create --display-name "conversation site-8842" \
+     --metadata conversation_id=site-8842 --metadata expires_at=2026-12-01T11:00:00.000Z --ephemeral --json
+   ```
+
+3. Add the credential with `vaults credentials create`; the `auth` object goes in stdin (`--auth -`) or in a `0600`
+   file, never inline. Its `mcp_server_url` must be exactly the agent's `url` from step 1:
+
+   ```sh
+   your-token-issuer --json | nouter-platform vaults credentials create <vault-id> --auth - --json
+   # or, from a new file only you can read, deleted right after even if the command fails:
+   rm -f ./credential.json && (umask 077 && your-token-issuer --json > ./credential.json)
+   nouter-platform vaults credentials create <vault-id> --auth ./credential.json --json; rm -f ./credential.json
+   ```
+
 4. Create the session with `agent`, `environment_id`, `user_profile_id`, `vault_ids` and `budget`; an `end_user` agent
    without a `budget` or a per-conversation quota fails with 400 `budget_required`.
-5. Push the new token with `POST /v1/vaults/{vaultId}/credentials/{credentialId}` (200) before it expires and before
-   every message. On close, archive the session; platform deletes the ephemeral vault with its credentials.
+5. Push the new token with `vaults credentials update` before it expires and before every message; `--auth -` reads the
+   new object from stdin. On close, archive the session; platform deletes the ephemeral vault with its credentials:
+
+   ```sh
+   nouter-platform vaults credentials update <vault-id> <credential-id> --auth -
+   ```
+
+The `auth` input of step 3, from stdin or the file, is the `auth` object of the create body of
+`POST /v1/vaults/{vaultId}/credentials`, with its `type` at the root:
 
 ```json
 {
-  "display_name": "conversation site-8842",
-  "metadata": { "conversation_id": "site-8842", "expires_at": "2026-12-01T11:00:00.000Z" },
-  "_oma": { "ephemeral": true }
-}
-```
-
-```json
-{
-  "auth": {
-    "type": "static_bearer",
-    "token": "REDACTED-short-lived-token",
-    "mcp_server_url": "<the site MCP URL>"
-  }
+  "type": "static_bearer",
+  "token": "REDACTED-short-lived-token",
+  "mcp_server_url": "<the site MCP URL>"
 }
 ```
 
@@ -145,14 +157,13 @@ issues for the person. The token never goes in a file. The five steps:
 }
 ```
 
-The credential update is not the create body: it takes `type` and `token`, and rejects `mcp_server_url` with 400.
+The credential update is not the create body: its `auth` object takes `type` and `token`, and rejects `mcp_server_url`
+with 400.
 
 ```json
 {
-  "auth": {
-    "type": "static_bearer",
-    "token": "REDACTED-new-short-lived-token"
-  }
+  "type": "static_bearer",
+  "token": "REDACTED-new-short-lived-token"
 }
 ```
 

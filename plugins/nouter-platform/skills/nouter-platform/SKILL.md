@@ -14,9 +14,9 @@ calls to run work on the user's behalf. It is not the Anthropic API. If the requ
 
 - This is Nouter, not Anthropic. If the repo already talks to `@anthropic-ai/sdk` directly, or to
   `api.anthropic.com`, stop and ask: moving a client to Nouter is a decision, not a translation.
-- This guide documents `@nouter/platform-cli` `>=0.7.0 <0.8.0`, in lockstep with `@nouter/platform`. Before you use a
+- This guide documents `@nouter/platform-cli` `>=0.9.0 <0.10.0`, in lockstep with `@nouter/platform`. Before you use a
   command, run `nouter-platform --version`: if the version is outside that range, install the matching one
-  (`npm i -g @nouter/platform-cli@0.7.0`, or the same version as a devDependency of the repo) and check again. The
+  (`npm i -g @nouter/platform-cli@0.9.0`, or the same version as a devDependency of the repo) and check again. The
   paths and flags in this guide are the ones of that range.
 - The code calls Nouter through the SDK `@nouter/platform` (sessions, messages, usage) or the CLI `nouter-platform`
   (agents, environments, keys). Raw HTTP only when the user explicitly asks. `client.platform.request` is the raw
@@ -96,7 +96,7 @@ accepts.
 | `nouter-platform login --device` | Show a URL and a short code; approve them from any browser, and the CLI waits |
 | `nouter-platform logout` | Revoke the CLI session and remove the stored credential |
 | `nouter-platform logout --all` | Revoke every CLI session of this user |
-| `nouter-platform whoami --json` | Show the organization, role, scopes and the session |
+| `nouter-platform whoami --json` | Show the organization, the service account when the credential is one, role, scopes and the session |
 | `nouter-platform auth sessions list` | List this user's CLI sessions |
 | `nouter-platform auth sessions revoke <session-id>` | Revoke one of the CLI sessions |
 | `nouter-platform elevate` | Confirm it's you for two hours on this CLI session |
@@ -105,17 +105,51 @@ accepts.
 | `nouter-platform agents list` | List the agents |
 | `nouter-platform agents get <agent-id>` | Show one agent |
 | `nouter-platform agents archive <agent-id> --yes` | Archive one; needs `agents:admin` or an elevated session |
+| `nouter-platform agents versions <agent-id>` | List every version with its date and model (`GET /v1/agents/{agentId}/versions`, `agents:read`) |
 | `nouter-platform environments list` | List the environments |
 | `nouter-platform environments get <environment-id>` | Show one environment |
+| `nouter-platform environments archive <environment-id> --yes` | Archive one; needs `environments:admin` or an elevated session (`POST /v1/environments/{environmentId}/archive`) |
+| `nouter-platform environments create --name <name>` | Create one (`POST /v1/environments`, `environments:write`); `--config`, `--description`, `--metadata`, `--scope` and `--body` carry the body |
+| `nouter-platform environments update <environment-id>` | Update one and replace only what you pass (`POST /v1/environments/{environmentId}`, `environments:write`); `--clear-description`, `--clear-scope` and `--remove-metadata` clear a field |
+| `nouter-platform vaults list [--include-archived]` | List the vaults, auto-paginated (`GET /v1/vaults`, `vaults:read`); the archived ones are hidden by default |
+| `nouter-platform vaults get <vault-id>` | Show one vault with its dates and status (`GET /v1/vaults/{vaultId}`, `vaults:read`) |
+| `nouter-platform vaults create --display-name <name>` | Create one; `--metadata` repeats key=value and `--ephemeral` marks the vault of a session (`POST /v1/vaults`, `vaults:write`) |
+| `nouter-platform vaults update <vault-id>` | Update the name with `--display-name` or patch the metadata with `--metadata` and `--remove-metadata` (`POST /v1/vaults/{vaultId}`, `vaults:write`) |
+| `nouter-platform vaults archive <vault-id> --yes` | Archive one; it can't be undone, needs `vaults:admin` or an elevated session (`POST /v1/vaults/{vaultId}/archive`) |
+| `nouter-platform vaults delete <vault-id> --yes` | Delete one and its credentials; it can't be undone, needs `vaults:admin` or an elevated session (`DELETE /v1/vaults/{vaultId}`) |
+| `nouter-platform vaults credentials list <vault-id> [--include-archived]` | List the credentials, auto-paginated and without secrets (`GET /v1/vaults/{vaultId}/credentials`, `vaults:read`); the archived ones are hidden by default |
+| `nouter-platform vaults credentials get <vault-id> <credential-id>` | Show one credential, never its secret (`GET /v1/vaults/{vaultId}/credentials/{credentialId}`, `vaults:read`) |
+| `nouter-platform vaults credentials create <vault-id> --auth ./credential.json` | Create one; `--auth` reads the JSON from a file or stdin (`-`), never inline, and `--display-name` and `--metadata` go apart (`POST /v1/vaults/{vaultId}/credentials`, `vaults:write`) |
+| `nouter-platform vaults credentials update <vault-id> <credential-id> --auth -` | Push a new token; the type can't change, `--clear-display-name` clears the name and `--remove-metadata` clears a key (`POST /v1/vaults/{vaultId}/credentials/{credentialId}`, `vaults:write`) |
+| `nouter-platform vaults credentials archive <vault-id> <credential-id> --yes` | Archive one; it can't be undone, needs `vaults:admin` or an elevated session (`POST /v1/vaults/{vaultId}/credentials/{credentialId}/archive`) |
+| `nouter-platform vaults credentials delete <vault-id> <credential-id> --yes` | Delete one; it can't be undone, needs `vaults:admin` or an elevated session (`DELETE /v1/vaults/{vaultId}/credentials/{credentialId}`) |
+| `nouter-platform vaults credentials mcp-oauth-validate <vault-id> <credential-id>` | Probe an `mcp_oauth` credential against its MCP server (`POST /v1/vaults/{vaultId}/credentials/{credentialId}/mcp_oauth_validate`, `vaults:write`); it does not elevate |
+| `nouter-platform memory-stores list [--include-archived]` | List the memory stores, auto-paginated (`GET /v1/memory_stores`, `memory:read`); the archived ones are hidden by default |
+| `nouter-platform memory-stores get <memory-store-id>` | Show one store with its dates, status and metadata (`GET /v1/memory_stores/{memoryStoreId}`, `memory:read`) |
+| `nouter-platform memory-stores create --name <name>` | Create one; `--metadata` repeats key=value and `--description` is free text (`POST /v1/memory_stores`, `memory:write`) |
+| `nouter-platform memory-stores update <memory-store-id>` | Update the name, the description or the metadata with only what you pass; `--clear-description` and `--remove-metadata` clear a field (`POST /v1/memory_stores/{memoryStoreId}`, `memory:write`) |
+| `nouter-platform memory-stores archive <memory-store-id> --yes` | Archive one; it can't be undone and needs `memory:admin` or an elevated session (`POST /v1/memory_stores/{memoryStoreId}/archive`) |
+| `nouter-platform memory-stores delete <memory-store-id> --yes` | Delete one; it can't be undone and needs `memory:admin` or an elevated session (`DELETE /v1/memory_stores/{memoryStoreId}`) |
+| `nouter-platform memory-stores memories list <memory-store-id>` | List its memories, auto-paginated, with `--path-prefix`, `--depth` and `--view` (`GET /v1/memory_stores/{memoryStoreId}/memories`, `memory:read`) |
+| `nouter-platform memory-stores memories get <memory-store-id> <memory-id>` | Show one memory; `--content` prints only its content and `--json` the raw object (`GET /v1/memory_stores/{memoryStoreId}/memories/{memoryId}`, `memory:read`) |
+| `nouter-platform memory-stores memories create <memory-store-id> --path <path> --content <text>` | Create one; the content comes from `--content` or `--content-file`, up to 102,400 bytes, and a repeated path is a 409 (`POST /v1/memory_stores/{memoryStoreId}/memories`, `memory:write`) |
+| `nouter-platform memory-stores memories update <memory-store-id> <memory-id>` | Change the content, the path (a rename) or both, with only what you pass; `--expected-content-sha256` makes it conditional (`POST /v1/memory_stores/{memoryStoreId}/memories/{memoryId}`, `memory:write`) |
+| `nouter-platform memory-stores memories delete <memory-store-id> <memory-id> --yes` | Delete one; it can't be undone, needs `memory:admin` or an elevated session, and `--expected-content-sha256` makes it conditional (`DELETE /v1/memory_stores/{memoryStoreId}/memories/{memoryId}`) |
+| `nouter-platform memory-stores memory-versions list <memory-store-id>` | List the versions, newest first and auto-paginated, with the audit filters (`GET /v1/memory_stores/{memoryStoreId}/memory_versions`, `memory:read`) |
+| `nouter-platform memory-stores memory-versions get <memory-store-id> <memory-version-id>` | Show one version; `--content` prints only its content and `--json` the raw object (`GET /v1/memory_stores/{memoryStoreId}/memory_versions/{memoryVersionId}`, `memory:read`) |
+| `nouter-platform memory-stores memory-versions redact <memory-store-id> <memory-version-id> --yes` | Scrub the content of a historical version; it can't be undone, needs `memory:admin`, and a live head is a 409 (`POST /v1/memory_stores/{memoryStoreId}/memory_versions/{memoryVersionId}/redact`) |
 | `nouter-platform service-accounts list` | List the service accounts |
 | `nouter-platform service-accounts create --name ci-runner --organization-role developer` | Create one |
 | `nouter-platform service-accounts archive <service-account-id>` | Archive one |
+| `nouter-platform service-accounts get <service-account-id>` | Show one with its role and status (`GET /v1/oma/service_accounts/{id}`, `service_accounts:read`, an organization credential) |
 | `nouter-platform federation issuers list` | List the federation issuers |
 | `nouter-platform federation issuers create --name github --provider github --issuer-url <url>` | Create one |
 | `nouter-platform federation issuers archive <issuer-id>` | Archive one |
+| `nouter-platform federation issuers get <issuer-id>` | Show one with its provider, JWKS and token lifetime (`GET /v1/oma/federation_issuers/{id}`, `federation:read`, an organization credential) |
 | `nouter-platform federation rules list --issuer <issuer-id>` | List the federation rules |
 | `nouter-platform federation rules create --name ci --issuer <issuer-id> --service-account <id> --subject-prefix <prefix> --workspace <workspace-id> --scopes <scopes>` | Create one |
 | `nouter-platform federation rules archive <rule-id>` | Archive one |
+| `nouter-platform federation rules get <rule-id>` | Show one with its target, match and scopes (`GET /v1/oma/federation_rules/{id}`, `federation:read`, an organization credential) |
 | `nouter-platform federation token` | Exchange the federated identity for a platform access token |
 | `nouter-platform workspaces list [--include-archived]` | List them; the archived ones are hidden by default |
 | `nouter-platform workspaces get <workspace-id>` | Show one workspace; `default` reads the Default (`GET /v1/oma/workspaces/{id}`) |
@@ -131,6 +165,11 @@ accepts.
 | `nouter-platform webhooks deliveries <webhook-id> --limit 20` | Read one page of the delivery attempts |
 | `nouter-platform webhooks regenerate-signing-secret <webhook-id> --yes` | Rotate the signing secret and print the new one once |
 | `nouter-platform apply -f ./acme --dry-run` | Plan the files and a skill directory; drop `--dry-run` to apply them |
+| `nouter-platform skills list` | List the skills of the workspace, with the source and the latest version (`GET /v1/skills`, `skills:read`) |
+| `nouter-platform skills get <skill-id>` | Show one skill with its source, latest version and dates (`GET /v1/skills/{skillId}`, `skills:read`) |
+| `nouter-platform skills versions list <skill-id>` | List every version, newest first, with its date, name and description (`GET /v1/skills/{skillId}/versions`, `skills:read`) |
+| `nouter-platform skills versions get <skill-id> <version>` | Show one version by its id or `latest`, resolved by the route (`GET /v1/skills/{skillId}/versions/{version}`, `skills:read`) |
+| `nouter-platform skills delete <skill-id> --yes` | Delete a skill and every version; an agent that references it loses it without error; needs `skills:admin`; a CLI session asks to confirm it's you (`DELETE /v1/skills/{skillId}`) |
 | `nouter-platform eval ./evals` | Run an eval suite against an agent and print the report |
 | `nouter-platform sessions list --agent <agent-id>` | List the agent sessions, filtered by status, person and date |
 | `nouter-platform sessions get <session-id>` | Show one session with its stats and its cost |
@@ -142,6 +181,17 @@ accepts.
 | `nouter-platform sessions outputs list <session-id>` | List the files one session produced (`GET /v1/sessions/{sessionId}/outputs`) |
 | `nouter-platform sessions outputs get <session-id> <filename>` | Write one output to a file in 0600, never overwriting without `--force` (`GET /v1/sessions/{sessionId}/outputs/{filename}`) |
 | `nouter-platform sessions outputs get <session-id> <filename> --stdout` | Print the output to stdout: sanitized text in a terminal, byte-identical through a pipe |
+| `nouter-platform sessions resources add <session-id> --file-id <file-id>` | Mount a file already in the workspace; the server picks the path unless `--mount-path` is given, it doesn't retry (`POST /v1/sessions/{sessionId}/resources`, `sessions:write`) |
+| `nouter-platform sessions resources list <session-id>` | List the resources mounted on one session, auto-paginated; a memory store shows its `memory_store_id` (`GET /v1/sessions/{sessionId}/resources`, `sessions:read`) |
+| `nouter-platform sessions resources get <session-id> <resource-id>` | Show one resource as the detail lines of its type; a memory store is read by its `memory_store_id` (`GET /v1/sessions/{sessionId}/resources/{resourceId}`, `sessions:read`) |
+| `nouter-platform sessions resources update <session-id> <resource-id>` | Rotate the GitHub token of a repository resource; the token comes from stdin, never `argv` (`POST /v1/sessions/{sessionId}/resources/{resourceId}`, `sessions:write`) |
+| `nouter-platform sessions resources delete <session-id> <resource-id> --yes` | Delete one resource; it can't be undone, it needs `sessions:admin` and a CLI session asks to confirm it's you (`DELETE /v1/sessions/{sessionId}/resources/{resourceId}`) |
+| `nouter-platform sessions threads list <session-id>` | List the threads of a multiagent session, primary first then children in spawn order, with `PARENT` and `ARCHIVED` columns, auto-paginated (`GET /v1/sessions/{sessionId}/threads`, `sessions:read`) |
+| `nouter-platform sessions threads get <session-id> <thread-id>` | Show one thread as detail lines: status, agent, parent, stats and cost (`GET /v1/sessions/{sessionId}/threads/{threadId}`, `sessions:read`) |
+| `nouter-platform sessions threads archive <session-id> <thread-id> --yes` | Archive one thread; it can't be undone, it frees its place under the 25-child limit, and the thread stays `terminated` (`POST /v1/sessions/{sessionId}/threads/{threadId}/archive`, `sessions:write`) |
+| `nouter-platform sessions threads events <session-id> <thread-id>` | List the events of one thread, one row per event, with no type or date filter (`GET /v1/sessions/{sessionId}/threads/{threadId}/events`, `sessions:read`) |
+| `nouter-platform sessions threads stream <session-id> <thread-id>` | Follow one thread until idle or terminated, one line per event, NDJSON with `--json`; a thread's stream doesn't replay earlier events (`GET /v1/sessions/{sessionId}/threads/{threadId}/stream`, `sessions:read`) |
+| `nouter-platform sessions update <session-id> --title <title>` | Update the title, a metadata patch, the budget or the vault ids of a session, with only the fields you pass, and print the session detail or the raw response with `--json` (`POST /v1/sessions/{sessionId}`, `sessions:write`) |
 | `nouter-platform deployments list --agent <agent-id> --status active` | List the deployments, filtered by agent, status, dates and archived (`GET /v1/deployments`) |
 | `nouter-platform deployments get <deployment-id>` | Show one deployment with its state, schedule and next runs (`GET /v1/deployments/{deploymentId}`) |
 | `nouter-platform deployments create -f deployment.yaml` | Create one from a YAML or JSON document; a `${VAR}` token comes from the environment (`POST /v1/deployments`) |
@@ -154,6 +204,13 @@ accepts.
 | `nouter-platform deployment-runs get <run-id>` | Show one run with its trigger, session or error (`GET /v1/deployment_runs/{deploymentRunId}`) |
 | `nouter-platform models list` | List the catalogue, with its lifecycle and data policy (`GET /v1/models`) |
 | `nouter-platform models get <model-id>` | One model by exact id, with its data policy (`GET /v1/models/{modelId}`) |
+| `nouter-platform files list [--scope-id <session-id>]` | List the workspace files, auto-paginated; `--scope-id` reads one session's (`GET /v1/files`, needs `files:read`) |
+| `nouter-platform files get <file-id>` | One file's metadata, with its scope and whether it can be downloaded (`GET /v1/files/{fileId}`, needs `files:read`) |
+| `nouter-platform files upload <path>` | Upload one file up to 25 MiB; a file you upload can't be downloaded again (`POST /v1/files`, needs `files:write`) |
+| `nouter-platform files download <file-id>` | Write one file to `-o` or `./<filename>`, in 0600, never overwriting without `--force` (`GET /v1/files/{fileId}/content`, needs `files:read`) |
+| `nouter-platform files delete <file-id> --yes` | Delete one file for good (`DELETE /v1/files/{fileId}`, needs `files:admin`) |
+| `nouter-platform messages create --model <model-id> --message <json> --max-tokens <n>` | Send messages and print the text; a workspace API key with `messages:write` (`POST /v1/messages`) |
+| `nouter-platform messages count-tokens --model <model-id> --message <json>` | Count the tokens of a message without creating it, with the same key and `messages:write` (`POST /v1/messages/count_tokens`) |
 | `nouter-platform usage --days 7 --group-by day,model` | Read the usage and the cost, one page at a time |
 | `nouter-platform usage limits --agent-id <agent-id>` | Read the effective usage limits of the organization, or of an agent |
 | `nouter-platform usage rate-limits` | Read the deployment's request limits per minute and per day, and one entry per API key |
@@ -161,6 +218,29 @@ accepts.
 | `nouter-platform keys create --name acme --preset backend` | Create a key and print it once |
 | `nouter-platform keys rotate <key-id> --grace-period-seconds 3600 --yes` | Rotate a key with a grace period and print the new one once |
 | `nouter-platform keys revoke <key-id> --yes` | Revoke a key; warns when it is the key this process uses |
+| `nouter-platform keys update <key-id> --status disabled` | Rename a key or enable/disable it; the scopes are not edited, they are rotated (`PATCH /v1/oma/api_keys/{id}`, `keys:write`, an elevated CLI session) |
+
+## Memory stores
+
+A memory store keeps the memories of an agent or a project as UTF-8 files under `/`, and every write leaves a
+version. The cycle is store, memory, version: create the store once, write its memories by path, and read the versions
+to audit or to redact a historical one. `apply` does not cover stores: they are created with `memory-stores create`.
+
+```sh
+nouter-platform memory-stores create --name notes --description "Project notes"
+nouter-platform memory-stores memories create memstore_123 --path /notes/todo.md --content-file ./todo.md
+nouter-platform memory-stores memories list memstore_123 --path-prefix /notes/ --depth 1
+nouter-platform memory-stores memories get memstore_123 mem_456 --content
+nouter-platform memory-stores memory-versions redact memstore_123 memver_789 --yes
+```
+
+The content enters by `--content` or by `--content-file <path|->`, up to 102,400 UTF-8 bytes measured before the
+request; `-` reads stdin and a repeated path is a 409. On the way out, `--content` prints the bytes through a pipe and
+the sanitized text in a terminal, and it cannot be combined with `--json`. Store archives and deletes, memory deletes
+and version redacts ask for `--yes` and cannot be undone; deleting a store makes it, its memories and its versions
+unreachable through the API (the server does not purge them).
+A store mounted on a session appears in `sessions resources list` by its `memory_store_id`.
+[resources](references/resources.md#memory-stores) has the full flag and route tables.
 
 ## Logging in from an agent
 
@@ -180,6 +260,7 @@ accepts.
 | --- | --- |
 | get the first key, rotate it, or use service accounts and federation | [auth](references/auth.md) |
 | write an agent or an environment as a file and apply it | [resources](references/resources.md) |
+| keep a memory store with its memories and versions, and read them | [resources](references/resources.md#memory-stores) |
 | publish a skill from its directory, with its versions and its limits | [skills](references/skills.md) |
 | run an eval suite before applying an agent | [evals](references/evals.md) |
 | take an agent declared on a site to a tested session with per-session credentials | [end to end](references/end-to-end.md) |
@@ -188,6 +269,7 @@ accepts.
 | read the models, the usage and the cost | [models and usage](references/models-usage.md) |
 | manage the organization webhook endpoints, their deliveries and the signing secret | [webhooks](references/webhooks.md) |
 | create or change a deployment, fire it, or read its runs | [deployments](references/deployments.md) |
+| read, upload, download or delete a workspace file | [files](references/files.md) |
 | tell one error from another and find the `request_id` | [errors](references/errors.md) |
 | see what is not in this guide yet, and who owns it | [pending](references/pending.md) |
 
@@ -198,12 +280,20 @@ accepts.
 - `cost_micros` is a string and it can be `null`; do not compare it as a number.
 - A `POST` through `client.platform` is not retried. Decisions are not idempotent; run them again only on purpose.
 - A `429` carries `Retry-After`; wait that long instead of retrying in a loop.
-- Batches are not in the API yet. Do not call a batch route from memory; [pending](references/pending.md) has the
-  owner and the plan.
+- The six batch routes are in the contract but mount only with `MESSAGE_BATCHES_ENABLED`, which is not on in the
+  environments yet: they wait for their own stage. Do not call one from memory; [pending](references/pending.md) has
+  the owner and the plan.
 - `sessions` reads agent sessions, not the login sessions of `auth sessions`, and it needs a **workspace** credential:
   an organization key gets a 403 `workspace_required`.
+- `files upload` takes one regular file (a FIFO or a device is refused) of up to 25 MiB, with a `--mime-type` as
+  `type/subtype`. What you upload stays `downloadable: false`: `files download` refuses it before the content, and
+  only files a tool created can be downloaded. `files delete` needs `--yes` and, with a CLI login, elevation, like
+  `sessions archive`.
 - `sessions outputs get` writes at 0600 and does not overwrite without `--force`; in a terminal `--stdout` only prints
   text (a binary goes with `-o` or a redirect), and the filename is a name, not a path.
+- `sessions resources update` reads the GitHub token from stdin, never from `argv`; the prompt goes to `stderr` and the
+  token is never printed.
+- `sessions resources delete` asks for `--yes`, needs `sessions:admin`, and a CLI session asks to confirm it's you.
 - `sessions send` takes the text from one place: the positional, `-f` or stdin. A message that starts with `-` goes
   after `--`, or through `-f` or stdin.
 - `sessions stream` seeds the last turn first: from the newest `user.message` (inclusive), or the whole history if
@@ -211,23 +301,85 @@ accepts.
   waiting for an answer. The stop is `Idle (<reason>).` or `Session terminated.` on stderr, and Ctrl-C exits 130.
 - `sessions archive` asks for `--yes`, can't be undone, and a CLI session asks to confirm it's you; a `running`
   session gives 409 `session_running`, so wait until it is idle.
+- `sessions threads stream` does not replay earlier events, unlike `sessions stream`: it only prints what happens
+  from the moment it opens, so read `sessions threads events` for the history.
+- `sessions threads archive` leaves the thread in `terminated`; it is not a hard delete, and the session keeps its
+  record of the thread.
+- `sessions update --clear-budget` is one-way: a session without a budget cannot get one back, so it asks for `--yes`
+  and the failure of the request does not prove that the change was not applied. Run `sessions get` before retrying.
+- `sessions update --vault-id` works in Nouter even though the vendored SDK documentation marks vault ids on
+  `sessions.update` as unsupported; the route reads `vault_ids` from the body.
 - `workspaces` (`GET /v1/oma/workspaces`) reads with `org_workspaces:read` and archives or sets limits with
   `org_workspaces:admin`. A CLI session gets a 403 `organization_required`, and so does a workspace key; use an
   **Admin API key** of the organization.
 - `models list` reads with a login session; a workspace key needs `models:read` (the `backend` preset does not include
   it, and `GET /v1/models` also accepts `messages:write`). An Admin API key does not work: it has no `models:read` and
   the catalogue route is workspace-scoped.
+- `messages create` and `messages count-tokens` need a **workspace API key** with `messages:write`, not a CLI session
+  of `login`, and the `backend` and `ci` presets do not include that scope. A `max_tokens` of 0 is rejected, unlike
+  the Anthropic reference, whose minimum is 0.
+- The two `messages` commands take the core flags plus `--body`: the fields without a flag (`tools`, `thinking`,
+  `output_config`, `cache_control`, `metadata`, `inference_geo`) travel in the `--body` JSON, and `stream` is not part
+  of this stage.
 - `privacy export-requests get` reads with an **Admin API key** with `privacy:read` or `privacy:write`, which an
   owner or an admin creates. A CLI session or a workspace key gets a 403 `organization_required`, and the route also
   asks for `--workspace`.
+- `keys update` changes the name or the status, not the scopes: those are rotated. `--status` takes `active` or
+  `disabled`; the Claude reference also lists `archived` and `inactive`, which this API does not have. A CLI session
+  asks to confirm it's you, and disabling the key this process uses leaves the CLI without a credential.
+- `service-accounts get`, `federation issuers get` and `federation rules get` read routes of the organization: an
+  Admin API key or an organization key with `service_accounts:read` / `federation:read` reaches them; a CLI session or
+  a workspace key gets a 403 `organization_required`.
+- `environments archive` asks for `--yes`, can't be undone, and a CLI session asks to confirm it's you; the route needs
+  `environments:admin`, which a `developer` does not have.
+- `environments create` and `environments update` are the imperative path for one environment; `apply` is the
+  declarative path for a repository of documents, reconciled by name. Environment names are not unique in Nouter: two
+  creates with the same name coexist, and `apply` updates the first match it finds.
+- `environments update --config` replaces the whole config, and `--config null` resets it to `cloud` in Nouter (it does
+  not keep the stored one); omit `--config` to keep it. `--clear-description`, `--clear-scope` and `--remove-metadata`
+  send `null`, while `--metadata` merges key by key over the `metadata` of `--body` and `--metadata k=` stores an empty
+  string instead of deleting the key.
+- The two environment writes don't retry and carry no `Idempotency-Key`: a create that failed without an HTTP status
+  may have created the environment, so read it with `environments get` before retrying. Server errors are shown as they
+  come (`describeApiFailure`), with no translation.
+- `vaults credentials create` and `vaults credentials update` take the `auth` object from a file or from stdin with
+  `--auth -`; an inline JSON value is rejected before any request and the message never repeats it. Reading errors do
+  not name the path either: the path could be the token itself.
+- The seven POSTs (three of a vault and four of a credential) and the two DELETEs (vault and credential) don't retry and
+  carry no `Idempotency-Key`: a create that
+  failed without an HTTP status may have created the vault or the credential, so read it with `vaults get` or
+  `vaults credentials get` before retrying.
+- An ephemeral vault is deleted by archiving its session, not with `vaults delete`; see
+  [end to end](references/end-to-end.md#3-the-per-session-credential-in-a-vault).
+- Archiving a vault does not cascade to its credentials; deleting it does. A credential keeps working only while its
+  vault exists.
+- `cap_cli` is an extension of Nouter: the reference API does not have that credential type. It is accepted by
+  `vaults credentials create` and `vaults credentials update`, but `vaults credentials mcp-oauth-validate` rejects it
+  with 400 because it is not an MCP credential.
 - The session cost is in cents (`"4"` is `$0.04`) and the usage cost is in micro-USD (`"3402110"` is `$3.402110`).
   Do not mix the two units, and do not convert one into the other.
 - A skill is published from its directory. A console `display_name` that differs from the frontmatter `name` makes
   `apply` create a second skill; see [skills](references/skills.md).
+- `skills delete` deletes the skill and every version, can't be undone and asks for `--yes`. An agent that references
+  it keeps the reference and its session runs without that skill, without an error; it needs `skills:admin` and a CLI
+  session asks to confirm it's you.
+- The skills routes use the stable form: version ids are `skver_…`, `skills versions get <skill-id> latest` travels to
+  the route in one request and no call sends a beta header.
+- Skills are workspace-scoped: the reads need `skills:read`; `skills delete` needs `skills:admin`, which only an
+  `owner` or `admin` login or a key with that scope has.
+- `apply` covers agents, environments and skills, not memory stores: `memory-stores create` is the only way to make
+  one. The memories are files under `/`; their content goes by `--content-file` when it is long, and it is measured in
+  UTF-8 bytes against 102,400 before the request, so the limit is not the character count.
+- `memory-stores memories get --content` is exclusive with `--json`; a `null` content (an empty memory or a redacted
+  version) prints nothing and exits 0. `memory-stores memory-versions redact` is irreversible, asks for `--yes` and a
+  live head is a 409 `memory_version_live_head`; unlike the archive and delete routes, it does not ask for elevation.
+- Deleting a memory store makes it, its memories and its versions unreachable through the API (the server does not
+  purge them); archiving it does not remove anything. A store mounted on a session shows up in `sessions resources list`
+  by its `memory_store_id`; `sessions resources add` only mounts files for now.
 
-The rest of the contract —dreams, memory stores, tunnels, trigger events, user profiles and vaults (beyond the
-path in [end to end](references/end-to-end.md)), tenants, telemetry, billing, audit events, the creation and download
-of person data exports, IP allowlists, model cards and the admin settings— is outside this guide. The
+The rest of the contract —dreams, tunnels, trigger events, user profiles, tenants, telemetry, billing,
+audit events, the creation and download of person data exports, IP allowlists, model cards and the admin settings— is
+outside this guide. The
 test classifies those families by prefix: each `FUERA` entry covers its path and everything under it, unless it fixes
 methods, which covers only those; a new route outside them fails the test until it is documented. What is not in
 `api/openapi.yaml` yet, with its owner, is in [pending](references/pending.md).
