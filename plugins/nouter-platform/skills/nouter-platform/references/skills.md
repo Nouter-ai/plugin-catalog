@@ -109,6 +109,17 @@ const zip = await client.platform.skills.versions.content(created.id, version.id
 await client.platform.skills.delete(created.id);
 ```
 
+The CLI exposes the same cycle from a directory or a `.zip`:
+
+```sh
+nouter-platform skills create ./skills/summarize-reports
+nouter-platform skills versions create <skill-id> ./skills/summarize-reports
+nouter-platform skills versions download <skill-id> latest -o summarize-reports.zip
+```
+
+`download` is the name of the reference CLI for the route's `content`, and the archive it writes is a package that
+`skills create` and `skills versions create` accept again.
+
 ## API routes
 
 All of these are in `api/openapi.yaml` and use the stable form, with no beta header. `DELETE` on a skill deletes it

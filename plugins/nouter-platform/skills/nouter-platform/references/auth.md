@@ -38,35 +38,81 @@ ask for it. Two rules matter when a backend mints keys:
 
 ## Install the CLI and log in
 
-The CLI reads `NOUTER_PLATFORM_API_KEY` when it is in the process; otherwise it uses the key stored by `login` in
-`~/.config/nouter-platform/config.json`. `NOUTER_PLATFORM_BASE_URL` sets the API host for both.
+The CLI reads `NOUTER_PLATFORM_API_KEY` when it is in the process; otherwise it uses the key stored by `login` for the
+profile in effect. `NOUTER_PLATFORM_BASE_URL` sets the API host for both.
+
+A profile has two files and one marker, like `ant`: `configs/<profile>.json` holds what is not secret (`baseUrl`,
+`workspaceId`, `organizationId`, `credentialKind`), `credentials/<profile>.json` holds the credential in 0600 under a
+0700 directory, and `active_config` is a one-line file with the active profile. They live in
+`~/.config/nouter-platform` or under `$XDG_CONFIG_HOME`. A `config.json` of an older CLI is read as the profile
+`default` until the first write of `default`, which migrates it; a session stored before profiles keeps working.
 
 ```sh
 npm i -g @nouter/platform-cli
 printf '%s' "$NOUTER_PLATFORM_API_KEY" | nouter-platform login --api-key
 nouter-platform login --browser
 nouter-platform login --paste
+nouter-platform login --profile work --api-key
 nouter-platform whoami --json
+nouter-platform auth status
+nouter-platform auth print-credentials --profile admin --access-token
 nouter-platform auth sessions list --json
 nouter-platform auth sessions revoke <session-id>
+nouter-platform auth sessions revoke --all --yes
 nouter-platform elevate
-nouter-platform auth status
 nouter-platform logout
+nouter-platform logout --all
+nouter-platform profile list
+nouter-platform profile get --profile work
+nouter-platform profile set workspace_id wrkspc_123 --profile work
+nouter-platform profile activate work
 ```
 
 `login --api-key` is the non-interactive path for CI and for terminals without a browser. `login --browser` opens the
 console at `/cli/login` and waits for the approval on a loopback server; the code never shows in the terminal.
 `login --paste` prints the console URL and reads the `code#state` from stdin without echo, for a remote session (SSH,
 Codespaces or a Linux machine without a display); with no flag the CLI detects a remote session and picks paste mode,
-saying which signal it saw. `--browser` and `--paste` win over the detection. `whoami` shows the organization, the
-service account when the credential is one, role and scopes, and with `--json` the installation and the session
-limits (expiry at seven days, the 24-hour idle cutoff and `elevated_until`). `auth status` says which credential the
-CLI would use (`API key (NOUTER_PLATFORM_API_KEY)`, `federation (rule …)`, `login token` or `none`) without
-exchanging anything and without printing it. `logout` revokes
-the session in the server and then removes the local credential; if the server does not answer it removes the local one
-and exits 2. `logout --all` revokes every session of the user. `auth sessions list` lists the user's sessions,
-`auth sessions revoke <session-id>` revokes one, and `elevate` renews the two-hour step-up that the destructive verbs
-ask for.
+saying which signal it saw. `--browser` and `--paste` win over the detection. A login that names a profile with
+`--profile` or `NOUTER_PLATFORM_PROFILE` leaves it active and says which profile it is.
+
+The profile of a run is `--profile`, then `NOUTER_PLATFORM_PROFILE`, then `active_config`, then `default`. The
+credential that wins is `NOUTER_PLATFORM_API_KEY`, then the named profile, then federation, then the active profile,
+then `default`; an empty variable counts as unset. `NOUTER_PLATFORM_API_KEY` beats the profile for any command, so
+unset it when you switch profiles.
+
+`auth status` says which credential the CLI would use (`API key (NOUTER_PLATFORM_API_KEY)`, `federation (rule …)`,
+`login token` or `none`) without exchanging anything and without printing it; with `--json` it adds the config
+directory, the two files of the profile and the stored workspace. `auth print-credentials` shows the same card of the
+profile, and with `--access-token` prints only the credential, without quotes or spaces, for `$(...)`; it is the only
+command that prints a secret. It reads the stored profile only: it does not consider `NOUTER_PLATFORM_API_KEY` or the
+federation, and with an `nps_` session it checks `/me` even without `--access-token`. A `nps_` session has no refresh:
+if it expired, the command fails with the log-in-again text and prints nothing.
+
+`login --admin --api-key` stores an Admin API key of the organization in the profile `admin` (or the one `--profile`
+names), with `credentialKind: "admin_key"`, and makes it active. Only `--profile` changes that profile:
+`NOUTER_PLATFORM_PROFILE` does not override it, so an administration credential cannot land in the everyday profile by
+surprise. `login --admin` without `--api-key` is not available yet: the API does not issue an organization session, so
+it fails at login with `ADMIN_SESSION_UNAVAILABLE` and exit 1 instead of storing a workspace session that gets a `403`
+on the first command. Until the API mints that session, the ways in are the Admin API key by stdin or the console; a
+CLI session or a workspace key that reaches an organization-only route gets the `403 organization_required`.
+
+`whoami` shows the organization, the service account when the credential is one, role and scopes, and with `--json` the
+installation and the session limits (expiry at seven days, the 24-hour idle cutoff and `elevated_until`). `logout`
+revokes the session in the server and then removes the local credential of the profile in effect, keeping its
+config; if the server does not answer it removes the local one and exits 2. `logout --all` does the same for every
+local profile with the per-session route and removes them all; it does not revoke the sessions of other machines. The
+whole-account revocation moved to `auth sessions revoke --all`, which sends `DELETE /v1/oma/cli/sessions` and needs
+`--yes` or an interactive confirmation; without a terminal and without `--yes` it is a usage error and removes no local
+file. `auth sessions list` lists the user's sessions, `auth sessions revoke <session-id>` revokes one, and `elevate`
+renews the two-hour step-up that the destructive verbs ask for. `elevate` opens the console's elevation page
+(`/cli/elevate`), and `elevate --paste` works from a remote machine: the person opens the URL in any browser and pastes
+the code back in their own terminal.
+
+`profile list`, `profile get`, `profile set` and `profile activate` are local: they read or write the two files and
+`active_config` without a request. The CLI `profile` is not the `user-profiles` API resource of the console.
+
+`login --device` falls back to `--paste` only on an interactive terminal and without `--json`; with `--json` or no TTY
+it fails with exit 75 and `LOGIN_START_FAILED` and says to run `login --paste`.
 
 An agent must not run `login --paste` or ask the user to paste the code in the chat; tell the user to run
 `nouter-platform login` in their own terminal. The same applies to `elevate`: the person approves it in their own
@@ -75,7 +121,10 @@ store it.
 
 The CLI refuses to send a stored key whose URL differs from `NOUTER_PLATFORM_BASE_URL`; run `login` again against that
 URL. A key from the variable is accepted with any URL. A CLI session token (`nps_…`) is stored in 0600 under a 0700
-directory; a file another user can read is rejected with `STORAGE_INSECURE` and exit 77.
+directory; a file another user can read is rejected with `STORAGE_INSECURE` and exit 77. A stored credential is bound
+to the installation that issued it: when `profile set base_url` or a `configs/<profile>.json` points elsewhere,
+`whoami`, `logout` and `auth print-credentials` exit 77 with `WRONG_INSTALLATION` without sending the secret; run
+`login` again against the new URL.
 
 ## Create, rotate and revoke a key
 
@@ -175,10 +224,13 @@ a JWT, exchanges it at `POST /v1/oauth/token` for a short-lived opaque token (`o
 
 ```sh
 nouter-platform federation issuers list --json
-nouter-platform federation issuers create --name github-actions --provider github --issuer-url https://token.actions.githubusercontent.com
+nouter-platform federation issuers create --name github-actions --provider github \
+  --issuer-url https://token.actions.githubusercontent.com
 nouter-platform federation issuers archive <issuer-id>
 nouter-platform federation rules list --issuer <issuer-id>
-nouter-platform federation rules create --name acme-ci --issuer <issuer-id> --service-account <service-account-id> --subject-prefix 'repo:acme/platform:ref:refs/heads/main' --audience platform.nouter.ai --workspace <workspace-id> --scopes sessions:write,agents:read
+nouter-platform federation rules create --name acme-ci --issuer <issuer-id> \
+  --service-account <service-account-id> --subject-prefix 'repo:acme/platform:ref:refs/heads/main' \
+  --audience platform.nouter.ai --workspace <workspace-id> --scopes sessions:write,agents:read
 nouter-platform federation rules archive <rule-id>
 nouter-platform federation token --json
 ```
@@ -190,10 +242,11 @@ when the rule covers more than one workspace). The CLI exchanges the JWT, caches
 seconds and sends it as `Authorization: Bearer`; `federation token` always exchanges, even when
 `NOUTER_PLATFORM_API_KEY` is set.
 
-The precedence is `NOUTER_PLATFORM_API_KEY`, then federation, then the key stored by `login`; `auth status` shows which
-would win. The token is the smaller of the rule's lifetime and twice the JWT's remaining life, never under 60 seconds,
-capped by the issuer and by `FEDERATION_TOKEN_MAX_TTL_SECONDS`. A denial is always the same `401 authentication_error`
-with `Authentication failed`; the reason stays in the federation auth history, never in the response.
+The precedence is the one above: `NOUTER_PLATFORM_API_KEY`, then a named profile, then federation, then the active
+profile and `default`; `auth status` shows which would win. The token is the smaller of the rule's lifetime and twice
+the JWT's remaining life, never under 60 seconds, capped by the issuer and by `FEDERATION_TOKEN_MAX_TTL_SECONDS`. A
+denial is always the same `401 authentication_error` with `Authentication failed`; the reason stays in the federation
+auth history, never in the response.
 
 ## API routes
 

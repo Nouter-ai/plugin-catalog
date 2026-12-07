@@ -4,6 +4,14 @@ An eval is a suite of conversations with an agent, each with its graders. The `e
 creates an ephemeral benchmark, runs the Sessions, scores the cases and deletes the run and the benchmark at the
 end. The suite lives in the repo; a run spends model and sandbox.
 
+With a CLI session (`nps_`), and unless `--keep`, it reads `elevated_until` from
+`GET /v1/oma/cli/sessions` before creating anything: if it is not in the future it asks to confirm it's you (the
+step-up), and without a TTY it exits 77 and creates nothing. An Admin API key never elevates. `--keep` skips the
+preflight and the deletion. If the session cannot be read, it is treated as not elevated: that includes an `nps_`
+session from `NOUTER_PLATFORM_API_KEY` that does not match the profile's `sessionId`, which asks for the step-up and,
+without a TTY, exits 77. If the elevation expires during the run, the two deletes retry with the step-up; if they
+still fail, the warning names `nouter-platform eval cleanup --run <id> --benchmark <id> --yes`.
+
 ## The suite format
 
 ```text
@@ -125,6 +133,7 @@ producing the report, there is no document.
 | 1 | A case below the threshold or with an error, the suite did not load, the run failed, or the API failed. |
 | 2 | Partial run: `--max-cost-usd` stopped trials before they started; the report is still written. |
 | 64 | Invalid `eval` usage: unknown flag, out-of-range value, or an absolute directory or one with `..`. |
+| 77 | The CLI session is not elevated and there is no TTY: run `nouter-platform elevate` and try again. |
 | 130 | Interrupted with SIGINT (Ctrl-C) or SIGTERM. |
 
 A code 2 wins over 0 and 1, but it is partial, not a pass: the trials that started are still scored and can be below
@@ -185,6 +194,11 @@ bill: it is checked before each trial starts, trials already in flight finish, a
 or the sandbox. Without the flag there is no ceiling, and there is no confirmation prompt: review the printed plan,
 the budget cap and the ceiling, and pass the flag explicitly in CI. The run closes `completed` with `partial: true`
 and exits 2 with the partial results. The gate pays for a full suite per `apply` attempt, on top of the apply itself.
+
+The case `budget` (`budget` in `case.yaml` or `budget_per_case` in `suite.yaml`), in cents, is a per-case cap; it
+does not replace the run's total ceiling, and it does not make a server that ignores `--max-cost-usd` apply one. If
+the server does not confirm the ceiling, the CLI cancels the run, deletes the ephemeral resources and exits 1 with
+`RUN_START_FAILED`; the message names `--max-cost-usd`, the missing capability and `budget_per_case`.
 
 Cases are repo files and carry no secrets. The CLI does not interpolate `${VAR}` in the suite: a `${VAR}` in a
 case stays literal. The report carries no credentials or case content, and parse errors show path, line and

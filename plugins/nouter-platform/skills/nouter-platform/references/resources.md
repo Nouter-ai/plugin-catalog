@@ -197,7 +197,8 @@ nouter-platform memory-stores memory-versions redact memstore_123 memver_789 --y
 ```
 
 The content enters by `--content` or by `--content-file <path|->`, and it is measured in UTF-8 bytes against 102,400
-before the request; `--content ""` is a valid empty memory. On the way out, `--content` writes the bytes through a pipe
+before the request; `--content ""` is a valid empty memory. `--content` stays in the shell history and shows up in
+`ps`: for sensitive content, use `--content-file -`. On the way out, `--content` writes the bytes through a pipe
 and the sanitized text in a terminal, and it is mutually exclusive with `--json`. A repeated path is a 409
 `memory_path_conflict_error`, and a live head is a 409 `memory_version_live_head` when it is redacted.
 
@@ -246,9 +247,66 @@ The routes, with their scope:
 A store that is mounted on a session appears in `sessions resources list` with its `memory_store_id`. Mounting one is
 not a flag of `sessions resources add` yet: that command takes a workspace file with `--file-id`.
 
+## User profiles
+
+A user profile is one end customer of the workspace: the record the platform keeps for a person outside the
+organization. `create` is an upsert by `--external-id`, so the same customer is updated instead of duplicated; without
+`--external-id` every create makes a new profile.
+
+```sh
+nouter-platform user-profiles create --external-id cust_1 --name Ada --relationship resold --metadata team=eu
+nouter-platform user-profiles list --external-id cust_1 --enforcement-status unrestricted
+nouter-platform user-profiles get uprof_123
+nouter-platform user-profiles update uprof_123 --clear-relationship --remove-metadata team
+nouter-platform user-profiles delete uprof_123 --yes
+nouter-platform user-profiles create-enrollment-url uprof_123
+nouter-platform user-profiles action-urls create uprof_123
+```
+
+The resource does not pin the legacy beta: without `user-profiles-2026-08-18` the profile comes back with
+`external_user_details` and `enforcement_status` and without `trust_grants`. `get` prints both forms: the current one
+reads `external_user_details.reference_id` and shows `Enforcement status`, and the legacy one reads `external_id` and
+shows `Trust grant`.
+
+`delete` requests the deletion; it does not delete on the spot. The server archives the profile and enqueues an
+erasure, so the command prints the erasure request id and its status and says the erasure runs asynchronously. With
+that request open, `get`, `update` and `action-urls create` answer 404 `user_profile_not_found`.
+
+The two URLs are bearer credentials for one person: `create-enrollment-url` sends the person to the enrollment of
+Claude Platform on AWS, and `action-urls create` signs the `enroll_end_user` action. They go only to the terminal,
+never to a log, and only to the person the profile represents.
+
+| Flag | Where | Effect |
+| --- | --- | --- |
+| `--external-id <id>` | list, create, update | The opaque id of the customer; in create it is required with `--relationship external` |
+| `--name <name>` | create, update | The display name; it can't be empty |
+| `--access-type application\|passthrough` | create, update | The access type |
+| `--relationship external\|resold\|internal` | create, update | The relationship with the customer |
+| `--metadata <key=value>` | create, update | Sets one key with a non-empty value; repeat it |
+| `--remove-metadata <key>` | update | Deletes one key; this resource deletes with an empty value, not `null` |
+| `--clear-external-id`, `--clear-name`, `--clear-access-type`, `--clear-relationship` | update | Send `null` in that field |
+| `--include-archived` | list | Includes the archived profiles |
+| `--order asc\|desc`, `--order-by created_at\|name` | list | The order of the page |
+| `--enforcement-status <status>` | list | `unrestricted`, `pending`, `restricted` or `banned`; repeat it |
+| `--yes` | delete | Confirm the erasure request |
+| `--json` | all seven commands | Print the raw object or list |
+
+| Method | Path | Scope |
+| --- | --- | --- |
+| `GET` | `/v1/user_profiles` | `sessions:read` |
+| `POST` | `/v1/user_profiles` | `sessions:write` |
+| `GET` | `/v1/user_profiles/{userProfileId}` | `sessions:read` |
+| `POST` | `/v1/user_profiles/{userProfileId}` | `sessions:write` |
+| `DELETE` | `/v1/user_profiles/{userProfileId}` | `privacy:write` |
+| `POST` | `/v1/user_profiles/{userProfileId}/enrollment_url` | `sessions:write` |
+| `POST` | `/v1/user_profiles/{userProfileId}/action_urls` | `sessions:write` |
+
+`POST /v1/user_profiles/{userProfileId}/archive` exists in the contract but is outside this guide: the deletion is
+requested with `delete`, which archives and enqueues the erasure.
+
 ## API routes
 
-All of these are in `api/openapi.yaml`. Hard deletion of an environment exists in the API but is outside this guide.
+All of these are in `api/openapi.yaml`.
 
 | Method | Path | Scope |
 | --- | --- | --- |
@@ -263,6 +321,7 @@ All of these are in `api/openapi.yaml`. Hard deletion of an environment exists i
 | `GET` | `/v1/environments/{environmentId}` | `environments:read` |
 | `POST` | `/v1/environments/{environmentId}` | `environments:write` |
 | `POST` | `/v1/environments/{environmentId}/archive` | `environments:admin` |
+| `DELETE` | `/v1/environments/{environmentId}` | `environments:admin` |
 
 The vault routes, with their scope:
 
