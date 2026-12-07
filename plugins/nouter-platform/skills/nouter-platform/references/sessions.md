@@ -198,10 +198,38 @@ is nothing to stream and exits 0, without opening the stream.
 `sessions archive` asks for `--yes` and can't be undone. A CLI session asks to confirm it's you before archiving, and
 a `running` session gets a 409 `session_running`: wait until it goes idle. The command does not retry that 409.
 
+## Attach the terminal and delete
+
+`sessions connect` attaches the terminal to a session: it prints the full history, follows the live stream with
+`Last-Event-ID` and sends each line you type as a `user.message`. It needs an interactive terminal with
+`sessions:read` and `sessions:write`; in scripts, use `sessions stream` and `sessions send`. A line that starts with
+`:` is a command: `:allow <tool-use-id>` and `:deny <tool-use-id> [reason]` answer a tool call waiting for approval
+(`user.tool_confirmation`), `:interrupt` stops the agent (`user.interrupt`) and `:quit` or `:detach` detaches. A
+literal message that starts with `:` goes as `::texto`. When a `session.status_idle` reports
+`stop_reason.type: requires_action`, the view prints the pending `event_ids`. In `terminated`, `deleted` or archived
+the view is read-only and nothing is sent. Ctrl-C and Ctrl-D detach with exit 0 and `Detached.`; the session keeps
+running, and connecting again loads its full history.
+
+```sh
+nouter-platform sessions connect <session-id>
+nouter-platform sessions connect <session-id> --verbose
+```
+
+`sessions delete` removes one session for good with `DELETE /v1/sessions/{sessionId}`: its events, threads,
+resources, initial events and memory-store links go with it. It asks for `--yes`, needs `sessions:admin` and a CLI
+session asks to confirm it's you; a `running` session gets a 409 `session_running`. An archived session can be
+deleted, and a second delete gives 404. A network failure does not prove the delete did not happen: run
+`sessions list` first.
+
+```sh
+nouter-platform sessions delete <session-id> --yes
+```
+
 ## API routes
 
-All of these are in `api/openapi.yaml`. Archiving a session is the normal end of a conversation; hard deletion of a
-session or a resource is outside this guide.
+All of these are in `api/openapi.yaml`. Archiving a session is the normal end of a conversation; `sessions delete`
+removes a session for good, with its events, threads, resources, initial events and memory-store links, and
+`sessions resources delete` removes one resource.
 
 | Method | Path | Scope |
 | --- | --- | --- |
@@ -209,6 +237,7 @@ session or a resource is outside this guide.
 | `POST` | `/v1/sessions` | `sessions:write` |
 | `GET` | `/v1/sessions/{sessionId}` | `sessions:read` |
 | `POST` | `/v1/sessions/{sessionId}` | `sessions:write` |
+| `DELETE` | `/v1/sessions/{sessionId}` | `sessions:admin` |
 | `POST` | `/v1/sessions/{sessionId}/archive` | `sessions:write` |
 | `GET` | `/v1/sessions/{sessionId}/events` | `sessions:read` |
 | `POST` | `/v1/sessions/{sessionId}/events` | `sessions:write` |

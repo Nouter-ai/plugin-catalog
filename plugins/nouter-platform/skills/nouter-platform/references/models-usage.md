@@ -115,12 +115,17 @@ when it is off) and `effective_from`, which says where the value comes from: `ag
 The CLI reads the same response: `nouter-platform usage limits` reads the organization's effective limits and
 `nouter-platform usage limits --agent-id <agent-id>` reads an agent's; `--json` prints the whole object.
 
+`usage limits set` sets them the same way from the CLI: each level takes dollars with up to two decimals
+(`--org-month 200` sends `200000000` micros) and `--clear` sends `null`. With `--agent-id` it writes the three levels
+of that agent (`conversation`, `person_day`, `agent_day`). The session of an owner or an admin elevates first and then
+writes; an Admin API key with `settings:admin` writes without elevation.
 A level with `max_cost_micros: null` inherits: the agent from the organization, and the organization from the deployment
 default. A `"0"` turns that level off. An agent lists `conversation`, `person_day` and `agent_day`; the organization
-also lists `org_day` and `org_month`. `GET /v1/oma/usage_limits/consumption` shows the spend per level and subject
-for a day (`day`, `kind`, `agent_id` and `user_profile_id` filter it), with `spent_micros`, `limit_micros` and
-`resets_at`. Only
-subjects that spent something get a row; a level with a limit and no spend does not.
+also lists `org_day` and `org_month`, and the workspace caps `ws_day` and `ws_month` (the daily and monthly cap of the
+workspace, `--ws-day` and `--ws-month` in `usage limits set`). `GET /v1/oma/usage_limits/consumption` shows the spend
+per level and subject for a day (`day`, `kind`, `agent_id` and `user_profile_id` filter it), with `spent_micros`,
+`limit_micros` and `resets_at`. Only subjects that spent something get a row; a level with a limit and no spend does
+not.
 
 `GET /v1/oma/usage_limits/notices` lists the 80 % and 100 % notices already sent, newest first, with the level, the
 subject, the period, the threshold, the limit that was crossed and `sent_at` in RFC 3339. `kind`, `subject_id`,

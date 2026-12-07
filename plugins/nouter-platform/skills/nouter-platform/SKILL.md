@@ -14,9 +14,9 @@ calls to run work on the user's behalf. It is not the Anthropic API. If the requ
 
 - This is Nouter, not Anthropic. If the repo already talks to `@anthropic-ai/sdk` directly, or to
   `api.anthropic.com`, stop and ask: moving a client to Nouter is a decision, not a translation.
-- This guide documents `@nouter/platform-cli` `>=0.9.0 <0.10.0`, in lockstep with `@nouter/platform`. Before you use a
+- This guide documents `@nouter/platform-cli` `>=0.10.0 <0.11.0`, in lockstep with `@nouter/platform`. Before you use a
   command, run `nouter-platform --version`: if the version is outside that range, install the matching one
-  (`npm i -g @nouter/platform-cli@0.9.0`, or the same version as a devDependency of the repo) and check again. The
+  (`npm i -g @nouter/platform-cli@0.10.0`, or the same version as a devDependency of the repo) and check again. The
   paths and flags in this guide are the ones of that range.
 - The code calls Nouter through the SDK `@nouter/platform` (sessions, messages, usage) or the CLI `nouter-platform`
   (agents, environments, keys). Raw HTTP only when the user explicitly asks. `client.platform.request` is the raw
@@ -57,6 +57,10 @@ printf '%s' "$NOUTER_PLATFORM_API_KEY" | nouter-platform login --api-key
 `login --browser` is the other way in. `whoami` says who the key is, and `auth status` says which credential the CLI
 would use, without printing it.
 
+The CLI keeps one **profile** per credential, like `ant`: `login --profile work` stores it, `--profile work` (or
+`NOUTER_PLATFORM_PROFILE=work`) picks it for one run, and `profile list` shows which one is active. The CLI `profile` is
+not the `user-profiles` API resource of the console.
+
 ## The short tour
 
 1. Describe the environment and the agent as files, check the plan and apply it.
@@ -94,13 +98,22 @@ accepts.
 | `nouter-platform login --browser` | Log in through the console; a loopback server receives the code |
 | `nouter-platform login --paste` | Log in by pasting the `code#state` of a remote session |
 | `nouter-platform login --device` | Show a URL and a short code; approve them from any browser, and the CLI waits |
-| `nouter-platform logout` | Revoke the CLI session and remove the stored credential |
-| `nouter-platform logout --all` | Revoke every CLI session of this user |
+| `nouter-platform login --admin --api-key` | Store an Admin API key from stdin in the profile `admin`, which becomes active; only `--profile` changes it and `NOUTER_PLATFORM_PROFILE` does not; without `--api-key` the admin login fails with `ADMIN_SESSION_UNAVAILABLE` |
+| `nouter-platform logout` | Revoke the CLI session of the profile in effect and remove its credential |
+| `nouter-platform logout --profile work` | The same for the profile `work`, which keeps its non-secret config |
+| `nouter-platform logout --all` | Revoke the local session of every profile, remove all the credentials and delete every profile with its config; it does not touch other machines |
 | `nouter-platform whoami --json` | Show the organization, the service account when the credential is one, role, scopes and the session |
 | `nouter-platform auth sessions list` | List this user's CLI sessions |
 | `nouter-platform auth sessions revoke <session-id>` | Revoke one of the CLI sessions |
+| `nouter-platform auth sessions revoke --all --yes` | Revoke every CLI session of this user, other machines included; it needs `--yes` or a terminal, and it does not touch the local profiles |
 | `nouter-platform elevate` | Confirm it's you for two hours on this CLI session |
 | `nouter-platform auth status` | Show which credential the CLI would use, without printing it |
+| `nouter-platform auth print-credentials` | Show the profile, its source, base URL and workspace; never the secret |
+| `nouter-platform auth print-credentials --profile admin --access-token` | Print only the credential, without quotes or spaces, for `$(...)`; it is the only command that prints a secret |
+| `nouter-platform profile list` | List the CLI profiles with the active one marked, without credentials |
+| `nouter-platform profile get --profile work` | Show one profile and the paths of its config and credentials |
+| `nouter-platform profile set workspace_id wrkspc_123 --profile work` | Write `workspace_id`, `base_url` or `organization_id` in a profile, without touching its credential |
+| `nouter-platform profile activate work` | Make `work` the active profile for the next commands |
 | `nouter-platform version` | Show the CLI version and the version of the SDK it ships |
 | `nouter-platform agents list` | List the agents |
 | `nouter-platform agents get <agent-id>` | Show one agent |
@@ -111,6 +124,14 @@ accepts.
 | `nouter-platform environments archive <environment-id> --yes` | Archive one; needs `environments:admin` or an elevated session (`POST /v1/environments/{environmentId}/archive`) |
 | `nouter-platform environments create --name <name>` | Create one (`POST /v1/environments`, `environments:write`); `--config`, `--description`, `--metadata`, `--scope` and `--body` carry the body |
 | `nouter-platform environments update <environment-id>` | Update one and replace only what you pass (`POST /v1/environments/{environmentId}`, `environments:write`); `--clear-description`, `--clear-scope` and `--remove-metadata` clear a field |
+| `nouter-platform environments delete <environment-id> --yes` | Delete one and its record; it can't be undone and needs `environments:admin` or an elevated session (`DELETE /v1/environments/{environmentId}`) |
+| `nouter-platform user-profiles list [--include-archived]` | List the user profiles, auto-paginated (`GET /v1/user_profiles`, `sessions:read`); `--external-id`, `--order`, `--order-by` and `--enforcement-status` filter, and the archived ones are hidden by default |
+| `nouter-platform user-profiles get <user-profile-id>` | Show one profile with its metadata and enforcement status (`GET /v1/user_profiles/{userProfileId}`, `sessions:read`); after a delete it gives 404 |
+| `nouter-platform user-profiles create` | Register an end customer with flat flags (`POST /v1/user_profiles`, `sessions:write`); it is an upsert by `--external-id`, so an existing one is updated and the output says Saved |
+| `nouter-platform user-profiles update <user-profile-id>` | Update only what you pass (`POST /v1/user_profiles/{userProfileId}`, `sessions:write`); `--clear-external-id`, `--clear-name`, `--clear-access-type` and `--clear-relationship` send null, and `--remove-metadata` deletes a key |
+| `nouter-platform user-profiles delete <user-profile-id> --yes` | Request the deletion: it archives the profile and enqueues an asynchronous erasure (`DELETE /v1/user_profiles/{userProfileId}`); needs `privacy:write` or an elevated session |
+| `nouter-platform user-profiles create-enrollment-url <user-profile-id>` | Print a one-use enrollment URL and its expiration (`POST /v1/user_profiles/{userProfileId}/enrollment_url`, `sessions:write`) |
+| `nouter-platform user-profiles action-urls create <user-profile-id>` | Print a one-use action URL for `enroll_end_user` (`POST /v1/user_profiles/{userProfileId}/action_urls`, `sessions:write`) |
 | `nouter-platform vaults list [--include-archived]` | List the vaults, auto-paginated (`GET /v1/vaults`, `vaults:read`); the archived ones are hidden by default |
 | `nouter-platform vaults get <vault-id>` | Show one vault with its dates and status (`GET /v1/vaults/{vaultId}`, `vaults:read`) |
 | `nouter-platform vaults create --display-name <name>` | Create one; `--metadata` repeats key=value and `--ephemeral` marks the vault of a session (`POST /v1/vaults`, `vaults:write`) |
@@ -165,19 +186,26 @@ accepts.
 | `nouter-platform webhooks deliveries <webhook-id> --limit 20` | Read one page of the delivery attempts |
 | `nouter-platform webhooks regenerate-signing-secret <webhook-id> --yes` | Rotate the signing secret and print the new one once |
 | `nouter-platform apply -f ./acme --dry-run` | Plan the files and a skill directory; drop `--dry-run` to apply them |
+| `nouter-platform apply -f ./acme --require-eval ./evals --environment <environment-id>` | Run the suite before writing; `--environment` wins over the one of `suite.yaml` |
 | `nouter-platform skills list` | List the skills of the workspace, with the source and the latest version (`GET /v1/skills`, `skills:read`) |
 | `nouter-platform skills get <skill-id>` | Show one skill with its source, latest version and dates (`GET /v1/skills/{skillId}`, `skills:read`) |
+| `nouter-platform skills create <path>` | Upload a skill directory or a `.zip` and print its id and display name; `--display-name` sets the label; needs `skills:write` (`POST /v1/skills`) |
 | `nouter-platform skills versions list <skill-id>` | List every version, newest first, with its date, name and description (`GET /v1/skills/{skillId}/versions`, `skills:read`) |
 | `nouter-platform skills versions get <skill-id> <version>` | Show one version by its id or `latest`, resolved by the route (`GET /v1/skills/{skillId}/versions/{version}`, `skills:read`) |
+| `nouter-platform skills versions create <skill-id> <path>` | Upload a complete new version from a directory or a `.zip`; the `SKILL.md` name must match the skill's (`POST /v1/skills/{skillId}/versions`, `skills:write`) |
+| `nouter-platform skills versions download <skill-id> <version>` | Write the version's zip to `-o` or `./<name>.zip`, in 0600, never overwriting without `--force`; `--stdout` prints it (`GET /v1/skills/{skillId}/versions/{version}/content`, `skills:read`) |
 | `nouter-platform skills delete <skill-id> --yes` | Delete a skill and every version; an agent that references it loses it without error; needs `skills:admin`; a CLI session asks to confirm it's you (`DELETE /v1/skills/{skillId}`) |
 | `nouter-platform eval ./evals` | Run an eval suite against an agent and print the report |
+| `nouter-platform eval cleanup --run <run-id> [--benchmark <benchmark-id>] --yes` | Delete a leftover eval run and its benchmark: the run first, then the benchmark; a CLI session asks to confirm it's you (`DELETE /v1/oma/evals/runs/{runId}`, `DELETE /v1/oma/evals/benchmarks/{benchmarkId}`) |
 | `nouter-platform sessions list --agent <agent-id>` | List the agent sessions, filtered by status, person and date |
 | `nouter-platform sessions get <session-id>` | Show one session with its stats and its cost |
 | `nouter-platform sessions events <session-id>` | Print the trace of one session, one line per event |
 | `nouter-platform sessions create --agent <agent-id> --environment <environment-id>` | Create a session; it needs a workspace credential with `sessions:write` and the environment is required, with no default (`POST /v1/sessions`) |
 | `nouter-platform sessions send <session-id> <text>` | Send one `user.message`; the text comes from the positional, `-f` or stdin, one at a time (`POST /v1/sessions/{sessionId}/events`) |
 | `nouter-platform sessions stream <session-id>` | Follow a session: the last turn from the history, then the live stream, until idle, terminated or deleted (`GET /v1/sessions/{sessionId}/events/stream`) |
+| `nouter-platform sessions connect <session-id>` | Attach the terminal to a session: it prints the full history, follows the live stream and sends what you type as a `user.message`; `:allow`, `:deny` and `:interrupt` answer a tool call, `:quit` and Ctrl-C detach with `Detached.`, and in terminated or archived it is read-only (`GET /v1/sessions/{sessionId}/events`, `sessions:read` and `sessions:write`) |
 | `nouter-platform sessions archive <session-id> --yes` | Archive one; it can't be undone, a running session gets a 409, and a CLI session asks to confirm it's you (`POST /v1/sessions/{sessionId}/archive`) |
+| `nouter-platform sessions delete <session-id> --yes` | Delete one for good with its events, threads, resources and memory-store links; an archived session can be deleted, a second delete gives 404, a running one gets a 409, it needs `sessions:admin` and a CLI session asks to confirm it's you (`DELETE /v1/sessions/{sessionId}`) |
 | `nouter-platform sessions outputs list <session-id>` | List the files one session produced (`GET /v1/sessions/{sessionId}/outputs`) |
 | `nouter-platform sessions outputs get <session-id> <filename>` | Write one output to a file in 0600, never overwriting without `--force` (`GET /v1/sessions/{sessionId}/outputs/{filename}`) |
 | `nouter-platform sessions outputs get <session-id> <filename> --stdout` | Print the output to stdout: sanitized text in a terminal, byte-identical through a pipe |
@@ -213,6 +241,7 @@ accepts.
 | `nouter-platform messages count-tokens --model <model-id> --message <json>` | Count the tokens of a message without creating it, with the same key and `messages:write` (`POST /v1/messages/count_tokens`) |
 | `nouter-platform usage --days 7 --group-by day,model` | Read the usage and the cost, one page at a time |
 | `nouter-platform usage limits --agent-id <agent-id>` | Read the effective usage limits of the organization, or of an agent |
+| `nouter-platform usage limits set --org-month 200 --yes` | Set or clear the spend limits in dollars; the elevated session of an owner or an admin, or an Admin API key with `settings:admin` (`POST /v1/oma/usage_limits`) |
 | `nouter-platform usage rate-limits` | Read the deployment's request limits per minute and per day, and one entry per API key |
 | `nouter-platform keys list` | List the organization API keys, without the key value |
 | `nouter-platform keys create --name acme --preset backend` | Create a key and print it once |
@@ -235,7 +264,8 @@ nouter-platform memory-stores memory-versions redact memstore_123 memver_789 --y
 ```
 
 The content enters by `--content` or by `--content-file <path|->`, up to 102,400 UTF-8 bytes measured before the
-request; `-` reads stdin and a repeated path is a 409. On the way out, `--content` prints the bytes through a pipe and
+request; `-` reads stdin and a repeated path is a 409. `--content` stays in the shell history and shows up in `ps`:
+for sensitive content, use `--content-file -`. On the way out, `--content` prints the bytes through a pipe and
 the sanitized text in a terminal, and it cannot be combined with `--json`. Store archives and deletes, memory deletes
 and version redacts ask for `--yes` and cannot be undone; deleting a store makes it, its memories and its versions
 unreachable through the API (the server does not purge them).
@@ -291,6 +321,9 @@ A store mounted on a session appears in `sessions resources list` by its `memory
   `sessions archive`.
 - `sessions outputs get` writes at 0600 and does not overwrite without `--force`; in a terminal `--stdout` only prints
   text (a binary goes with `-o` or a redirect), and the filename is a name, not a path.
+- `eval` creates an ephemeral benchmark and run and deletes them at the end. With a CLI session it asks to confirm
+  it's you before creating, even in CI: without a TTY it exits 77 and creates nothing. `--keep` skips that and leaves
+  both, and `eval cleanup --run <id> [--benchmark <id>] --yes` deletes them later.
 - `sessions resources update` reads the GitHub token from stdin, never from `argv`; the prompt goes to `stderr` and the
   token is never printed.
 - `sessions resources delete` asks for `--yes`, needs `sessions:admin`, and a CLI session asks to confirm it's you.
@@ -300,7 +333,14 @@ A store mounted on a session appears in `sessions resources list` by its `memory
   there is none. A stop in that seed ends the command; without one it stays listening, so pass it a session that is
   waiting for an answer. The stop is `Idle (<reason>).` or `Session terminated.` on stderr, and Ctrl-C exits 130.
 - `sessions archive` asks for `--yes`, can't be undone, and a CLI session asks to confirm it's you; a `running`
-  session gives 409 `session_running`, so wait until it is idle.
+  session gives 409 `session_running`, so wait until it is idle. `sessions delete` gives the same 409 on a
+  `running` session.
+- `sessions connect` prints the whole history at open and stays read-only in `terminated`, `deleted` or archived.
+  Detaching (`:quit`, Ctrl-C, Ctrl-D) exits 0 with `Detached.` and the session keeps running; connecting again loads
+  its history from the start.
+- `sessions delete` is a hard delete that cascades to the events, threads, resources, initial events and memory-store
+  links. An archived session can be deleted and a second delete gives 404; a network failure does not prove that it
+  did not happen, so run `sessions list` before retrying.
 - `sessions threads stream` does not replay earlier events, unlike `sessions stream`: it only prints what happens
   from the moment it opens, so read `sessions threads events` for the history.
 - `sessions threads archive` leaves the thread in `terminated`; it is not a hard delete, and the session keeps its
@@ -332,6 +372,19 @@ A store mounted on a session appears in `sessions resources list` by its `memory
   a workspace key gets a 403 `organization_required`.
 - `environments archive` asks for `--yes`, can't be undone, and a CLI session asks to confirm it's you; the route needs
   `environments:admin`, which a `developer` does not have.
+- `environments delete` is a hard delete, unlike `environments archive`: it removes the environment and asks for
+  `--yes` and an elevated session. Prefer archiving unless the record itself has to go; the reference does not say
+  what happens to the sessions or the work of that environment.
+- `user-profiles create` is an upsert by `--external-id`: an existing `external_id` is updated, the server answers 200
+  in both cases and the output says `Saved`. A repeated `--external-id` does not create a second profile, and without
+  it every create makes a new one.
+- `user-profiles delete` does not delete on the spot: it archives the profile and enqueues an erasure, so the output
+  names the erasure request and says it runs asynchronously. Once requested, `get`, `update` and `action-urls create`
+  give 404 `user_profile_not_found`.
+- Without the legacy beta the profile comes back in the current form: `external_user_details` and `enforcement_status`
+  instead of `external_id` and `trust_grants`. `user-profiles get` still prints the legacy form if a server sends it.
+- `user-profiles create-enrollment-url` and `user-profiles action-urls create` print a bearer URL: it is a one-use
+  credential, give it only to the person the profile represents, and never put it in a log or an issue.
 - `environments create` and `environments update` are the imperative path for one environment; `apply` is the
   declarative path for a repository of documents, reconciled by name. Environment names are not unique in Nouter: two
   creates with the same name coexist, and `apply` updates the first match it finds.
@@ -360,6 +413,9 @@ A store mounted on a session appears in `sessions resources list` by its `memory
   Do not mix the two units, and do not convert one into the other.
 - A skill is published from its directory. A console `display_name` that differs from the frontmatter `name` makes
   `apply` create a second skill; see [skills](references/skills.md).
+- `skills create` takes a directory with `SKILL.md` at its root or a `.zip`, and `skills versions create` uploads a
+  complete version, not a delta; the `name` of the `SKILL.md` does not change between versions. Every upload must be
+  less than 25 MiB, and `skills versions download` writes the zip in 0600 and refuses to overwrite without `--force`.
 - `skills delete` deletes the skill and every version, can't be undone and asks for `--yes`. An agent that references
   it keeps the reference and its session runs without that skill, without an error; it needs `skills:admin` and a CLI
   session asks to confirm it's you.
@@ -372,13 +428,13 @@ A store mounted on a session appears in `sessions resources list` by its `memory
   UTF-8 bytes against 102,400 before the request, so the limit is not the character count.
 - `memory-stores memories get --content` is exclusive with `--json`; a `null` content (an empty memory or a redacted
   version) prints nothing and exits 0. `memory-stores memory-versions redact` is irreversible, asks for `--yes` and a
-  live head is a 409 `memory_version_live_head`; unlike the archive and delete routes, it does not ask for elevation.
+  live head is a 409 `memory_version_live_head`; it runs the elevation step-up when the server asks for it.
 - Deleting a memory store makes it, its memories and its versions unreachable through the API (the server does not
   purge them); archiving it does not remove anything. A store mounted on a session shows up in `sessions resources list`
   by its `memory_store_id`; `sessions resources add` only mounts files for now.
 
-The rest of the contract —dreams, tunnels, trigger events, user profiles, tenants, telemetry, billing,
-audit events, the creation and download of person data exports, IP allowlists, model cards and the admin settings— is
+The rest of the contract —dreams, tunnels, trigger events, tenants, telemetry, billing, audit events, the creation
+and download of person data exports, IP allowlists, model cards and the admin settings— is
 outside this guide. The
 test classifies those families by prefix: each `FUERA` entry covers its path and everything under it, unless it fixes
 methods, which covers only those; a new route outside them fails the test until it is documented. What is not in
