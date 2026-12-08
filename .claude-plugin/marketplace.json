@@ -413,7 +413,7 @@
       "name": "nouter-platform",
       "source": "./plugins/nouter-platform",
       "description": "Build on the Nouter platform API with the @nouter/platform SDK and the nouter-platform CLI: keys, agents, environments, sessions, messages, models, usage and errors.",
-      "version": "0.10.1",
+      "version": "0.10.2",
       "license": "Apache-2.0",
       "keywords": [
         "nouter",
@@ -436,7 +436,7 @@
         "flag": "nouter-platform-skill",
         "source": {
           "repo": "Nouter-ai/platform",
-          "commit": "14c768dd647b634f321c64af08fdb3cfabbeab7c"
+          "commit": "69ae3cc79844d3edfb59a207873b0408b7ce4521"
         }
       }
     }
