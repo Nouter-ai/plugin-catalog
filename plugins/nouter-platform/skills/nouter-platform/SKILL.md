@@ -291,7 +291,7 @@ A store mounted on a session appears in `sessions resources list` by its `memory
 | get the first key, rotate it, or use service accounts and federation | [auth](references/auth.md) |
 | write an agent or an environment as a file and apply it | [resources](references/resources.md) |
 | keep a memory store with its memories and versions, and read them | [resources](references/resources.md#memory-stores) |
-| publish a skill from its directory, with its versions and its limits | [skills](references/skills.md) |
+| publish a skill from its directory, with its versions and its limits, and use it from an agent | [skills](references/skills.md) |
 | run an eval suite before applying an agent | [evals](references/evals.md) |
 | take an agent declared on a site to a tested session with per-session credentials | [end to end](references/end-to-end.md) |
 | open a session, send an event and read the stream | [sessions](references/sessions.md) |

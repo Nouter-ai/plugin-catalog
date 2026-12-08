@@ -35,9 +35,11 @@ nouter-platform apply -f ./skills/summarize-reports --dry-run
 nouter-platform apply -f ./skills/summarize-reports
 ```
 
-A skill directory and a document can go in the same `-f`: a directory with `SKILL.md` at its root is a skill, and a
-directory without it keeps the agent and environment path. The same skill name twice in one run is a usage error
-before any request.
+Each `-f` names one path: a directory with `SKILL.md` at its root is one skill, and a directory without it
+contributes its first-level `.yaml`, `.yml` and `.json` documents. Several `-f` in the same invocation can mix both:
+`-f out -f out/skills/a -f out/skills/b` reads the documents of `out` and the two skills. A directory without
+`SKILL.md` is not walked: only its first-level documents are read. The same skill name twice in one run is a usage
+error before any request.
 
 Before writing, `apply` lists the `custom` skills of the organization, all pages, and compares each `display_name`
 with the `name` of the frontmatter:
@@ -119,6 +121,120 @@ nouter-platform skills versions download <skill-id> latest -o summarize-reports.
 
 `download` is the name of the reference CLI for the route's `content`, and the archive it writes is a package that
 `skills create` and `skills versions create` accept again.
+
+## Use a skill from an agent
+
+An agent names a skill in its `skills` list. The list is the reference API's: `type` is `custom` or `anthropic`,
+`skill_id` is the `skill_*` returned when a custom skill was created (or the alias of a built-in), and `version` is
+optional and defaults to `latest`.
+
+```yaml
+kind: agent
+name: reviewer
+model: <model-id>
+skills:
+  - type: custom
+    skill_id: skill_01J9F3K2M8
+    version: latest
+  - type: anthropic
+    skill_id: xlsx
+mcp_servers:
+  - type: url
+    name: docs
+    url: <the MCP server URL>
+    tools:               # an extension of Nouter: the class of each tool
+      - name: search
+        class: read
+tools:
+  - type: mcp_toolset
+    mcp_server_name: docs
+_oma:                    # an extension of Nouter
+  policy:
+    tools:
+      allow: [skill, mcp__docs__search]
+metadata:                # an extension of Nouter
+  skill_mount: tool_result
+```
+
+`_oma.policy.tools.allow` is an extension of Nouter: the reference API does not have a policy or a tool `skill`, so
+it uses the skills automatically when they are relevant. It is a top-level field of the document and never a key
+under `metadata`, which is string to string: `metadata._oma` is not a form the API accepts. Without `allow`, every
+tool that `deny` does not name passes. `metadata.skill_mount` is another extension of Nouter: the reference API does
+not have it either, and it is the plain string `metadata.skill_mount`, not `metadata._oma.skill_mount`. `skill` is a
+read tool; in the `tool` and `tool_result` modes, the agent only reaches the skills when the policy offers it.
+
+Each server in `mcp_servers` needs its `mcp_toolset` in `tools`; without it, the create gives 400. The name in
+`allow` is the runtime's full name, `mcp__<server>__<tool>`, with the server's `name` as written in `mcp_servers`:
+there are no wildcards, and each tool goes in its own entry. An external-facing agent (`end_user`) only lets through
+tools of class `read` or `draft`, and an MCP tool without a declared class counts as `write`, so it stays blocked even
+when `allow` names it: declare its class in `mcp_servers[].tools[]`.
+
+The same body with the SDK, with the `client` of [From the SDK](#from-the-sdk):
+
+```ts
+import type { PlatformAgentCreateParams } from "@nouter/platform";
+
+const body: PlatformAgentCreateParams = {
+  name: "reviewer",
+  model: "<model-id>",
+  skills: [
+    { type: "custom", skill_id: "skill_01J9F3K2M8", version: "latest" },
+    { type: "anthropic", skill_id: "xlsx" },
+  ],
+  mcp_servers: [
+    { type: "url", name: "docs", url: "<the MCP server URL>", tools: [{ name: "search", class: "read" }] },
+  ],
+  tools: [{ type: "mcp_toolset", mcp_server_name: "docs" }],
+  metadata: { skill_mount: "tool_result" },
+  _oma: { policy: { tools: { allow: ["skill", "mcp__docs__search"] } } },
+};
+const agent = await client.beta.agents.create(body, beta);
+```
+
+`beta` is the beta header object of [resources](resources.md#read-them-from-the-sdk). `_oma` is part of the SDK's
+type; the body is annotated so the entries of `skills` keep their literal `type`.
+
+### Publish and apply
+
+The first time, the custom skill has to exist before the agent that names it: publish it from its directory and read
+the `skill_*` id it returns. Today the agent has to name that id, and `apply` writes the agents before the skills,
+so one invocation cannot create both; the #191 resolves the skill by path and changes the order. A custom `skill_id`
+that does not exist is not validated on the create or the update of the agent: a session with a sandbox fails the
+turn with `Managed Skill <id> was not found`, and a session without a sandbox omits the skill without an error.
+
+```sh
+nouter-platform apply -f ./skills/summarize-reports
+nouter-platform apply -f ./skills/summarize-reports -f ./agents/reviewer.yaml --dry-run
+nouter-platform apply -f ./skills/summarize-reports -f ./agents/reviewer.yaml
+```
+
+Each `-f` names one path: see [the directory](#the-directory) for what a skill directory is.
+
+### The five mount modes
+
+`metadata.skill_mount` chooses how the skill reaches the model:
+
+- `progressive` (default): the skill is a directory in the sandbox and the system lists its name and description;
+  the body is read when the turn needs it.
+- `budgeted`: like `progressive`, but the list spends at most a share of the context (the runtime's default is 0.02)
+  and the rest goes to `tool_search`.
+- `tool`: the system lists the ids and the tool `skill` returns the `SKILL.md`.
+- `tool_result`: like `tool`, and the body travels as the tool result; it is the mode of an `end_user` session
+  without a sandbox.
+- `inline`: the whole `SKILL.md` goes to the system; it is the only opt-out of the `tool_result` of an `end_user`.
+
+`progressive` is the default, and an unknown value is treated as `progressive`. An `end_user` session without a
+sandbox uses `tool_result` for every mode except `inline`, declared or not; the mount happens only if the policy
+allows the `skill` tool. Without that permission, the session loads the skills inline without an error, and `apply`
+warns about it.
+
+An `anthropic` skill executes code: in a session without a sandbox it fails with `anthropic_skill_not_supported`.
+
+`apply` warns, by `stderr` and with exit 0, when a custom skill will load inline because
+`_oma.policy.tools.allow` does not include `skill` (or `deny` names it), and when `metadata.skill_mount` is outside
+the five values. The warning exists since 0.10.1 and only reads the document you apply: on an update, `_oma` and
+`metadata` merge, so a document that omits `_oma` keeps the stored policy, which may close `skill`, and the warning
+does not show.
 
 ## API routes
 
