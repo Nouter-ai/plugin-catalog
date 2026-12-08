@@ -14,9 +14,9 @@ calls to run work on the user's behalf. It is not the Anthropic API. If the requ
 
 - This is Nouter, not Anthropic. If the repo already talks to `@anthropic-ai/sdk` directly, or to
   `api.anthropic.com`, stop and ask: moving a client to Nouter is a decision, not a translation.
-- This guide documents `@nouter/platform-cli` `>=0.10.0 <0.11.0`, in lockstep with `@nouter/platform`. Before you use a
+- This guide documents `@nouter/platform-cli` `>=0.11.0 <0.12.0`, in lockstep with `@nouter/platform`. Before you use a
   command, run `nouter-platform --version`: if the version is outside that range, install the matching one
-  (`npm i -g @nouter/platform-cli@0.10.0`, or the same version as a devDependency of the repo) and check again. The
+  (`npm i -g @nouter/platform-cli@0.11.0`, or the same version as a devDependency of the repo) and check again. The
   paths and flags in this guide are the ones of that range.
 - The code calls Nouter through the SDK `@nouter/platform` (sessions, messages, usage) or the CLI `nouter-platform`
   (agents, environments, keys). Raw HTTP only when the user explicitly asks. `client.platform.request` is the raw
@@ -107,12 +107,12 @@ accepts.
 | `nouter-platform auth sessions revoke <session-id>` | Revoke one of the CLI sessions |
 | `nouter-platform auth sessions revoke --all --yes` | Revoke every CLI session of this user, other machines included; it needs `--yes` or a terminal, and it does not touch the local profiles |
 | `nouter-platform elevate` | Confirm it's you for two hours on this CLI session |
-| `nouter-platform auth status` | Show which credential the CLI would use, without printing it |
+| `nouter-platform auth status` | Show which credential the CLI would use, without printing it; with `--json` it always exits 0 and adds `base_url_source`, `installation_mismatch` and `layout` |
 | `nouter-platform auth print-credentials` | Show the profile, its source, base URL and workspace; never the secret |
 | `nouter-platform auth print-credentials --profile admin --access-token` | Print only the credential, without quotes or spaces, for `$(...)`; it is the only command that prints a secret |
 | `nouter-platform profile list` | List the CLI profiles with the active one marked, without credentials |
-| `nouter-platform profile get --profile work` | Show one profile and the paths of its config and credentials |
-| `nouter-platform profile set workspace_id wrkspc_123 --profile work` | Write `workspace_id`, `base_url` or `organization_id` in a profile, without touching its credential |
+| `nouter-platform profile get --profile work` | Show one profile, its real config and credential paths, its `Layout:` and its `Credential kind:` |
+| `nouter-platform profile set workspace_id wrkspc_123 --profile work` | Write `workspace_id`, `base_url` or `organization_id` in a profile, creating it if it does not exist, without touching its credential |
 | `nouter-platform profile activate work` | Make `work` the active profile for the next commands |
 | `nouter-platform version` | Show the CLI version and the version of the SDK it ships |
 | `nouter-platform agents list` | List the agents |
@@ -127,7 +127,7 @@ accepts.
 | `nouter-platform environments delete <environment-id> --yes` | Delete one and its record; it can't be undone and needs `environments:admin` or an elevated session (`DELETE /v1/environments/{environmentId}`) |
 | `nouter-platform user-profiles list [--include-archived]` | List the user profiles, auto-paginated (`GET /v1/user_profiles`, `sessions:read`); `--external-id`, `--order`, `--order-by` and `--enforcement-status` filter, and the archived ones are hidden by default |
 | `nouter-platform user-profiles get <user-profile-id>` | Show one profile with its metadata and enforcement status (`GET /v1/user_profiles/{userProfileId}`, `sessions:read`); after a delete it gives 404 |
-| `nouter-platform user-profiles create` | Register an end customer with flat flags (`POST /v1/user_profiles`, `sessions:write`); it is an upsert by `--external-id`, so an existing one is updated and the output says Saved |
+| `nouter-platform user-profiles create` | Register an end customer with flat flags (`POST /v1/user_profiles`, `sessions:write`); it is get-or-create by `--external-id`: an existing one comes back unchanged and a `--name` that differs warns on stderr |
 | `nouter-platform user-profiles update <user-profile-id>` | Update only what you pass (`POST /v1/user_profiles/{userProfileId}`, `sessions:write`); `--clear-external-id`, `--clear-name`, `--clear-access-type` and `--clear-relationship` send null, and `--remove-metadata` deletes a key |
 | `nouter-platform user-profiles delete <user-profile-id> --yes` | Request the deletion: it archives the profile and enqueues an asynchronous erasure (`DELETE /v1/user_profiles/{userProfileId}`); needs `privacy:write` or an elevated session |
 | `nouter-platform user-profiles create-enrollment-url <user-profile-id>` | Not available on Nouter: the call (`POST /v1/user_profiles/{userProfileId}/enrollment_url`, `sessions:write`) answers 404 `user_profile_enrollment_unavailable`; an unknown profile gives 404 `user_profile_not_found` |
@@ -196,7 +196,7 @@ accepts.
 | `nouter-platform skills versions download <skill-id> <version>` | Write the version's zip to `-o` or `./<name>.zip`, in 0600, never overwriting without `--force`; `--stdout` prints it (`GET /v1/skills/{skillId}/versions/{version}/content`, `skills:read`) |
 | `nouter-platform skills delete <skill-id> --yes` | Delete a skill and every version; an agent that references it loses it without error; needs `skills:admin`; a CLI session asks to confirm it's you (`DELETE /v1/skills/{skillId}`) |
 | `nouter-platform eval ./evals` | Run an eval suite against an agent and print the report |
-| `nouter-platform eval cleanup --run <run-id> [--benchmark <benchmark-id>] --yes` | Delete a leftover eval run and its benchmark: the run first, then the benchmark; a CLI session asks to confirm it's you (`DELETE /v1/oma/evals/runs/{runId}`, `DELETE /v1/oma/evals/benchmarks/{benchmarkId}`) |
+| `nouter-platform eval cleanup --run <run-id> [--benchmark <benchmark-id>] --yes` | Delete a leftover eval run and its benchmark: the run first, then the benchmark; a CLI session asks to confirm it's you |
 | `nouter-platform sessions list --agent <agent-id>` | List the agent sessions, filtered by status, person and date |
 | `nouter-platform sessions get <session-id>` | Show one session with its stats and its cost |
 | `nouter-platform sessions events <session-id>` | Print the trace of one session, one line per event |
@@ -375,16 +375,19 @@ A store mounted on a session appears in `sessions resources list` by its `memory
 - `environments delete` is a hard delete, unlike `environments archive`: it removes the environment and asks for
   `--yes` and an elevated session. Prefer archiving unless the record itself has to go; the reference does not say
   what happens to the sessions or the work of that environment.
-- `user-profiles create` is an upsert by `--external-id`: an existing `external_id` is updated, the server answers 200
-  in both cases and the output says `Saved`. A repeated `--external-id` does not create a second profile, and without
-  it every create makes a new one.
+- `user-profiles create` is get-or-create by `--external-id`: an existing `external_id` comes back unchanged, the server
+  answers 200 in both cases and the output says `Saved`. It does not update the name: if the returned name differs from
+  `--name`, a warning on stderr points to `user-profiles update`. A repeated `--external-id` does not create a second
+  profile, and without it every create makes a new one.
 - `user-profiles delete` does not delete on the spot: it archives the profile and enqueues an erasure, so the output
   names the erasure request and says it runs asynchronously. Once requested, `get`, `update` and `action-urls create`
   give 404 `user_profile_not_found`.
 - Without the legacy beta the profile comes back in the current form: `external_user_details` and `enforcement_status`
   instead of `external_id` and `trust_grants`. `user-profiles get` still prints the legacy form if a server sends it.
 - `user-profiles create-enrollment-url` and `user-profiles action-urls create` print a bearer URL: it is a one-use
-  credential, give it only to the person the profile represents, and never put it in a log or an issue.
+  credential, give it only to the person the profile represents, and never put it in a log or an issue. A 404
+  `user_profile_enrollment_unavailable` means enrollment is not enabled on the platform; a missing profile is also a
+  404, and the message says which one it is.
 - `environments create` and `environments update` are the imperative path for one environment; `apply` is the
   declarative path for a repository of documents, reconciled by name. Environment names are not unique in Nouter: two
   creates with the same name coexist, and `apply` updates the first match it finds.

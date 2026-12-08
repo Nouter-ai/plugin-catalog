@@ -58,6 +58,8 @@ nouter-platform environments list --json
 nouter-platform environments get <environment-id>
 ```
 
+`agents get` prints `Archived:` with the archive date, or `-` while the agent is active.
+
 `--dry-run` shows what would change, including the servers the file removes. A directory applies every `.yaml`, `.yml`
 and `.json` in name order; repeating `-f` applies each path in the order given, and a directory with none of those
 extensions is an error. Environments are applied before agents. Every document and variable is validated before the
@@ -257,8 +259,9 @@ not a flag of `sessions resources add` yet: that command takes a workspace file 
 ## User profiles
 
 A user profile is one end customer of the workspace: the record the platform keeps for a person outside the
-organization. `create` is an upsert by `--external-id`, so the same customer is updated instead of duplicated; without
-`--external-id` every create makes a new profile.
+organization. `create` is get-or-create by `--external-id`: an existing customer comes back unchanged instead of
+duplicated, and when its name differs from `--name` a warning on stderr points to `user-profiles update`; without
+`--external-id` every create makes a new profile. `list` and `get` print `-` for a null `name`.
 
 ```sh
 nouter-platform user-profiles create --external-id cust_1 --name Ada --relationship resold --metadata team=eu
@@ -281,7 +284,9 @@ that request open, `get`, `update` and `action-urls create` answer 404 `user_pro
 
 The two URLs are bearer credentials for one person: `create-enrollment-url` sends the person to the enrollment of
 Claude Platform on AWS, and `action-urls create` signs the `enroll_end_user` action. They go only to the terminal,
-never to a log, and only to the person the profile represents.
+never to a log, and only to the person the profile represents. A 404 `user_profile_enrollment_unavailable` means
+enrollment is not enabled on the platform; a profile that does not exist is also a 404, and the message says which one
+it is.
 
 | Flag | Where | Effect |
 | --- | --- | --- |

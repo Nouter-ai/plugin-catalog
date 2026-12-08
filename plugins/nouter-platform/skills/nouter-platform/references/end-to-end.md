@@ -75,9 +75,10 @@ The first run prints `created`; the second, with no changes, prints `unchanged`.
 
 ## 2. The person as a user profile
 
-`POST /v1/user_profiles` (beta `user-profiles-2026-08-18`) is an upsert by `external_id`: 201 on create, 200 with the
-same profile when it already exists, never 409. `external_id` is opaque, unique per organization, up to 255 characters,
-with no `@` or spaces. The response carries the `uprof_` id that the backend sends as `user_profile_id`.
+`POST /v1/user_profiles` (beta `user-profiles-2026-08-18`) gets or creates by `external_id`: 201 on create, 200 with
+the same profile when it already exists, never 409, and it does not update the existing profile. `external_id` is
+opaque, unique per organization, up to 255 characters, with no `@` or spaces. The response carries the `uprof_` id that
+the backend sends as `user_profile_id`.
 
 ```json
 { "external_id": "site-user-8842", "relationship": "external" }

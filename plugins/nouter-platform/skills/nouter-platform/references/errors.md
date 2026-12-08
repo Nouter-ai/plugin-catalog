@@ -52,6 +52,7 @@ which reads both envelopes into one shape:
 | `status` | `number` | the HTTP status; `0` when there was no response |
 | `type` | `string` | `permission_error`, `rate_limit_error`, … |
 | `errorCode` | `string \| null` | `details.error_code`, `error_code`, or `null` |
+| `details` | `Record<string, unknown> \| null` | the envelope's `details`, or `{ scope }` in the text envelope |
 | `retryable` | `boolean` | whether the call can be retried |
 | `requestId` | `string \| null` | the `request_id` for support, or `null` |
 | `retryAfterSeconds` | `number \| null` | the seconds of `Retry-After` on a `429` or `503`, or `null` |
@@ -96,14 +97,20 @@ policy, which honors `Retry-After`. A `429` is `rate_limit_error` and carries `R
 
 ## The CLI
 
-The CLI exits `0` on success and `1` on any error. For an API failure it prints the status, the type and the
-`request_id` —`the server answered 403 (permission_error), request req_…`— never the body and never the key. It masks
-the key in `argv` before anything else. A `403` by scope is a `permission_error`; in the `text` family it says which
-scope is missing with `error_code: "scope_insufficient"`, and an admin-only write says `admin_required`.
+The CLI exits `0` on success and `1` on an error; a session limit or an elevation the server asks for exits 77. For an
+API failure it prints the status, the type, the code and the `request_id`, and for a `4xx` the server's `message`:
+`the server answered 400 (invalid_request_error): SKILL.md name must use lowercase letters, digits, and hyphens,
+request req_…`. The message is sanitized to one line, redacted (`Bearer` tokens and the `oma_`, `nps_`, `npo_` and
+`np_live_`/`np_test_`/`np_dev_` patterns become `[redacted]`) and truncated to 500 characters, so a server that repeats
+a credential does not leak it; a `5xx` carries no message. A `403` by scope shows `missing scope <scope>` when the
+server names it. With `--json` the error envelope adds `type`, `scope` and `request_id` next to `code` and `message`.
+The CLI masks the key in `argv` before anything else. A `403` by scope is a `permission_error`; in the `text` family
+it says which scope is missing with `error_code: "scope_insufficient"`, and an admin-only write says `admin_required`.
 
 ## Pitfalls
 
 - Keep the `request_id`; it is the only thing support needs, and it is in the body and in the `request-id` header.
 - A `POST` of `client.platform` is not retried; run it again only when you know it is safe.
 - `PlatformApiError` is not what `client.anthropic` or `client.beta` throw; those are the official `APIError`.
-- The CLI prints the status, the type and the `request_id`, never the body and never the key.
+- The CLI prints the status, the type, the code, the missing `scope`, the `request_id` and, for a `4xx`, the sanitized
+  message; the key is redacted before printing and the body is never shown.

@@ -145,10 +145,8 @@ not finish within `--wait-timeout` also exits 1. If the process is interrupted i
 `interrupted; run <id> keeps running on the platform` on stderr and exits 130; the run is not
 cancelled, and it can be cancelled through the API.
 
-The CLI uses `POST /v1/oma/evals/benchmarks` to create the ephemeral benchmark, `POST /v1/oma/evals/runs` to start
-the run, `GET /v1/oma/evals/runs/{runId}` to wait for it and `DELETE /v1/oma/evals/runs/{runId}` and
-`DELETE /v1/oma/evals/benchmarks/{benchmarkId}` to delete the run and the benchmark at the end. It does not write
-`results/` or a `report.html`: the report is stdout and CI archives it with a redirection.
+The CLI creates an ephemeral benchmark and run and deletes them at the end. It does not write `results/` or a
+`report.html`: the report is stdout and CI archives it with a redirection.
 
 ## The `apply` gate
 

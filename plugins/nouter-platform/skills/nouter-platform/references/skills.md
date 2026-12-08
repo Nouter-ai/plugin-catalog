@@ -24,6 +24,11 @@ description: Summarizes the weekly reports of a workspace.
 Read the reports and return one paragraph per workspace.
 ```
 
+The CLI validates the same rules before the credential and before any request, with the server's texts: the name
+(lowercase letters, digits and hyphens only, up to 64 characters, without `anthropic` or `claude`), the description
+(not empty, up to 1024 characters, without XML tags) and valid UTF-8 frontmatter. A package the server would reject is
+rejected locally, so `skills create`, `skills versions create` and `apply --dry-run` fail before the first request.
+
 The directory you pass is the root of the package: each file goes with its relative POSIX path, without a top-level
 folder. A new version is a complete snapshot, not a delta, so a file you omit in the next upload is not carried
 over.
@@ -120,7 +125,15 @@ nouter-platform skills versions download <skill-id> latest -o summarize-reports.
 ```
 
 `download` is the name of the reference CLI for the route's `content`, and the archive it writes is a package that
-`skills create` and `skills versions create` accept again.
+`skills create` and `skills versions create` accept again. `skills versions create` reads `versions/latest` before the
+upload and stops locally when its `name` differs from the local `SKILL.md`; a skill without versions skips the
+comparison and lets the upload decide. `skills versions download` refuses an `-o` destination that is a symlink before
+the request, and the check looks at the destination itself, not the parent directories.
+
+`skills delete --yes` lists the agents that use the skill, with `agents list`, before deleting: one line per agent on
+stderr, because a deleted skill leaves them without it and without an error. The walk is one request per page, and
+archived agents are not checked because `agents list` leaves them out. Without `--yes` the same list comes before the
+usage error, and no `DELETE` is sent. `--json` keeps the deleted object on stdout.
 
 ## Use a skill from an agent
 
