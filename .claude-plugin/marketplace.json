@@ -436,7 +436,7 @@
         "flag": "nouter-platform-skill",
         "source": {
           "repo": "Nouter-ai/platform",
-          "commit": "366b9c6324747d8d1ebb0999542f317f4a9a9a6c"
+          "commit": "14c768dd647b634f321c64af08fdb3cfabbeab7c"
         }
       }
     }
