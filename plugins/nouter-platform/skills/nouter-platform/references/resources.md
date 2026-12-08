@@ -116,6 +116,13 @@ under `_oma`; `_oma.retention.session_days` is the retention of the agent's sess
 `_oma.retention` is administration: applying an agent with it needs `agents:admin`, which only an `admin` or `owner`
 login has. A `ci` key or a `developer` cannot write it, so that manifest is applied by a person with that session.
 
+## Use a skill from an agent
+
+An agent's `skills` list carries `{type, skill_id, version}`. The permission of the tool `skill` goes in
+`_oma.policy.tools.allow`, at the top level of the document and never under `metadata` (which is string to string),
+and the mount mode goes in `metadata.skill_mount`; both are extensions of Nouter. Use one `-f` per skill folder. See
+[skills](skills.md#use-a-skill-from-an-agent) for the full section.
+
 ## Read them from the SDK
 
 The CLI lists and shows; the SDK reads the full definition. The official Managed Agents tree is under `client.beta`,
