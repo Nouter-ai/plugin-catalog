@@ -45,7 +45,10 @@ A profile has two files and one marker, like `ant`: `configs/<profile>.json` hol
 `workspaceId`, `organizationId`, `credentialKind`), `credentials/<profile>.json` holds the credential in 0600 under a
 0700 directory, and `active_config` is a one-line file with the active profile. They live in
 `~/.config/nouter-platform` or under `$XDG_CONFIG_HOME`. A `config.json` of an older CLI is read as the profile
-`default` until the first write of `default`, which migrates it; a session stored before profiles keeps working.
+`default`; the first write of `default` copies it to `configs/default.json` and `credentials/default.json` and keeps the
+old file until `logout` of `default` removes it, warning when it was readable by others. A migration that finds the old
+file without 0600 exits 77 `STORAGE_INSECURE` without writing, also with `NOUTER_PLATFORM_BASE_URL`; a session stored
+before profiles keeps working.
 
 ```sh
 npm i -g @nouter/platform-cli
@@ -81,8 +84,11 @@ then `default`; an empty variable counts as unset. `NOUTER_PLATFORM_API_KEY` bea
 unset it when you switch profiles.
 
 `auth status` says which credential the CLI would use (`API key (NOUTER_PLATFORM_API_KEY)`, `federation (rule …)`,
-`login token` or `none`) without exchanging anything and without printing it; with `--json` it adds the config
-directory, the two files of the profile and the stored workspace. `auth print-credentials` shows the same card of the
+`login token` or `none`) without exchanging anything and without printing it. With `--json` it adds the credential
+source, the config directory, the two real file paths, the base URL and its source (`base_url_source`), the stored
+workspace, `installation_mismatch` and the `layout` (`legacy` or `profiles`); it always exits 0. In text it exits 1
+without a credential and 77 when the stored credential belongs to another installation. `auth print-credentials` shows
+the same card of the
 profile, and with `--access-token` prints only the credential, without quotes or spaces, for `$(...)`; it is the only
 command that prints a secret. It reads the stored profile only: it does not consider `NOUTER_PLATFORM_API_KEY` or the
 federation, and with an `nps_` session it checks `/me` even without `--access-token`. A `nps_` session has no refresh:
@@ -94,7 +100,9 @@ names), with `credentialKind: "admin_key"`, and makes it active. Only `--profile
 surprise. `login --admin` without `--api-key` is not available yet: the API does not issue an organization session, so
 it fails at login with `ADMIN_SESSION_UNAVAILABLE` and exit 1 instead of storing a workspace session that gets a `403`
 on the first command. Until the API mints that session, the ways in are the Admin API key by stdin or the console; a
-CLI session or a workspace key that reaches an organization-only route gets the `403 organization_required`.
+CLI session or a workspace key that reaches an organization-only route gets the `403 organization_required`, and
+`workspaces rate-limits` (read and `set`) names the way out: `nouter-platform login --admin --api-key`, or an
+organization API key.
 
 `whoami` shows the organization, the service account when the credential is one, role and scopes, and with `--json` the
 installation and the session limits (expiry at seven days, the 24-hour idle cutoff and `elevated_until`). `logout`
@@ -109,7 +117,10 @@ renews the two-hour step-up that the destructive verbs ask for. `elevate` opens 
 the code back in their own terminal.
 
 `profile list`, `profile get`, `profile set` and `profile activate` are local: they read or write the two files and
-`active_config` without a request. The CLI `profile` is not the `user-profiles` API resource of the console.
+`active_config` without a request. `profile get` shows the real config and credential paths, its `Layout:` (`legacy`
+or `profiles`) and its `Credential kind:`, and explains a missing organization or credential kind. `profile set`
+creates the named profile when it does not exist and says `(created)`. The CLI `profile` is not the `user-profiles` API
+resource of the console.
 
 `login --device` falls back to `--paste` only on an interactive terminal and without `--json`; with `--json` or no TTY
 it fails with exit 75 and `LOGIN_START_FAILED` and says to run `login --paste`.
@@ -123,8 +134,9 @@ The CLI refuses to send a stored key whose URL differs from `NOUTER_PLATFORM_BAS
 URL. A key from the variable is accepted with any URL. A CLI session token (`nps_…`) is stored in 0600 under a 0700
 directory; a file another user can read is rejected with `STORAGE_INSECURE` and exit 77. A stored credential is bound
 to the installation that issued it: when `profile set base_url` or a `configs/<profile>.json` points elsewhere,
-`whoami`, `logout` and `auth print-credentials` exit 77 with `WRONG_INSTALLATION` without sending the secret; run
-`login` again against the new URL.
+`whoami`, `logout` and `auth print-credentials` exit 77 with `WRONG_INSTALLATION` without sending the secret, and the
+message says whether the URL came from `NOUTER_PLATFORM_BASE_URL` or from the profile; run `login` again against the
+new URL.
 
 ## Create, rotate and revoke a key
 
@@ -202,7 +214,8 @@ inhuman identity does not mint another, so those writes need a person's credenti
 A **service account** (`svac_…`) is a non-human identity of the organization: no email, password or console login, with
 an organization role (`developer` or `admin`) and a membership per workspace. Writes need a person's credential. Reads
 of a service account, an issuer or a rule are organization-class: an Admin API key or an organization key with the
-`read` scope reaches them, and a CLI session or a workspace key gets a `403` `organization_required`.
+`read` scope reaches them, and a CLI session or a workspace key gets a `403` `organization_required`; the rate limits of
+a workspace explain that code with `nouter-platform login --admin --api-key`.
 
 ```sh
 nouter-platform service-accounts list --json

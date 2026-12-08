@@ -158,7 +158,9 @@ for (const entry of rateLimits.data) {
 ```
 
 The CLI reads the same response: `nouter-platform usage rate-limits` prints the organization's limits per minute and
-per day and one entry per API key, with the current count; `--json` prints the whole object.
+per day and one entry per API key, with the current count. The table has a `LIMITER` column between `TYPE` and `SCOPE`
+(only the workspace rows carry one, the rest show `-`) and prints `no limit` for a null `limit`; `--json` prints the
+whole object.
 
 A `429` is `rate_limit_error` and carries `Retry-After` in seconds. Wait that long instead of retrying in a loop; the
 spend limits are soft, so several requests already in flight can cross the limit. The codes depend on what tripped:

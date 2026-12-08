@@ -42,8 +42,10 @@ get a 413; it comes out as `request_too_large`.
 `retrieveMetadata` and refuses it before asking for the content. Only files a tool created can be downloaded.
 
 `files download` writes to `-o <path>` or to `./<filename>` (the name comes from `files get`, not from
-`Content-Disposition`), creates the file in 0600, does not overwrite without `--force`, does not follow a symlink
-and does not create directories. `--stdout` prints the content: through a pipe the bytes are exact, and in a terminal
+`Content-Disposition`), creates the file in 0600, does not overwrite without `--force` and does not create
+directories. It does not follow a symlink: an `-o` destination that is a symlink fails with its own text before the
+content request, and the check looks at the destination itself, not the parent directories. `--stdout` prints the
+content: through a pipe the bytes are exact, and in a terminal
 only sanitized text is printed, so a binary goes with `-o` or a redirect. `--stdout` is exclusive with `-o` and
 `--force`.
 

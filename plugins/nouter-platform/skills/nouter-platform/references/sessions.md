@@ -218,8 +218,8 @@ nouter-platform sessions connect <session-id> --verbose
 `sessions delete` removes one session for good with `DELETE /v1/sessions/{sessionId}`: its events, threads,
 resources, initial events and memory-store links go with it. It asks for `--yes`, needs `sessions:admin` and a CLI
 session asks to confirm it's you; a `running` session gets a 409 `session_running`. An archived session can be
-deleted, and a second delete gives 404. A network failure does not prove the delete did not happen: run
-`sessions list` first.
+deleted, and a second delete gives a 404 `Session <id> does not exist; it may already have been deleted.`. A network
+failure does not prove the delete did not happen: run `sessions list` first.
 
 ```sh
 nouter-platform sessions delete <session-id> --yes
