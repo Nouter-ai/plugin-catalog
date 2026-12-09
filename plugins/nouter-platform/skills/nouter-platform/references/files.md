@@ -13,8 +13,8 @@ already marks deprecated.
 | Command | What it does |
 | --- | --- |
 | `nouter-platform files list [--scope-id <session-id>]` | List the workspace, every page (`GET /v1/files`) |
-| `nouter-platform files get <file-id>` | The metadata, scope and `downloadable` (`GET /v1/files/{fileId}`) |
-| `nouter-platform files upload <path> [--mime-type <type>]` | Upload one file, up to 25 MiB (`POST /v1/files`) |
+| `nouter-platform files get <file-id>` | The metadata and `downloadable` (`GET /v1/files/{fileId}`) |
+| `nouter-platform files upload <path> [--mime-type <type>]` | Upload one file of less than 25 MiB (26,214,400 bytes) (`POST /v1/files`) |
 | `nouter-platform files download <file-id> [-o <path>] [--stdout] [--force]` | Write one file, in 0600 (`GET /v1/files/{fileId}/content`) |
 | `nouter-platform files delete <file-id> --yes` | Delete one file for good (`DELETE /v1/files/{fileId}`) |
 
@@ -30,10 +30,11 @@ is sanitized, and the columns are `ID`, `FILENAME`, `SIZE`, `MIME TYPE`, `CREATE
 
 ## Upload, download and delete
 
-`files upload` sends one file per call, with the basename as `filename` and the `--mime-type`, or
-`application/octet-stream` when the flag is absent. It opens the path (a symlink to a regular file is followed),
-checks the `fstat` of the descriptor and reads at most 26,214,401 bytes; a directory, a FIFO, a device, an
-unreadable path and a file of 26,214,400 bytes or more are rejected before the request. The `--mime-type` must be a
+`files upload` sends one file per call, with the basename as `filename` and the `--mime-type`; without the flag, the
+MIME comes from common extensions and anything else goes as `application/octet-stream`. It opens the path (a symlink
+to a regular file is followed), checks the `fstat` of the descriptor and reads at most 26,214,401 bytes; a directory,
+a FIFO, a device, an unreadable path and a file of 26,214,400 bytes or more are rejected before the request. The
+`--mime-type` must be a
 `type/subtype` with the token characters of RFC 9110: a value with a CRLF, a `;`, a space or no subtype is a usage
 error. The server compares the `content-length` of the whole multipart, so a file just below the limit can still
 get a 413; it comes out as `request_too_large`.

@@ -14,9 +14,9 @@ calls to run work on the user's behalf. It is not the Anthropic API. If the requ
 
 - This is Nouter, not Anthropic. If the repo already talks to `@anthropic-ai/sdk` directly, or to
   `api.anthropic.com`, stop and ask: moving a client to Nouter is a decision, not a translation.
-- This guide documents `@nouter/platform-cli` `>=0.11.0 <0.12.0`, in lockstep with `@nouter/platform`. Before you use a
+- This guide documents `@nouter/platform-cli` `>=0.12.0 <0.13.0`, in lockstep with `@nouter/platform`. Before you use a
   command, run `nouter-platform --version`: if the version is outside that range, install the matching one
-  (`npm i -g @nouter/platform-cli@0.11.0`, or the same version as a devDependency of the repo) and check again. The
+  (`npm i -g @nouter/platform-cli@0.12.0`, or the same version as a devDependency of the repo) and check again. The
   paths and flags in this guide are the ones of that range.
 - The code calls Nouter through the SDK `@nouter/platform` (sessions, messages, usage) or the CLI `nouter-platform`
   (agents, environments, keys). Raw HTTP only when the user explicitly asks. `client.platform.request` is the raw
@@ -186,17 +186,14 @@ accepts.
 | `nouter-platform webhooks deliveries <webhook-id> --limit 20` | Read one page of the delivery attempts |
 | `nouter-platform webhooks regenerate-signing-secret <webhook-id> --yes` | Rotate the signing secret and print the new one once |
 | `nouter-platform apply -f ./acme --dry-run` | Plan the files and a skill directory; drop `--dry-run` to apply them |
-| `nouter-platform apply -f ./acme --require-eval ./evals --environment <environment-id>` | Run the suite before writing; `--environment` wins over the one of `suite.yaml` |
 | `nouter-platform skills list` | List the skills of the workspace, with the source and the latest version (`GET /v1/skills`, `skills:read`) |
 | `nouter-platform skills get <skill-id>` | Show one skill with its source, latest version and dates (`GET /v1/skills/{skillId}`, `skills:read`) |
-| `nouter-platform skills create <path>` | Upload a skill directory or a `.zip` and print its id and display name; `--display-name` sets the label; needs `skills:write` (`POST /v1/skills`) |
+| `nouter-platform skills create <path>` | Upload a skill directory or a `.zip` and print its id and display name; `--display-name` sets the label, a repeated one stops the upload unless `--allow-duplicate-name`; needs `skills:write` (`POST /v1/skills`) |
 | `nouter-platform skills versions list <skill-id>` | List every version, newest first, with its date, name and description (`GET /v1/skills/{skillId}/versions`, `skills:read`) |
 | `nouter-platform skills versions get <skill-id> <version>` | Show one version by its id or `latest`, resolved by the route (`GET /v1/skills/{skillId}/versions/{version}`, `skills:read`) |
 | `nouter-platform skills versions create <skill-id> <path>` | Upload a complete new version from a directory or a `.zip`; the `SKILL.md` name must match the skill's (`POST /v1/skills/{skillId}/versions`, `skills:write`) |
 | `nouter-platform skills versions download <skill-id> <version>` | Write the version's zip to `-o` or `./<name>.zip`, in 0600, never overwriting without `--force`; `--stdout` prints it (`GET /v1/skills/{skillId}/versions/{version}/content`, `skills:read`) |
 | `nouter-platform skills delete <skill-id> --yes` | Delete a skill and every version; an agent that references it loses it without error; needs `skills:admin`; a CLI session asks to confirm it's you (`DELETE /v1/skills/{skillId}`) |
-| `nouter-platform eval ./evals` | Run an eval suite against an agent and print the report |
-| `nouter-platform eval cleanup --run <run-id> [--benchmark <benchmark-id>] --yes` | Delete a leftover eval run and its benchmark: the run first, then the benchmark; a CLI session asks to confirm it's you |
 | `nouter-platform sessions list --agent <agent-id>` | List the agent sessions, filtered by status, person and date |
 | `nouter-platform sessions get <session-id>` | Show one session with its stats and its cost |
 | `nouter-platform sessions events <session-id>` | Print the trace of one session, one line per event |
@@ -233,8 +230,8 @@ accepts.
 | `nouter-platform models list` | List the catalogue, with its lifecycle and data policy (`GET /v1/models`) |
 | `nouter-platform models get <model-id>` | One model by exact id, with its data policy (`GET /v1/models/{modelId}`) |
 | `nouter-platform files list [--scope-id <session-id>]` | List the workspace files, auto-paginated; `--scope-id` reads one session's (`GET /v1/files`, needs `files:read`) |
-| `nouter-platform files get <file-id>` | One file's metadata, with its scope and whether it can be downloaded (`GET /v1/files/{fileId}`, needs `files:read`) |
-| `nouter-platform files upload <path>` | Upload one file up to 25 MiB; a file you upload can't be downloaded again (`POST /v1/files`, needs `files:write`) |
+| `nouter-platform files get <file-id>` | One file's metadata and whether it can be downloaded (`GET /v1/files/{fileId}`, needs `files:read`) |
+| `nouter-platform files upload <path>` | Upload one file of less than 25 MiB (26,214,400 bytes); a file you upload can't be downloaded again (`POST /v1/files`, needs `files:write`) |
 | `nouter-platform files download <file-id>` | Write one file to `-o` or `./<filename>`, in 0600, never overwriting without `--force` (`GET /v1/files/{fileId}/content`, needs `files:read`) |
 | `nouter-platform files delete <file-id> --yes` | Delete one file for good (`DELETE /v1/files/{fileId}`, needs `files:admin`) |
 | `nouter-platform messages create --model <model-id> --message <json> --max-tokens <n>` | Send messages and print the text; a workspace API key with `messages:write` (`POST /v1/messages`) |
@@ -292,7 +289,6 @@ A store mounted on a session appears in `sessions resources list` by its `memory
 | write an agent or an environment as a file and apply it | [resources](references/resources.md) |
 | keep a memory store with its memories and versions, and read them | [resources](references/resources.md#memory-stores) |
 | publish a skill from its directory, with its versions and its limits, and use it from an agent | [skills](references/skills.md) |
-| run an eval suite before applying an agent | [evals](references/evals.md) |
 | take an agent declared on a site to a tested session with per-session credentials | [end to end](references/end-to-end.md) |
 | open a session, send an event and read the stream | [sessions](references/sessions.md) |
 | call `/v1/messages` or point Claude Code at Nouter | [messages](references/messages.md) |
@@ -315,15 +311,14 @@ A store mounted on a session appears in `sessions resources list` by its `memory
   the owner and the plan.
 - `sessions` reads agent sessions, not the login sessions of `auth sessions`, and it needs a **workspace** credential:
   an organization key gets a 403 `workspace_required`.
-- `files upload` takes one regular file (a FIFO or a device is refused) of up to 25 MiB, with a `--mime-type` as
-  `type/subtype`. What you upload stays `downloadable: false`: `files download` refuses it before the content, and
+- `files upload` takes one regular file (a FIFO or a device is refused) of less than 25 MiB (26,214,400 bytes),
+  with a `--mime-type` as `type/subtype`; without the flag, common extensions are inferred and anything else goes
+  as `application/octet-stream`. What you upload stays `downloadable: false`: `files download` refuses it before
+  the content, and
   only files a tool created can be downloaded. `files delete` needs `--yes` and, with a CLI login, elevation, like
   `sessions archive`.
 - `sessions outputs get` writes at 0600 and does not overwrite without `--force`; in a terminal `--stdout` only prints
   text (a binary goes with `-o` or a redirect), and the filename is a name, not a path.
-- `eval` creates an ephemeral benchmark and run and deletes them at the end. With a CLI session it asks to confirm
-  it's you before creating, even in CI: without a TTY it exits 77 and creates nothing. `--keep` skips that and leaves
-  both, and `eval cleanup --run <id> [--benchmark <id>] --yes` deletes them later.
 - `sessions resources update` reads the GitHub token from stdin, never from `argv`; the prompt goes to `stderr` and the
   token is never printed.
 - `sessions resources delete` asks for `--yes`, needs `sessions:admin`, and a CLI session asks to confirm it's you.
@@ -419,6 +414,9 @@ A store mounted on a session appears in `sessions resources list` by its `memory
 - `skills create` takes a directory with `SKILL.md` at its root or a `.zip`, and `skills versions create` uploads a
   complete version, not a delta; the `name` of the `SKILL.md` does not change between versions. Every upload must be
   less than 25 MiB, and `skills versions download` writes the zip in 0600 and refuses to overwrite without `--force`.
+  `skills create` reads every page of the `custom` skills first: the upload stops with `SKILL_NAME_CONFLICT` when the
+  display name repeats, and the message names the skill to add a version to; `--allow-duplicate-name` skips the
+  check.
 - `skills delete` deletes the skill and every version, can't be undone and asks for `--yes`. An agent that references
   it keeps the reference and its session runs without that skill, without an error; it needs `skills:admin` and a CLI
   session asks to confirm it's you.

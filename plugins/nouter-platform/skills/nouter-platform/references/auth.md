@@ -24,7 +24,7 @@ The console offers two presets, copied in the SDK as `KEY_PRESETS`, one per cons
 | Preset | Scopes | For |
 | --- | --- | --- |
 | `backend` | `sessions:admin`, `vaults:write`, `agents:read`, `usage:read`, `triggers:write`, `privacy:write` | the organization backend: sessions, people, credentials, usage |
-| `ci` | `agents:write`, `agents:override`, `environments:write`, `skills:write`, `sessions:write`, `models:read` | CI: agents, environments and evals |
+| `ci` | `agents:write`, `agents:override`, `environments:write`, `skills:write`, `sessions:write`, `models:read` | CI: agents and environments |
 
 A scope is `<resource>:<level>`. `admin` includes `write` and `write` includes `read`. A scope list is never empty and
 never has duplicates, and `admin` is the irreversible level: archiving an agent or an environment, and the settings,

@@ -39,8 +39,8 @@ The `text` family of `/v1/oma` —the API keys, the model cards, `me`…— uses
   `529`, and `false` for the rest, with two exceptions that also send `x-should-retry: false`: a `504` from the timeout
   of a write, and a `503` that left an `Idempotency-Key` in "might have applied".
 - `details.error_code` is the stable code of the cause (`scope_insufficient`, `admin_required`, `quota_exhausted`,
-  `spend_limit_reached`, `api_key_rate_limited`…). A client shows an `error.type` or a code it does not know as it
-  comes instead of breaking: the list can grow.
+  `spend_limit_reached`, `api_key_rate_limited`, `skill_not_found`, `agent_archived_error`…). A client shows an
+  `error.type` or a code it does not know as it comes instead of breaking: the list can grow.
 
 ## `PlatformApiError`
 
@@ -97,15 +97,27 @@ policy, which honors `Retry-After`. A `429` is `rate_limit_error` and carries `R
 
 ## The CLI
 
-The CLI exits `0` on success and `1` on an error; a session limit or an elevation the server asks for exits 77. For an
-API failure it prints the status, the type, the code and the `request_id`, and for a `4xx` the server's `message`:
-`the server answered 400 (invalid_request_error): SKILL.md name must use lowercase letters, digits, and hyphens,
-request req_…`. The message is sanitized to one line, redacted (`Bearer` tokens and the `oma_`, `nps_`, `npo_` and
-`np_live_`/`np_test_`/`np_dev_` patterns become `[redacted]`) and truncated to 500 characters, so a server that repeats
-a credential does not leak it; a `5xx` carries no message. A `403` by scope shows `missing scope <scope>` when the
-server names it. With `--json` the error envelope adds `type`, `scope` and `request_id` next to `code` and `message`.
-The CLI masks the key in `argv` before anything else. A `403` by scope is a `permission_error`; in the `text` family
-it says which scope is missing with `error_code: "scope_insufficient"`, and an admin-only write says `admin_required`.
+Every outcome has a stable exit code; with `--json`, an error also carries `error.code` (`USAGE` for a usage error).
+
+| Code | When |
+|---|---|
+| 0 | The command succeeded. |
+| 1 | The command failed: an API error, a 404, a refused request. |
+| 2 | The command was canceled: `logout` could not reach the server. |
+| 64 | The command was used incorrectly: a missing `--yes`, an invalid option, an unknown command or profile. |
+| 75 | The login or the elevation could not start, or the request to start it failed. |
+| 77 | Authentication or permission: a session limit, an installation mismatch, or elevation required. |
+| 130 | The command was interrupted with Ctrl-C. |
+
+For an API failure it prints the status, the type, the code and the `request_id`, and for a `4xx` the server's
+`message`: `the server answered 400 (invalid_request_error): SKILL.md name must use lowercase letters, digits, and
+hyphens, request req_…`. The message is sanitized to one line, redacted (`Bearer` tokens and the `oma_`, `nps_`,
+`npo_` and `np_live_`/`np_test_`/`np_dev_` patterns become `[redacted]`) and truncated to 500 characters, so a server
+that repeats a credential does not leak it; a `5xx` carries no message. A `403` by scope shows `missing scope <scope>`
+when the server names it. With `--json` the error envelope adds `type`, `scope` and `request_id` next to `code` and
+`message`. The CLI masks the key in `argv` before anything else. A `403` by scope is a `permission_error`; in the
+`text` family it says which scope is missing with `error_code: "scope_insufficient"`, and an admin-only write says
+`admin_required`.
 
 ## Pitfalls
 
@@ -113,4 +125,4 @@ it says which scope is missing with `error_code: "scope_insufficient"`, and an a
 - A `POST` of `client.platform` is not retried; run it again only when you know it is safe.
 - `PlatformApiError` is not what `client.anthropic` or `client.beta` throw; those are the official `APIError`.
 - The CLI prints the status, the type, the code, the missing `scope`, the `request_id` and, for a `4xx`, the sanitized
-  message; the key is redacted before printing and the body is never shown.
+  message; the key is redacted before printing.
