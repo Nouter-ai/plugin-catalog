@@ -124,6 +124,12 @@ nouter-platform skills versions create <skill-id> ./skills/summarize-reports
 nouter-platform skills versions download <skill-id> latest -o summarize-reports.zip
 ```
 
+`skills create` lists the `custom` skills of every page before the upload and compares the same value `apply` does:
+the `--display-name`, or the `name` of the `SKILL.md` when the flag is absent. A match stops the upload with
+`SKILL_NAME_CONFLICT` (exit 1, and `error.code` under `--json`) and names the skill id to add a version to with
+`skills versions create <skill-id> <path>`; `--allow-duplicate-name` skips the comparison. A failed list also stops
+the upload, with the read message, because the check can't tell whether the name is taken.
+
 `download` is the name of the reference CLI for the route's `content`, and the archive it writes is a package that
 `skills create` and `skills versions create` accept again. `skills versions create` reads `versions/latest` before the
 upload and stops locally when its `name` differs from the local `SKILL.md`; a skill without versions skips the
@@ -248,6 +254,23 @@ An `anthropic` skill executes code: in a session without a sandbox it fails with
 the five values. The warning exists since 0.10.1 and only reads the document you apply: on an update, `_oma` and
 `metadata` merge, so a document that omits `_oma` keeps the stored policy, which may close `skill`, and the warning
 does not show.
+
+### A custom skill that no longer exists
+
+Deleting a skill does not touch the agents and sessions that reference it; the reference stays and is rejected where
+it is resolved:
+
+- Creating or updating an agent (`POST /v1/agents`, `POST /v1/agents/{agentId}`) and creating a session
+  (`POST /v1/sessions`) return 400 `invalid_request_error` with `error_code` `skill_not_found` (the skill does not
+  exist in the workspace) or `skill_version_not_found` (the pinned version does not exist); the message names the id.
+  An agent update that does not send `skills` is not checked, so you can still edit the agent and remove the skill.
+- The next turn of a session created before the delete ends with a `session.error` of type `unknown_error`,
+  `retry_status: { "type": "exhausted" }` and the message `Managed Skill <id> was not found` (or `<id>@<version>`);
+  the turn does not reach the model.
+- A new run of a deployment with the missing skill ends with `error.type: "skill_not_found_error"`.
+- To find who uses a skill, call `GET /v1/agents?include_archived=true` and read `skills` in each agent's current
+  version (`agents list` leaves archived agents out); a session or deployment pinned to an older agent version can
+  still fail.
 
 ## API routes
 

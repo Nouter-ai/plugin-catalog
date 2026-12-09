@@ -177,8 +177,15 @@ The cycle is `create`, `stream`, `send` and `archive`. They need a workspace cre
 `sessions:read`: a workspace key, or a CLI session of someone with that role; an Admin API key of the organization
 gets a 403 `workspace_required`. `--environment` is required at create, and there is no default one.
 
+`--user-profile` sets `user_profile_id`; `--budget` takes a budget object as JSON, the same shape as
+`sessions update`; `--agent-version` pins one version of the agent instead of the last one; and `--metadata key=value`
+is repeatable, with the last value winning for a key. A 4xx from the create proves the session was not created, so the
+"run `sessions list`" warning only appears when there was no response or a 5xx.
+
 ```sh
 nouter-platform sessions create --agent <agent-id> --environment <environment-id> --title "Order 1234"
+nouter-platform sessions create --agent <agent-id> --environment <environment-id> --agent-version 3 \
+  --metadata team=api --metadata env=dev
 nouter-platform sessions stream <session-id>       # in another terminal, before sending
 nouter-platform sessions send <session-id> "Where is order 1234?"
 nouter-platform sessions archive <session-id> --yes
