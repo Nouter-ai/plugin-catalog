@@ -57,7 +57,17 @@ with the `name` of the frontmatter:
   does not guess.
 
 `--dry-run` prints the same `would create`, `would update` and `would leave … unchanged` lines. It downloads the
-latest version to compare, which is a `GET`, and sends no `POST`.
+latest version to compare, which is a `GET`, and sends no `POST`. After each skill it adds a `weight:` line with the
+uncompressed size, the largest file and whether the package passes the 256 KiB per-file cap and the 30 MiB ceiling;
+after an agent it adds the sum of its custom skills that are in the apply against the 1 MiB session budget, saying how
+many it could not measure. Crossing a cap is a notice, not an error: the exit stays 0.
+
+```text
+would create skill "summarize-reports"
+  weight: 120 KiB (largest file 40 KiB); 0 files over the 256 KiB per-file cap; fits the 30 MiB package ceiling
+would create agent "reviewer"
+  custom skills: 300 KiB (2 in this apply); fits the 1 MiB session budget
+```
 
 A server failure prints the HTTP status and the stable `error_code`, never the package body; a 413 on an upload says
 the package exceeds the server's per-request limit, with the request id. `apply` has no `--json`.
@@ -147,6 +157,11 @@ An agent names a skill in its `skills` list. The list is the reference API's: `t
 `skill_id` is the `skill_*` returned when a custom skill was created (or the alias of a built-in), and `version` is
 optional and defaults to `latest`.
 
+In an `apply` document, a custom skill can be named by its display_name with a sibling `name` instead of
+`skill_id`; `name` is a field of the document, not of the API, and `apply` replaces it with the `skill_*` id before
+sending the body. The two fields are exclusive and only a custom skill takes `name`. See
+[Publish and apply](#publish-and-apply) for the versions.
+
 ```yaml
 kind: agent
 name: reviewer
@@ -215,14 +230,20 @@ type; the body is annotated so the entries of `skills` keep their literal `type`
 
 ### Publish and apply
 
-The first time, the custom skill has to exist before the agent that names it: publish it from its directory and read
-the `skill_*` id it returns. Today the agent has to name that id, and `apply` writes the agents before the skills,
-so one invocation cannot create both; the #191 resolves the skill by path and changes the order. A custom `skill_id`
-that does not exist is not validated on the create or the update of the agent: a session with a sandbox fails the
-turn with `Managed Skill <id> was not found`, and a session without a sandbox omits the skill without an error.
+A custom skill can be published in the same run that creates the agent that names it: name it by its frontmatter
+`name` (the `display_name`) with `name`, and `apply` publishes the skills before the agents, resolves the name to
+the `skill_*` id and pins the version. Without `version`, the reference is pinned to the version the run publishes,
+or to the current one when the plan does not publish the skill; `latest` floats and the server resolves it on every
+turn; an explicit `skver_…` pins that version. A `skill_id` entry without `version` is not pinned: it keeps the
+server's default, `latest`. The same files on a second run print `unchanged`. A name that is neither in the plan nor
+in the organization, or that matches more than one skill, is a validation error with exit 1 and no writes.
+
+A `skill_id` where a `name` belongs gets a warning on stderr, in the dry-run and in the apply, and is sent as
+written: the API expects the `skill_*` id, and a session with a sandbox fails the turn with
+`Managed Skill <id> was not found` when it does not exist. The `--dry-run` shows, under the agent line, what each
+name resolves to.
 
 ```sh
-nouter-platform apply -f ./skills/summarize-reports
 nouter-platform apply -f ./skills/summarize-reports -f ./agents/reviewer.yaml --dry-run
 nouter-platform apply -f ./skills/summarize-reports -f ./agents/reviewer.yaml
 ```

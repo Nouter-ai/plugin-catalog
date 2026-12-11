@@ -14,9 +14,9 @@ calls to run work on the user's behalf. It is not the Anthropic API. If the requ
 
 - This is Nouter, not Anthropic. If the repo already talks to `@anthropic-ai/sdk` directly, or to
   `api.anthropic.com`, stop and ask: moving a client to Nouter is a decision, not a translation.
-- This guide documents `@nouter/platform-cli` `>=0.12.0 <0.13.0`, in lockstep with `@nouter/platform`. Before you use a
+- This guide documents `@nouter/platform-cli` `>=0.13.0 <0.14.0`, in lockstep with `@nouter/platform`. Before you use a
   command, run `nouter-platform --version`: if the version is outside that range, install the matching one
-  (`npm i -g @nouter/platform-cli@0.12.0`, or the same version as a devDependency of the repo) and check again. The
+  (`npm i -g @nouter/platform-cli@0.13.0`, or the same version as a devDependency of the repo) and check again. The
   paths and flags in this guide are the ones of that range.
 - The code calls Nouter through the SDK `@nouter/platform` (sessions, messages, usage) or the CLI `nouter-platform`
   (agents, environments, keys). Raw HTTP only when the user explicitly asks. `client.platform.request` is the raw
@@ -61,6 +61,12 @@ The CLI keeps one **profile** per credential, like `ant`: `login --profile work`
 `NOUTER_PLATFORM_PROFILE=work`) picks it for one run, and `profile list` shows which one is active. The CLI `profile` is
 not the `user-profiles` API resource of the console.
 
+For administration, `nouter-platform login --admin` opens the console and waits for an owner or an admin to approve an
+organization sign-in. It stores an `admin_session` (24 hours, 1 hour idle) in the profile `admin` and does not activate
+it: use it with `nouter-platform whoami --profile admin` or `NOUTER_PLATFORM_PROFILE=admin`, and revoke it with
+`nouter-platform logout --profile admin`. The session manages members, invitations and workspaces; the destructive
+verbs ask for a step-up of fifteen minutes, which `nouter-platform elevate` confirms.
+
 ## The short tour
 
 1. Describe the environment and the agent as files, check the plan and apply it.
@@ -98,16 +104,17 @@ accepts.
 | `nouter-platform login --browser` | Log in through the console; a loopback server receives the code |
 | `nouter-platform login --paste` | Log in by pasting the `code#state` of a remote session |
 | `nouter-platform login --device` | Show a URL and a short code; approve them from any browser, and the CLI waits |
-| `nouter-platform login --admin --api-key` | Store an Admin API key from stdin in the profile `admin`, which becomes active; only `--profile` changes it and `NOUTER_PLATFORM_PROFILE` does not; without `--api-key` the admin login fails with `ADMIN_SESSION_UNAVAILABLE` |
+| `nouter-platform login --admin` | Open the console and wait for an organization sign-in; the CLI stores an `admin_session` of 24 hours (1 hour idle) in the profile `admin`, which it does not activate |
+| `nouter-platform login --admin --api-key` | Store an Admin API key from stdin in the profile `admin` without activating it; only `--profile` changes which profile it is and `NOUTER_PLATFORM_PROFILE` does not |
 | `nouter-platform logout` | Revoke the CLI session of the profile in effect and remove its credential |
 | `nouter-platform logout --profile work` | The same for the profile `work`, which keeps its non-secret config |
 | `nouter-platform logout --all` | Revoke the local session of every profile, remove all the credentials and delete every profile with its config; it does not touch other machines |
-| `nouter-platform whoami --json` | Show the organization, the service account when the credential is one, role, scopes and the session |
+| `nouter-platform whoami --json` | Show the organization, the person and the kind of credential (with a clipped prefix, never the whole value), the service account when the credential is one, the role of the acting user, scopes and the session |
 | `nouter-platform auth sessions list` | List this user's CLI sessions |
 | `nouter-platform auth sessions revoke <session-id>` | Revoke one of the CLI sessions |
 | `nouter-platform auth sessions revoke --all --yes` | Revoke every CLI session of this user, other machines included; it needs `--yes` or a terminal, and it does not touch the local profiles |
-| `nouter-platform elevate` | Confirm it's you for two hours on this CLI session |
-| `nouter-platform auth status` | Show which credential the CLI would use, without printing it; with `--json` it always exits 0 and adds `base_url_source`, `installation_mismatch` and `layout` |
+| `nouter-platform elevate` | Confirm it's you on this CLI session: two hours, or fifteen minutes for an organization session |
+| `nouter-platform auth status` | Show which credential the CLI would use and whether the server accepts it, without printing it: 0 valid, 1 no credential, 77 rejected and 2 not checked; `--json` adds `"schema": 2` and exits with the same codes |
 | `nouter-platform auth print-credentials` | Show the profile, its source, base URL and workspace; never the secret |
 | `nouter-platform auth print-credentials --profile admin --access-token` | Print only the credential, without quotes or spaces, for `$(...)`; it is the only command that prints a secret |
 | `nouter-platform profile list` | List the CLI profiles with the active one marked, without credentials |
@@ -163,6 +170,10 @@ accepts.
 | `nouter-platform service-accounts create --name ci-runner --organization-role developer` | Create one |
 | `nouter-platform service-accounts archive <service-account-id>` | Archive one |
 | `nouter-platform service-accounts get <service-account-id>` | Show one with its role and status (`GET /v1/oma/service_accounts/{id}`, `service_accounts:read`, an organization credential) |
+| `nouter-platform service-accounts update <service-account-id> --name <name> --organization-role developer` | Change the name, the organization role or both, with only what you pass (`POST /v1/oma/service_accounts/{id}`, `service_accounts:admin`, an elevated person credential) |
+| `nouter-platform service-accounts workspaces list <service-account-id>` | List the workspace memberships, with the implicit Default first (`GET /v1/oma/service_accounts/{id}/workspaces`, `service_accounts:read`) |
+| `nouter-platform service-accounts workspaces add <service-account-id> --workspace-id <workspace-id>` | Add the account to a workspace; the membership has no role (`POST /v1/oma/service_accounts/{id}/workspaces`, `service_accounts:admin`) |
+| `nouter-platform service-accounts workspaces remove <service-account-id> <workspace-id> --yes` | Remove the membership; it revokes the account's keys and tokens in that workspace (`DELETE /v1/oma/service_accounts/{id}/workspaces/{workspace_id}`, `service_accounts:admin`) |
 | `nouter-platform federation issuers list` | List the federation issuers |
 | `nouter-platform federation issuers create --name github --provider github --issuer-url <url>` | Create one |
 | `nouter-platform federation issuers archive <issuer-id>` | Archive one |
@@ -177,6 +188,11 @@ accepts.
 | `nouter-platform workspaces archive <workspace-id> --yes` | Archive one; it can't be undone (`POST /v1/oma/workspaces/{id}/archive`) |
 | `nouter-platform workspaces rate-limits <workspace-id>` | Read its limits, inherited ones with `--include-inherited` (`GET /v1/oma/workspaces/{id}/rate_limits`) |
 | `nouter-platform workspaces rate-limits set <workspace-id> --model <model> --limiter <limiter> --value <n>` | Set one override; `--clear` removes it (`POST /v1/oma/workspaces/{id}/rate_limits`) |
+| `nouter-platform workspaces members list <workspace-id>` | List the members of one workspace, explicit and implicit (`GET /v1/oma/workspaces/{id}/members`) |
+| `nouter-platform workspaces members get <workspace-id> <user-id>` | Show one member with their role, expiry and person (`GET /v1/oma/workspaces/{id}/members/{userId}`) |
+| `nouter-platform workspaces members add <workspace-id> --user-id <user-id> --workspace-role <role>` | Add a person to the workspace; needs an Admin API key with `org_workspaces:admin` (`POST /v1/oma/workspaces/{id}/members`) |
+| `nouter-platform workspaces members update <workspace-id> <user-id> --workspace-role <role>` | Change the role of one member; needs an Admin API key with `org_workspaces:admin` (`POST /v1/oma/workspaces/{id}/members/{userId}`) |
+| `nouter-platform workspaces members remove <workspace-id> <user-id> --yes` | Remove one member and revoke their keys and sessions; needs an Admin API key with `org_workspaces:admin` (`DELETE /v1/oma/workspaces/{id}/members/{userId}`) |
 | `nouter-platform privacy export-requests get <export-request-id> --workspace <workspace-id>` | Show one person's data export request; the route asks for its workspace (`GET /v1/oma/privacy/export_requests/{exportRequestId}`) |
 | `nouter-platform webhooks list` | List the organization webhook endpoints |
 | `nouter-platform webhooks create --url <https-url> --event session.status_idled` | Create an endpoint and print its signing secret once |
@@ -196,7 +212,7 @@ accepts.
 | `nouter-platform skills delete <skill-id> --yes` | Delete a skill and every version; an agent that references it loses it without error; needs `skills:admin`; a CLI session asks to confirm it's you (`DELETE /v1/skills/{skillId}`) |
 | `nouter-platform sessions list --agent <agent-id>` | List the agent sessions, filtered by status, person and date |
 | `nouter-platform sessions get <session-id>` | Show one session with its stats and its cost |
-| `nouter-platform sessions events <session-id>` | Print the trace of one session, one line per event |
+| `nouter-platform sessions events <session-id>` | Print the trace of one session, one line per event; `--type` filters by one or more of the 43 event types (`user.message`, `agent.message`, `span.model_request_end`…) and `--since`/`--until` by date |
 | `nouter-platform sessions create --agent <agent-id> --environment <environment-id>` | Create a session; it needs a workspace credential with `sessions:write` and the environment is required, with no default (`POST /v1/sessions`) |
 | `nouter-platform sessions send <session-id> <text>` | Send one `user.message`; the text comes from the positional, `-f` or stdin, one at a time (`POST /v1/sessions/{sessionId}/events`) |
 | `nouter-platform sessions stream <session-id>` | Follow a session: the last turn from the history, then the live stream, until idle, terminated or deleted (`GET /v1/sessions/{sessionId}/events/stream`) |
@@ -227,7 +243,7 @@ accepts.
 | `nouter-platform deployments run <deployment-id>` | Run it now; a paused or archived one does not run (`POST /v1/deployments/{deploymentId}/run`) |
 | `nouter-platform deployment-runs list --trigger event` | List the runs, filtered by deployment, agent, trigger and outcome (`GET /v1/deployment_runs`) |
 | `nouter-platform deployment-runs get <run-id>` | Show one run with its trigger, session or error (`GET /v1/deployment_runs/{deploymentRunId}`) |
-| `nouter-platform models list` | List the catalogue, with its lifecycle and data policy (`GET /v1/models`) |
+| `nouter-platform models list [--lifecycle <stage>]` | List the catalogue, with its lifecycle and data policy; `--lifecycle` takes `active`, `deprecated` or `retired`, repeated or comma-separated, and without it the server lists `active` and `deprecated` (`GET /v1/models`) |
 | `nouter-platform models get <model-id>` | One model by exact id, with its data policy (`GET /v1/models/{modelId}`) |
 | `nouter-platform files list [--scope-id <session-id>]` | List the workspace files, auto-paginated; `--scope-id` reads one session's (`GET /v1/files`, needs `files:read`) |
 | `nouter-platform files get <file-id>` | One file's metadata and whether it can be downloaded (`GET /v1/files/{fileId}`, needs `files:read`) |
@@ -240,11 +256,39 @@ accepts.
 | `nouter-platform usage limits --agent-id <agent-id>` | Read the effective usage limits of the organization, or of an agent |
 | `nouter-platform usage limits set --org-month 200 --yes` | Set or clear the spend limits in dollars; the elevated session of an owner or an admin, or an Admin API key with `settings:admin` (`POST /v1/oma/usage_limits`) |
 | `nouter-platform usage rate-limits` | Read the deployment's request limits per minute and per day, and one entry per API key |
-| `nouter-platform keys list` | List the organization API keys, without the key value |
+| `nouter-platform keys list` | List the organization API keys with their type (`workspace` or `environment`) and principal, without the key value; `LAST USED` is updated at most every 5 minutes |
 | `nouter-platform keys create --name acme --preset backend` | Create a key and print it once |
 | `nouter-platform keys rotate <key-id> --grace-period-seconds 3600 --yes` | Rotate a key with a grace period and print the new one once |
 | `nouter-platform keys revoke <key-id> --yes` | Revoke a key; warns when it is the key this process uses |
 | `nouter-platform keys update <key-id> --status disabled` | Rename a key or enable/disable it; the scopes are not edited, they are rotated (`PATCH /v1/oma/api_keys/{id}`, `keys:write`, an elevated CLI session) |
+
+## Service accounts and their workspaces
+
+A service account is a non-human identity of the organization with an organization role (`developer` or `admin`) and
+a membership per workspace. `name` matches `^[a-z0-9-]+$` and is unique; `update` changes the name, the role or both
+with only the flags you pass, and needs at least one of them:
+
+```sh
+nouter-platform service-accounts update <service-account-id> --name renamed
+nouter-platform service-accounts update <service-account-id> --organization-role admin --json
+nouter-platform service-accounts workspaces list <service-account-id>
+nouter-platform service-accounts workspaces add <service-account-id> --workspace-id <workspace-id>
+nouter-platform service-accounts workspaces remove <service-account-id> <workspace-id> --yes
+```
+
+The membership is `{ workspace_id, is_default }`: Nouter has no workspace role for a service account, so `add` has no
+`--workspace-role` and there is no membership update. `list` does not paginate and returns the implicit Default first.
+`add` is idempotent, and an archived workspace gives 409 `workspace_archived`. `remove` needs `--yes` because it
+revokes the account's keys and tokens in that workspace; the removal is idempotent: a membership that is already gone
+and the implicit Default both return 200 without changes, and an archived workspace gives 400 `workspace_archived`.
+
+`update`, `workspaces add` and `workspaces remove` need the credential of a person with `service_accounts:admin` and
+elevation. An organization session from `login --admin` (`npo_`) passes it when it is elevated; a workspace session
+(`nps_`) gets 403 `organization_required`, so use `nouter-platform login --admin`; a service-account key or a federated
+token gets 403 `admin_required`, so use a personal key with `service_accounts:admin` or an organization session with
+elevation. A change that gives a workload organization admin access, such as `update --organization-role admin` on the
+target of a live federation rule, gets 403 `console_required` and is made from the console.
+The other direction, `workspaces service_accounts`, is not a command: the route does not exist yet.
 
 ## Memory stores
 
@@ -345,8 +389,19 @@ A store mounted on a session appears in `sessions resources list` by its `memory
 - `sessions update --vault-id` works in Nouter even though the vendored SDK documentation marks vault ids on
   `sessions.update` as unsupported; the route reads `vault_ids` from the body.
 - `workspaces` (`GET /v1/oma/workspaces`) reads with `org_workspaces:read` and archives or sets limits with
-  `org_workspaces:admin`. A CLI session gets a 403 `organization_required`, and so does a workspace key; use an
-  **Admin API key** of the organization.
+  `org_workspaces:admin`. A workspace session gets a 403 `organization_required`, and so does a workspace key; use
+  the organization session of `nouter-platform login --admin` or an **Admin API key** of the organization.
+- `workspaces members` administers the membership of one workspace: `list` and `get` read, `add` and `update` set
+  the role, and `remove` takes the person out. The five routes need an organization credential with
+  `org_workspaces:read` and the role check of the workspace: the session of `nouter-platform login --admin` (an owner
+  or an admin is `workspace_admin` implicit) or an **Admin API key** with `org_workspaces:admin`; the console works
+  too. The three
+  assignable roles are `workspace_admin`, `workspace_developer` and `workspace_user`; the CLI does not write
+  `workspace_billing`. `add`, `update` and `remove` go through the CLI elevation, and `remove` revokes the person's
+  API keys and CLI sessions, so it needs `--yes`. The CLI does not write `expires_at`: `add` without the flag
+  inherits the actor's expiry, and there is no flag to renew or clear one, so an expired member is removed with
+  `remove` and added again with `add`. The list auto-paginates and prints `expires_at` and `expired` when the server
+  sends them.
 - `models list` reads with a login session; a workspace key needs `models:read` (the `backend` preset does not include
   it, and `GET /v1/models` also accepts `messages:write`). An Admin API key does not work: it has no `models:read` and
   the catalogue route is workspace-scoped.
@@ -407,7 +462,7 @@ A store mounted on a session appears in `sessions resources list` by its `memory
 - `cap_cli` is an extension of Nouter: the reference API does not have that credential type. It is accepted by
   `vaults credentials create` and `vaults credentials update`, but `vaults credentials mcp-oauth-validate` rejects it
   with 400 because it is not an MCP credential.
-- The session cost is in cents (`"4"` is `$0.04`) and the usage cost is in micro-USD (`"3402110"` is `$3.402110`).
+- The session cost is in cents (`"4"` is `US$0.04`) and the usage cost is in micro-USD (`"3402110"` is `US$3.40211`).
   Do not mix the two units, and do not convert one into the other.
 - A skill is published from its directory. A console `display_name` that differs from the frontmatter `name` makes
   `apply` create a second skill; see [skills](references/skills.md).

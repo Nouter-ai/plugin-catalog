@@ -120,7 +120,9 @@ login has. A `ci` key or a `developer` cannot write it, so that manifest is appl
 
 ## Use a skill from an agent
 
-An agent's `skills` list carries `{type, skill_id, version}`. The permission of the tool `skill` goes in
+An agent's `skills` list carries `{type, skill_id, version}`. In an `apply` document, a custom skill can be named
+by its display_name with a sibling `name` instead of `skill_id`: the CLI publishes the skills before the agents and
+replaces the name with the id and the version. The permission of the tool `skill` goes in
 `_oma.policy.tools.allow`, at the top level of the document and never under `metadata` (which is string to string),
 and the mount mode goes in `metadata.skill_mount`; both are extensions of Nouter. Use one `-f` per skill folder. See
 [skills](skills.md#use-a-skill-from-an-agent) for the full section.
@@ -315,6 +317,59 @@ it is.
 
 `POST /v1/user_profiles/{userProfileId}/archive` exists in the contract but is outside this guide: the deletion is
 requested with `delete`, which archives and enqueues the erasure.
+
+## Service accounts and their workspaces
+
+`service-accounts update` changes the name or the organization role; `workspaces list|add|remove` manage the
+membership. The membership is `{ workspace_id, is_default }`, without a workspace role, and `list` does not paginate.
+
+| Method | Path | Scope |
+| --- | --- | --- |
+| `POST` | `/v1/oma/service_accounts/{id}` | `service_accounts:admin` |
+| `GET` | `/v1/oma/service_accounts/{id}/workspaces` | `service_accounts:read` |
+| `POST` | `/v1/oma/service_accounts/{id}/workspaces` | `service_accounts:admin` |
+| `DELETE` | `/v1/oma/service_accounts/{id}/workspaces/{workspace_id}` | `service_accounts:admin` |
+
+The three writes need the credential of a person with `service_accounts:admin` and elevation: an organization session
+(`npo_`, `login --admin`) passes it, a workspace session (`nps_`) gets 403 `organization_required`, and a
+service-account key or a federated token gets 403 `admin_required`. A change that gives a workload organization admin
+access gets 403 `console_required` and is made from the console. The removal also needs `--yes` because it revokes the
+account's keys and tokens in that workspace.
+
+## Workspace members
+
+A workspace member is one person's access to a workspace, with one of three assignable roles: `workspace_admin`,
+`workspace_developer` or `workspace_user`. The organization owner and admin appear as `implicit` rows, and a row can
+carry an `expires_at`; the CLI reads both and does not write an expiry. The five routes need an organization
+credential: the session of `nouter-platform login --admin` (an owner or an admin is `workspace_admin` implicit) or an
+**Admin API key** with `org_workspaces:admin`, saved with `nouter-platform login --admin --api-key`; the console works
+too. An `add` without `expires_at` inherits the actor's expiry.
+
+```sh
+nouter-platform workspaces members list wrkspc_123
+nouter-platform workspaces members get wrkspc_123 user_123
+nouter-platform workspaces members add wrkspc_123 --user-id user_123 --workspace-role workspace_developer
+nouter-platform workspaces members update wrkspc_123 user_123 --workspace-role workspace_admin
+nouter-platform workspaces members remove wrkspc_123 user_123 --yes
+```
+
+`list` auto-paginates with `limit=1000` and the `last_id` cursor, and prints `USER ID`, `NAME`, `EMAIL`, `ROLE`,
+`IMPLICIT`, `EXPIRES`, `EXPIRED` and `CREATED`; a null `name`, `email` or `expires_at` prints empty or `-`. `get`
+prints the same fields as labels. The writes go through the CLI elevation and are not retried; `remove` revokes the
+person's API keys and CLI sessions, so it needs `--yes`. The CLI has no flag to renew or clear an expiry: remove the
+member and add them again. The SDK exposes the five calls as `client.platform.workspaces.members`
+(`list`, `add`, `retrieve`, `update` and `remove`, plus the `iterate` cursor).
+
+| Method | Path | Scope |
+| --- | --- | --- |
+| `GET` | `/v1/oma/workspaces/{id}/members` | `org_workspaces:read` |
+| `POST` | `/v1/oma/workspaces/{id}/members` | `org_workspaces:read` |
+| `GET` | `/v1/oma/workspaces/{id}/members/{userId}` | `org_workspaces:read` |
+| `POST` | `/v1/oma/workspaces/{id}/members/{userId}` | `org_workspaces:read` |
+| `DELETE` | `/v1/oma/workspaces/{id}/members/{userId}` | `org_workspaces:read` |
+
+The scope is the floor: the route also checks the caller's role against the workspace, and only an owner or admin of
+the organization, or a `workspace_admin` of that workspace, can write.
 
 ## API routes
 
