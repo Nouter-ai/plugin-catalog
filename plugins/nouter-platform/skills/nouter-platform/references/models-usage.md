@@ -12,6 +12,12 @@ card's `data_policy`, `external_eligible`, `is_default`, `labels`, `serves_messa
 models do not carry `_oma`. The official `ModelInfo` type does not declare `_oma`, so read it from the raw response, or
 use `client.platform.modelCards`.
 
+The card's `data_policy` carries, besides `retention` and `dpa`, the provider's own terms for the data: `retention_days`
+and `training`, each with its source in `retention_source` and `training_source`. A documented value always comes with
+an https URL: `models get` prints it next to the value, and `models list` shows only `yes`, `no` or `undocumented` in
+the `TRAINING` column. `training: "undocumented"` means the provider does not say; it does not mean "no": never read it
+as "does not train".
+
 ```ts
 import { NouterPlatform } from "@nouter/platform";
 
@@ -98,8 +104,8 @@ Next page: nouter-platform usage --group-by day,model --days 7 --page <cursor>
 
 Follow that command with the new `--page`; if the cursor has characters the shell interprets, it comes quoted. `--json`
 prints the whole response, including `models`, `sessions` and `line_items`, and the same warning goes to stderr. The
-cost of this report is `cost_micros`, in micro-USD with six decimals (`"3402110"` is `$3.402110`); the session detail
-of `sessions get` shows the list cost in cents (`"4"` is `$0.04`). The two units never meet.
+cost of this report is `cost_micros`, in micro-USD with six decimals (`"3402110"` is `US$3.40211`); the session detail
+of `sessions get` shows the list cost in cents (`"4"` is `US$0.04`). The two units never meet.
 
 ## The limits
 
@@ -109,11 +115,25 @@ also set them from the CLI session: `POST /v1/oma/usage_limits` takes the closed
 `403 admin_required` for any other role, before the elevation). The write command is the CLI's, not this guide's.
 `GET /v1/oma/usage_limits` (no `agent_id` is the organization, with one is that agent) returns one entry per level with
 `max_cost_micros` (the value of that level, `null` when it has none), `effective_max_cost_micros` (what applies, `null`
-when it is off) and `effective_from`, which says where the value comes from: `agent`, `organization`, `deployment` or
-`null` (off).
+when it is off) and `effective_from`, which says where the value comes from: `agent` (the agent's own row),
+`organization` (the organization's setting), `workspace` (the workspace caps `ws_day` and `ws_month`), `deployment` (the
+deployment default) or `null` (off, or no cap). The schema also lists `user`, but none of these seven levels comes from
+a member: `user` shows up in `GET /v1/oma/usage_limits/user_month`, the monthly cap per member, where it marks a
+member's own override.
+
+What each level caps:
+
+- `conversation`: the spend of one session.
+- `person_day`: what one person spends in a day through the agent.
+- `agent_day`: what the agent spends in a day.
+- `org_day` and `org_month`: the organization's daily and monthly spend.
+- `ws_day` and `ws_month`: the workspace's daily and monthly spend. They live in the workspace only: they do not inherit
+  from the organization or from the deployment default, and the first cap reached between them and `org_*` stops.
 
 The CLI reads the same response: `nouter-platform usage limits` reads the organization's effective limits and
-`nouter-platform usage limits --agent-id <agent-id>` reads an agent's; `--json` prints the whole object.
+`nouter-platform usage limits --agent-id <agent-id>` reads an agent's. The table shows each cap in dollars
+(`US$200.00`, with more decimals only when a cap does not fall on a whole cent) and `no limit` when the level is off;
+`--json` prints the whole object, with the caps in micro-USD.
 
 `usage limits set` sets them the same way from the CLI: each level takes dollars with up to two decimals
 (`--org-month 200` sends `200000000` micros) and `--clear` sends `null`. With `--agent-id` it writes the three levels

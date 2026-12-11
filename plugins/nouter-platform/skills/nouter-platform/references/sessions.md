@@ -140,6 +140,11 @@ nouter-platform sessions events <session-id> --type span.model_request_end
 `sessions list` filters by `--agent`, `--agent-version` (it needs `--agent`), `--user-profile`, `--status` (repeated
 or comma-separated), `--since`/`--until` (a date or RFC 3339) and `--order`, and `--include-archived` adds the archived
 ones. `get` prints the session with its stats, its tokens and its cost; `events` prints the trace, one line per event.
+Every session carries its cost in `usage.list_cost` (whole cents, rounded to the nearest cent), with or without a
+budget: without one it is the sum of its model requests in the usage ledger. The detail also brings
+`_oma.effective_budget`: the spend cap enforced now and where it comes from (`session`, `agent`, `organization` or
+`deployment`), or `null` when no cap applies. It is the cap in effect now, not the one at creation, and `get` prints it
+as `Budget: $0.50 USD (organization)`.
 The three accept `--json` for the raw response. These commands read agent sessions, not the login sessions of
 `auth sessions`, and they need a workspace credential: an organization key gets a 403 `workspace_required`.
 
@@ -158,14 +163,14 @@ nouter-platform sessions threads archive <session-id> <thread-id> --yes
 ```
 
 `sessions update` changes a session with only the fields you pass: `--title <title>` or `--clear-title`,
-`--metadata key=value` and `--remove-metadata key` (a patch, where the removal sends `null`), `--budget <json>` or
+`--metadata key=value` and `--remove-metadata key` (a patch, where the removal sends `null`), `--budget <usd>` or
 `--clear-budget --yes` (removing the budget is one-way), and `--vault-id`, repeated. It prints the session detail,
 or the raw response with `--json`, and a failed request warns that the change may have been applied anyway.
 
 ```sh
 nouter-platform sessions update <session-id> --title "Order 1234"
 nouter-platform sessions update <session-id> --metadata team=payments --remove-metadata scratch
-nouter-platform sessions update <session-id> --vault-id <vault-id> --budget '{"type":"limit","max_list_cost":{"amount":"500","currency":"USD"}}'
+nouter-platform sessions update <session-id> --vault-id <vault-id> --budget 5
 ```
 
 The `span.*` events are the trace of each model request: `span.model_request_end` shows its input and output tokens.
@@ -177,10 +182,10 @@ The cycle is `create`, `stream`, `send` and `archive`. They need a workspace cre
 `sessions:read`: a workspace key, or a CLI session of someone with that role; an Admin API key of the organization
 gets a 403 `workspace_required`. `--environment` is required at create, and there is no default one.
 
-`--user-profile` sets `user_profile_id`; `--budget` takes a budget object as JSON, the same shape as
-`sessions update`; `--agent-version` pins one version of the agent instead of the last one; and `--metadata key=value`
-is repeatable, with the last value winning for a key. A 4xx from the create proves the session was not created, so the
-"run `sessions list`" warning only appears when there was no response or a 5xx.
+`--user-profile` sets `user_profile_id`; `--budget` takes dollars with up to two decimals (`5` or `5.25`);
+`--agent-version` pins one version of the agent instead of the last one; and `--metadata key=value` is repeatable,
+with the last value winning for a key. A 4xx from the create proves the session was not created, so the "run
+`sessions list`" warning only appears when there was no response or a 5xx.
 
 ```sh
 nouter-platform sessions create --agent <agent-id> --environment <environment-id> --title "Order 1234"

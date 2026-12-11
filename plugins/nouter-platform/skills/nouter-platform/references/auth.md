@@ -84,37 +84,46 @@ then `default`; an empty variable counts as unset. `NOUTER_PLATFORM_API_KEY` bea
 unset it when you switch profiles.
 
 `auth status` says which credential the CLI would use (`API key (NOUTER_PLATFORM_API_KEY)`, `federation (rule …)`,
-`login token` or `none`) without exchanging anything and without printing it. With `--json` it adds the credential
-source, the config directory, the two real file paths, the base URL and its source (`base_url_source`), the stored
-workspace, `installation_mismatch` and the `layout` (`legacy` or `profiles`); it always exits 0. In text it exits 1
-without a credential and 77 when the stored credential belongs to another installation. `auth print-credentials` shows
+`login token` or `none`) without printing it, and checks it against the server with `GET /v1/oma/me`: it exits 0 when
+the credential works, 1 without a credential, 77 when the server rejects it (or it belongs to another installation) and
+2 when it could not check (network or 5xx), in text and with `--json`. Federation is not exchanged: `Valid: not
+checked`. With a CLI session it also shows `Expires at` and `Idle cutoff`. Checking counts as use: it resets the idle
+timeout, not the session's maximum lifetime. Don't poll it from scripts. With `--json` it adds `"schema": 2`, the
+credential source and kind, `valid`, `validity_error`, `expires_at`, `idle_cutoff`, the config directory, the two real
+file paths, the base URL and its source (`base_url_source`), the stored workspace, `installation_mismatch` and the
+`layout` (`legacy` or `profiles`). `auth print-credentials` shows
 the same card of the
 profile, and with `--access-token` prints only the credential, without quotes or spaces, for `$(...)`; it is the only
 command that prints a secret. It reads the stored profile only: it does not consider `NOUTER_PLATFORM_API_KEY` or the
 federation, and with an `nps_` session it checks `/me` even without `--access-token`. A `nps_` session has no refresh:
 if it expired, the command fails with the log-in-again text and prints nothing.
 
-`login --admin --api-key` stores an Admin API key of the organization in the profile `admin` (or the one `--profile`
-names), with `credentialKind: "admin_key"`, and makes it active. Only `--profile` changes that profile:
-`NOUTER_PLATFORM_PROFILE` does not override it, so an administration credential cannot land in the everyday profile by
-surprise. `login --admin` without `--api-key` is not available yet: the API does not issue an organization session, so
-it fails at login with `ADMIN_SESSION_UNAVAILABLE` and exit 1 instead of storing a workspace session that gets a `403`
-on the first command. Until the API mints that session, the ways in are the Admin API key by stdin or the console; a
-CLI session or a workspace key that reaches an organization-only route gets the `403 organization_required`, and
-`workspaces rate-limits` (read and `set`) names the way out: `nouter-platform login --admin --api-key`, or an
-organization API key.
+`nouter-platform login --admin` opens the console and waits for an owner or an admin to approve the organization
+sign-in; the code comes back on a loopback server, and `--paste` and `--device` are rejected for this purpose. The CLI
+stores an `admin_session` in the profile `admin` (or the one `--profile` names) and does not activate it, so the active
+profile does not change; use it with `--profile admin` or `NOUTER_PLATFORM_PROFILE=admin`. The session lives 24 hours
+with a 1-hour idle cutoff, manages members, invitations and workspaces, and asks for a step-up of fifteen minutes that
+`elevate` confirms; `nouter-platform logout --profile admin` revokes it.
 
-`whoami` shows the organization, the service account when the credential is one, role and scopes, and with `--json` the
-installation and the session limits (expiry at seven days, the 24-hour idle cutoff and `elevated_until`). `logout`
-revokes the session in the server and then removes the local credential of the profile in effect, keeping its
-config; if the server does not answer it removes the local one and exits 2. `logout --all` does the same for every
-local profile with the per-session route and removes them all; it does not revoke the sessions of other machines. The
+`login --admin --api-key` stores an Admin API key of the organization in the profile `admin` (or the one `--profile`
+names), with `credentialKind: "admin_key"`, and does not activate it, like the browser sign-in. Only `--profile`
+changes which profile it is: `NOUTER_PLATFORM_PROFILE` does not override it, so an administration credential cannot
+land in the everyday profile by surprise. A CLI session of a workspace or a workspace key that reaches an
+organization-only route gets the `403 organization_required`, and `workspaces rate-limits` (read and `set`) names the
+way out: `nouter-platform login --admin`, an Admin API key, or the console.
+
+`whoami` shows the organization, the acting user (`User: <name> <email>`), the credential kind with its trimmed prefix
+(`Credential:`), the service account when the credential is one, the role of the acting user and scopes, and with
+`--json` the installation and the session limits (expiry at seven days, the 24-hour idle cutoff and `elevated_until`).
+`logout` revokes the session in the server and then removes the local credential of the profile in effect, keeping its
+config; if the server does not answer it removes the local one and exits 2. `logout --all` does the same for every local
+profile with the per-session route and removes them all; it does not revoke the sessions of other machines. The
 whole-account revocation moved to `auth sessions revoke --all`, which sends `DELETE /v1/oma/cli/sessions` and needs
 `--yes` or an interactive confirmation; without a terminal and without `--yes` it is a usage error and removes no local
 file. `auth sessions list` lists the user's sessions, `auth sessions revoke <session-id>` revokes one, and `elevate`
-renews the two-hour step-up that the destructive verbs ask for. `elevate` opens the console's elevation page
-(`/cli/elevate`), and `elevate --paste` works from a remote machine: the person opens the URL in any browser and pastes
-the code back in their own terminal.
+renews the step-up that the destructive verbs ask for: two hours for a workspace session and fifteen minutes for an
+organization session. `elevate` opens the console's elevation page (`/cli/elevate`), and `elevate --paste` works from a
+remote machine: the person opens the URL in any browser and pastes the code back in their own terminal.
 
 `profile list`, `profile get`, `profile set` and `profile activate` are local: they read or write the two files and
 `active_config` without a request. `profile get` shows the real config and credential paths, its `Layout:` (`legacy`
@@ -154,9 +163,10 @@ nouter-platform keys rotate ak_… --grace-period-seconds 3600 --yes
 nouter-platform keys revoke ak_… --yes
 ```
 
-`keys list` reads `GET /v1/oma/api_keys` and shows `id`, `name`, `prefix`, `status`, `scopes`, `expires_at` and
-`last_used_at`; the key value never comes back, only the `prefix`. `last_used_at` is in milliseconds in the JSON and the
-table prints it as ISO 8601 UTC.
+`keys list` reads `GET /v1/oma/api_keys` and shows `id`, `name`, `prefix`, the credential `TYPE` (`workspace` or
+`environment`), the `PRINCIPAL` (a user or a service account), `status`, `scopes`, `expires_at` and `last_used_at`; the
+key value never comes back, only the `prefix`. `last_used_at` is updated at most every 5 minutes, not on every request,
+and both the table and `--json` print it as RFC 3339 UTC.
 
 `keys create` posts to `POST /v1/oma/api_keys`. `--preset backend|ci` expands `KEY_PRESETS` and cannot be combined with
 `--scopes`; `--expires-at` takes an ISO 8601 instant and `--agent-id` binds the key to one agent.
@@ -207,7 +217,10 @@ runs the same own-key check as `keys rotate` and warns on `stderr` when the key 
 authenticated with; with a federated token (bearer transport) there is no key to compare, and a `403` from the list is
 a warning, not a block. `--json` prints the `api_key_deleted` response. Give the `id`, not the value. A key of
 a service account or a federated token gets `403` `admin_required` on the writes of service accounts and federation: an
-inhuman identity does not mint another, so those writes need a person's credential.
+inhuman identity does not mint another, so those writes need a person's credential. An organization session
+(`login --admin`, `npo_`) passes them when it is elevated; a workspace session (`nps_`) gets `403`
+`organization_required`. A change that gives a workload organization admin access gets `403` `console_required` and is
+made from the console.
 
 ## Service accounts
 
@@ -220,8 +233,13 @@ a workspace explain that code with `nouter-platform login --admin --api-key`.
 ```sh
 nouter-platform service-accounts list --json
 nouter-platform service-accounts create --name ci-runner --organization-role developer
+nouter-platform service-accounts update <service-account-id> --organization-role admin
 nouter-platform service-accounts archive <service-account-id>
 ```
+
+`update` changes the name, the organization role or both, and `workspaces list|add|remove` manage the membership with
+its three routes (see [resources](resources.md#service-accounts-and-their-workspaces)). The writes need a person's
+credential with `service_accounts:admin`.
 
 `name` matches `^[a-z0-9-]+$` and is unique in the organization; `organization_role` is `developer` or `admin`.
 Archiving is an idempotent soft delete that revokes the keys and federated tokens of the account in the same
