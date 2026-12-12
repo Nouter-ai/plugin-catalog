@@ -228,10 +228,15 @@ nouter-platform sessions connect <session-id> --verbose
 ```
 
 `sessions delete` removes one session for good with `DELETE /v1/sessions/{sessionId}`: its events, threads,
-resources, initial events and memory-store links go with it. It asks for `--yes`, needs `sessions:admin` and a CLI
-session asks to confirm it's you; a `running` session gets a 409 `session_running`. An archived session can be
-deleted, and a second delete gives a 404 `Session <id> does not exist; it may already have been deleted.`. A network
-failure does not prove the delete did not happen: run `sessions list` first.
+resources, initial events and memory-store links go with it. It asks for `--yes` and needs `sessions:admin`; a
+`running` session gets a 409 `session_running`. An archived session can be deleted, and a second delete gives a 404
+`Session <id> does not exist; it may already have been deleted.`. A network failure does not prove the delete did
+not happen: run `sessions list` first.
+
+A CI regression suite that opens sessions and deletes them uses a service account with `sessions:admin`: that
+credential deletes without elevation and needs nothing else. A person's CLI session (`nps_`/`npo_`) confirms once
+with `nouter-platform elevate`; the step-up retries only with a TTY and a CLI session, so a non-interactive script
+uses the service account.
 
 ```sh
 nouter-platform sessions delete <session-id> --yes

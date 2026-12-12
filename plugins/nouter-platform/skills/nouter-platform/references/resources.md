@@ -258,6 +258,47 @@ The routes, with their scope:
 A store that is mounted on a session appears in `sessions resources list` with its `memory_store_id`. Mounting one is
 not a flag of `sessions resources add` yet: that command takes a workspace file with `--file-id`.
 
+## Dreams
+
+A dream reads one memory store and the sessions you give it, reorganizes the store, and leaves the result in place
+(`update_existing`) or in another store (`create_new`, the server default). The five routes are in beta and the SDK
+sends the `dreaming-2026-04-21` header. A dream starts `pending` or `running` and ends `completed`, `failed` or
+`canceled`; a 409 means it is not terminal when archived or canceled.
+
+```sh
+nouter-platform dreams list --status completed --since 2026-12-01
+nouter-platform dreams get drm_123
+nouter-platform dreams create --memory-store-id memstore_123 --session-id ses_1 --session-id ses_2 --model claude-sonnet-4-5
+nouter-platform dreams archive drm_123 --yes
+nouter-platform dreams cancel drm_123
+```
+
+| Flag | Where | Effect |
+| --- | --- | --- |
+| `--include-archived` | list | Includes the archived dreams |
+| `--status <status>` | list | `pending`, `running`, `completed`, `failed` or `canceled`; repeat it or use commas |
+| `--since <date>` / `--until <date>` | list | Only dreams created after/before the instant (exclusive), `YYYY-MM-DD` or RFC 3339 |
+| `--memory-store-id <id>` | create | Required: the store the dream reads and writes |
+| `--session-id <session-id>` | create | Required: 1 to 100 sessions, no duplicates; repeat it |
+| `--model <model-id>` | create | Required: the model that runs the dream |
+| `--instructions <text>` | create | Free text that steers how the dream reads the sessions, 1 to 4,096 characters |
+| `--output-behavior create_new\|update_existing` | create | Where the result goes; without it the server uses `create_new` |
+| `--output-memory-store-id <id>` | create | With `update_existing` it is required and must equal `--memory-store-id` |
+| `--yes` | archive | Confirm the archival; it can't be undone |
+| `--json` | all five commands | Print the raw object or list |
+
+The routes, with their scope:
+
+| Method | Path | Scope |
+| --- | --- | --- |
+| `GET` | `/v1/dreams` | `memory:read` |
+| `POST` | `/v1/dreams` | `memory:write` |
+| `GET` | `/v1/dreams/{dreamId}` | `memory:read` |
+| `POST` | `/v1/dreams/{dreamId}/archive` | `memory:write` |
+| `POST` | `/v1/dreams/{dreamId}/cancel` | `memory:write` |
+
+`archive` asks for `--yes` and, with a CLI session, for elevation. `create`, `archive` and `cancel` do not retry.
+
 ## User profiles
 
 A user profile is one end customer of the workspace: the record the platform keeps for a person outside the
@@ -336,6 +377,39 @@ service-account key or a federated token gets 403 `admin_required`. A change tha
 access gets 403 `console_required` and is made from the console. The removal also needs `--yes` because it revokes the
 account's keys and tokens in that workspace.
 
+## Workspaces
+
+`workspaces create` and `workspaces update` write one workspace with typed flags; the body only carries the fields
+that were passed. `create` answers **201** and is the only workspaces write that does not ask for elevation.
+`update` asks for step-up with a CLI session, and the Default only accepts the color and the tags.
+
+```sh
+nouter-platform workspaces create --name ci --display-color '#112233' \
+  --allowed-inference-geos global,us --default-inference-geo us \
+  --session-retention-days 30 --tag env=ci
+nouter-platform workspaces update wrkspc_123 --name ci-2 --clear-message-logs-retention --clear-tags
+```
+
+The fields are the name (1 to 255 characters), the display color (`#RRGGBB`), the inference residency
+(`--allowed-inference-geos`, where `unrestricted` goes alone, and `--default-inference-geo`), the data retention
+(`--session-retention-days` and `--message-logs-retention-days`, positive integers that the deployment caps) and the
+tags (`--tag key=value`, repeatable, and keys can't start with `anthropic`). The update adds the three clears:
+`--clear-session-retention` and `--clear-message-logs-retention` send `null` so the workspace inherits again, and
+`--clear-tags` sends `{}`. A clear and its value flag are mutually exclusive, and no clear exists for the name or the
+color because the contract does not accept `null` there. `workspace_geo` is not a flag: the contract only accepts
+`us` and it is immutable.
+
+The update of the Default only accepts the color and the tags; the rest answers 409 `default_workspace_immutable`.
+The residency and the retention can answer 409 `workspace_residency_conflict` and `workspace_retention_conflict`.
+An organization session (`login --admin`) cannot send the residency or the retention: it gets 403
+`organization_session_field_not_allowed`, and the command says to use an Admin API key
+(`login --admin --api-key`) or the console.
+
+| Method | Path | Scope |
+| --- | --- | --- |
+| `POST` | `/v1/oma/workspaces` | `org_workspaces:admin` |
+| `POST` | `/v1/oma/workspaces/{id}` | `org_workspaces:admin` |
+
 ## Workspace members
 
 A workspace member is one person's access to a workspace, with one of three assignable roles: `workspace_admin`,
@@ -389,6 +463,10 @@ All of these are in `api/openapi.yaml`.
 | `POST` | `/v1/environments/{environmentId}` | `environments:write` |
 | `POST` | `/v1/environments/{environmentId}/archive` | `environments:admin` |
 | `DELETE` | `/v1/environments/{environmentId}` | `environments:admin` |
+| `POST` | `/v1/trigger_events` | `triggers:write` |
+| `GET` | `/v1/trigger_events/{triggerEventId}` | `triggers:write` |
+
+A send with `user_profile_id` or `session_id` also needs `sessions:write`: it writes a session of another person.
 
 The vault routes, with their scope:
 

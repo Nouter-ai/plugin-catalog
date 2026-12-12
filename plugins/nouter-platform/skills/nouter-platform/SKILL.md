@@ -14,18 +14,19 @@ calls to run work on the user's behalf. It is not the Anthropic API. If the requ
 
 - This is Nouter, not Anthropic. If the repo already talks to `@anthropic-ai/sdk` directly, or to
   `api.anthropic.com`, stop and ask: moving a client to Nouter is a decision, not a translation.
-- This guide documents `@nouter/platform-cli` `>=0.13.0 <0.14.0`, in lockstep with `@nouter/platform`. Before you use a
+- This guide documents `@nouter/platform-cli` `>=0.14.0 <0.15.0`, in lockstep with `@nouter/platform`. Before you use a
   command, run `nouter-platform --version`: if the version is outside that range, install the matching one
-  (`npm i -g @nouter/platform-cli@0.13.0`, or the same version as a devDependency of the repo) and check again. The
+  (`npm i -g @nouter/platform-cli@0.14.0`, or the same version as a devDependency of the repo) and check again. The
   paths and flags in this guide are the ones of that range.
 - The code calls Nouter through the SDK `@nouter/platform` (sessions, messages, usage) or the CLI `nouter-platform`
   (agents, environments, keys). Raw HTTP only when the user explicitly asks. `client.platform.request` is the raw
   transport for `/v1/oma/…` paths and throws the official `APIError`, not `PlatformApiError`; it is not `curl`. For a
   route outside `/v1/oma` that the SDK does not type (for example `/v1/sessions/{id}/outputs`), call it with
   `client.anthropic.get(path, options)`: `client.anthropic` is the official client, public and readonly.
-- `baseURL` is required: the SDK has no default host. It comes from the `baseURL` option or from
-  `NOUTER_PLATFORM_BASE_URL`. `NOUTER_PLATFORM_API_KEY` is the CLI's variable; the SDK never reads it, it receives the
-  key through `apiKey`.
+- The SDK has no default host: `baseURL` > `NOUTER_PLATFORM_BASE_URL` > the profile's `baseUrl`, and without any of
+  them it throws. Its credential resolves as `apiKey`/`authToken` option > the `profile` option >
+  `NOUTER_PLATFORM_API_KEY` > the active CLI profile; `new NouterPlatform()` takes the profile `nouter-platform login`
+  wrote, and an `nps_`/`npo_` credential goes as `Authorization: Bearer`.
 - The model is never a fixed list: it comes from a Model Card of the organization, with its `model_id` and its price.
 - The contract is `api/openapi.yaml` at the pinned commit. If a route or a parameter is not there, it does not exist;
   do not use it from memory.
@@ -166,6 +167,11 @@ accepts.
 | `nouter-platform memory-stores memory-versions list <memory-store-id>` | List the versions, newest first and auto-paginated, with the audit filters (`GET /v1/memory_stores/{memoryStoreId}/memory_versions`, `memory:read`) |
 | `nouter-platform memory-stores memory-versions get <memory-store-id> <memory-version-id>` | Show one version; `--content` prints only its content and `--json` the raw object (`GET /v1/memory_stores/{memoryStoreId}/memory_versions/{memoryVersionId}`, `memory:read`) |
 | `nouter-platform memory-stores memory-versions redact <memory-store-id> <memory-version-id> --yes` | Scrub the content of a historical version; it can't be undone, needs `memory:admin`, and a live head is a 409 (`POST /v1/memory_stores/{memoryStoreId}/memory_versions/{memoryVersionId}/redact`) |
+| `nouter-platform dreams list [--include-archived]` | List the dreams, auto-paginated (`GET /v1/dreams`, `memory:read`); the archived ones are hidden by default |
+| `nouter-platform dreams get <dream-id>` | Show one dream with its status, model, outputs and usage (`GET /v1/dreams/{dreamId}`, `memory:read`) |
+| `nouter-platform dreams create --memory-store-id <memory-store-id> --session-id <session-id> --model <model-id>` | Start a dream; `--session-id` repeats and takes 1 to 100, and `--output-behavior update_existing` needs `--output-memory-store-id` (`POST /v1/dreams`, `memory:write`) |
+| `nouter-platform dreams archive <dream-id> --yes` | Archive one; it can't be undone, needs `memory:write`, and a CLI session asks to confirm it's you (`POST /v1/dreams/{dreamId}/archive`) |
+| `nouter-platform dreams cancel <dream-id>` | Stop a pending or running dream; it doesn't retry (`POST /v1/dreams/{dreamId}/cancel`, `memory:write`) |
 | `nouter-platform service-accounts list` | List the service accounts |
 | `nouter-platform service-accounts create --name ci-runner --organization-role developer` | Create one |
 | `nouter-platform service-accounts archive <service-account-id>` | Archive one |
@@ -185,6 +191,8 @@ accepts.
 | `nouter-platform federation token` | Exchange the federated identity for a platform access token |
 | `nouter-platform workspaces list [--include-archived]` | List them; the archived ones are hidden by default |
 | `nouter-platform workspaces get <workspace-id>` | Show one workspace; `default` reads the Default (`GET /v1/oma/workspaces/{id}`) |
+| `nouter-platform workspaces create --name <name> [--display-color <#RRGGBB>]` | Create a workspace with its residency, retention and tags; it is the only workspaces write that doesn't ask for elevation (`POST /v1/oma/workspaces`, `org_workspaces:admin`) |
+| `nouter-platform workspaces update <workspace-id> [--name <name>]` | Update one workspace; the Default only accepts the color and the tags, and a clear sends `null` (`POST /v1/oma/workspaces/{id}`, `org_workspaces:admin`, elevation) |
 | `nouter-platform workspaces archive <workspace-id> --yes` | Archive one; it can't be undone (`POST /v1/oma/workspaces/{id}/archive`) |
 | `nouter-platform workspaces rate-limits <workspace-id>` | Read its limits, inherited ones with `--include-inherited` (`GET /v1/oma/workspaces/{id}/rate_limits`) |
 | `nouter-platform workspaces rate-limits set <workspace-id> --model <model> --limiter <limiter> --value <n>` | Set one override; `--clear` removes it (`POST /v1/oma/workspaces/{id}/rate_limits`) |
@@ -218,7 +226,7 @@ accepts.
 | `nouter-platform sessions stream <session-id>` | Follow a session: the last turn from the history, then the live stream, until idle, terminated or deleted (`GET /v1/sessions/{sessionId}/events/stream`) |
 | `nouter-platform sessions connect <session-id>` | Attach the terminal to a session: it prints the full history, follows the live stream and sends what you type as a `user.message`; `:allow`, `:deny` and `:interrupt` answer a tool call, `:quit` and Ctrl-C detach with `Detached.`, and in terminated or archived it is read-only (`GET /v1/sessions/{sessionId}/events`, `sessions:read` and `sessions:write`) |
 | `nouter-platform sessions archive <session-id> --yes` | Archive one; it can't be undone, a running session gets a 409, and a CLI session asks to confirm it's you (`POST /v1/sessions/{sessionId}/archive`) |
-| `nouter-platform sessions delete <session-id> --yes` | Delete one for good with its events, threads, resources and memory-store links; an archived session can be deleted, a second delete gives 404, a running one gets a 409, it needs `sessions:admin` and a CLI session asks to confirm it's you (`DELETE /v1/sessions/{sessionId}`) |
+| `nouter-platform sessions delete <session-id> --yes` | Delete one for good with its events, threads, resources and memory-store links; an archived session can be deleted, a second delete gives 404, a running one gets a 409. It needs `sessions:admin`: a service account with it deletes without elevation, and a person's CLI session confirms once with `nouter-platform elevate` (`DELETE /v1/sessions/{sessionId}`) |
 | `nouter-platform sessions outputs list <session-id>` | List the files one session produced (`GET /v1/sessions/{sessionId}/outputs`) |
 | `nouter-platform sessions outputs get <session-id> <filename>` | Write one output to a file in 0600, never overwriting without `--force` (`GET /v1/sessions/{sessionId}/outputs/{filename}`) |
 | `nouter-platform sessions outputs get <session-id> <filename> --stdout` | Print the output to stdout: sanitized text in a terminal, byte-identical through a pipe |
@@ -243,6 +251,8 @@ accepts.
 | `nouter-platform deployments run <deployment-id>` | Run it now; a paused or archived one does not run (`POST /v1/deployments/{deploymentId}/run`) |
 | `nouter-platform deployment-runs list --trigger event` | List the runs, filtered by deployment, agent, trigger and outcome (`GET /v1/deployment_runs`) |
 | `nouter-platform deployment-runs get <run-id>` | Show one run with its trigger, session or error (`GET /v1/deployment_runs/{deploymentRunId}`) |
+| `nouter-platform trigger-events send -f <path>` | Send an event that runs a deployment, from a YAML or JSON document with one object (`POST /v1/trigger_events`, `triggers:write`); the idempotency key goes in the body, and the CLI prints it on stderr |
+| `nouter-platform trigger-events get <trigger-event-id>` | Show one trigger event with its status, attempts, run or session and error (`GET /v1/trigger_events/{triggerEventId}`, `triggers:write`) |
 | `nouter-platform models list [--lifecycle <stage>]` | List the catalogue, with its lifecycle and data policy; `--lifecycle` takes `active`, `deprecated` or `retired`, repeated or comma-separated, and without it the server lists `active` and `deprecated` (`GET /v1/models`) |
 | `nouter-platform models get <model-id>` | One model by exact id, with its data policy (`GET /v1/models/{modelId}`) |
 | `nouter-platform files list [--scope-id <session-id>]` | List the workspace files, auto-paginated; `--scope-id` reads one session's (`GET /v1/files`, needs `files:read`) |
@@ -253,6 +263,7 @@ accepts.
 | `nouter-platform messages create --model <model-id> --message <json> --max-tokens <n>` | Send messages and print the text; a workspace API key with `messages:write` (`POST /v1/messages`) |
 | `nouter-platform messages count-tokens --model <model-id> --message <json>` | Count the tokens of a message without creating it, with the same key and `messages:write` (`POST /v1/messages/count_tokens`) |
 | `nouter-platform usage --days 7 --group-by day,model` | Read the usage and the cost, one page at a time |
+| `nouter-platform usage cost --since 2026-11-01 --until 2026-11-30 --group-by model` | Read the organization's cost report, auto-paginated, in cents with six decimals (`GET /v1/oma/cost`, `usage:read`) |
 | `nouter-platform usage limits --agent-id <agent-id>` | Read the effective usage limits of the organization, or of an agent |
 | `nouter-platform usage limits set --org-month 200 --yes` | Set or clear the spend limits in dollars; the elevated session of an owner or an admin, or an Admin API key with `settings:admin` (`POST /v1/oma/usage_limits`) |
 | `nouter-platform usage rate-limits` | Read the deployment's request limits per minute and per day, and one entry per API key |
@@ -261,6 +272,15 @@ accepts.
 | `nouter-platform keys rotate <key-id> --grace-period-seconds 3600 --yes` | Rotate a key with a grace period and print the new one once |
 | `nouter-platform keys revoke <key-id> --yes` | Revoke a key; warns when it is the key this process uses |
 | `nouter-platform keys update <key-id> --status disabled` | Rename a key or enable/disable it; the scopes are not edited, they are rotated (`PATCH /v1/oma/api_keys/{id}`, `keys:write`, an elevated CLI session) |
+
+`trigger-events send` takes the body of `POST /v1/trigger_events` as a YAML or JSON document with one object; the
+`idempotency_key` travels in the body, and the CLI generates a v4 UUID when neither the document nor
+`--idempotency-key` has one, prints the key on stderr before the request, and never retries the POST. A new event
+answers 202 and a repeated key with the same body answers 200, both printed the same way; the same key with another
+body is 409 `idempotency_key_reused`. Follow the event with `nouter-platform trigger-events get <trigger-event-id>` and
+the run with `nouter-platform deployment-runs list --trigger event` or `nouter-platform deployment-runs get <run-id>`;
+a full queue answers 429 `too_many_pending_events` with `Retry-After` in seconds. A send with `user_profile_id` or
+`session_id` also needs `sessions:write`.
 
 ## Service accounts and their workspaces
 
@@ -312,6 +332,16 @@ and version redacts ask for `--yes` and cannot be undone; deleting a store makes
 unreachable through the API (the server does not purge them).
 A store mounted on a session appears in `sessions resources list` by its `memory_store_id`.
 [resources](references/resources.md#memory-stores) has the full flag and route tables.
+
+## Dreams
+
+A dream reads a memory store and the sessions you give it, reorganizes the store, and leaves the result in place or
+in another store. The five routes are in beta: the SDK sends the `dreaming-2026-04-21` header for you, and they need
+`memory:read` or `memory:write`. `dreams list` auto-paginates and hides the archived ones; `dreams create` answers 201
+and needs `--memory-store-id`, `--session-id` (1 to 100, without duplicates) and `--model`. `dreams archive` cannot be
+undone, asks for `--yes` and, with a CLI session, asks to confirm it's you (elevation); `dreams cancel` stops a
+pending or running dream and does not retry. Archiving or canceling a dream that is not terminal answers a 409.
+[resources](references/resources.md#dreams) has the full flag and route tables.
 
 ## Logging in from an agent
 
@@ -380,6 +410,9 @@ A store mounted on a session appears in `sessions resources list` by its `memory
 - `sessions delete` is a hard delete that cascades to the events, threads, resources, initial events and memory-store
   links. An archived session can be deleted and a second delete gives 404; a network failure does not prove that it
   did not happen, so run `sessions list` before retrying.
+- A regression suite that opens sessions with a person's CLI session cannot delete them without elevation: run the
+  suite with a service account that has `sessions:admin` (the `backend` preset includes it), which deletes without
+  elevation, or elevate once with `nouter-platform elevate` before deleting.
 - `sessions threads stream` does not replay earlier events, unlike `sessions stream`: it only prints what happens
   from the moment it opens, so read `sessions threads events` for the history.
 - `sessions threads archive` leaves the thread in `terminated`; it is not a hard delete, and the session keeps its
@@ -391,6 +424,18 @@ A store mounted on a session appears in `sessions resources list` by its `memory
 - `workspaces` (`GET /v1/oma/workspaces`) reads with `org_workspaces:read` and archives or sets limits with
   `org_workspaces:admin`. A workspace session gets a 403 `organization_required`, and so does a workspace key; use
   the organization session of `nouter-platform login --admin` or an **Admin API key** of the organization.
+- `workspaces create` creates one with `--name`, `--display-color`, `--allowed-inference-geos`,
+  `--default-inference-geo`, `--session-retention-days`, `--message-logs-retention-days` and repeatable
+  `--tag key=value` flags; it sends only the fields passed and is the only workspaces write that does not go through
+  the elevation. `workspaces update` changes the same fields and adds `--clear-session-retention`,
+  `--clear-message-logs-retention` and `--clear-tags`, which send `null` and `{}` so the workspace inherits again and
+  loses its tags; a clear and its value flag are mutually exclusive. The Default only accepts the color and the tags:
+  the rest answers 409 `default_workspace_immutable`, and the residency and the retention can answer 409
+  `workspace_residency_conflict` and `workspace_retention_conflict`. `unrestricted` goes alone in
+  `--allowed-inference-geos`, and `workspace_geo` is not a flag: the contract only accepts `us` and it is immutable.
+  An organization session (`login --admin`) cannot send the residency or the retention: it gets 403
+  `organization_session_field_not_allowed`, and the CLI says to use an Admin API key (`login --admin --api-key`) or
+  the console. The SDK exposes the two calls as `client.platform.workspaces.create` and `update`.
 - `workspaces members` administers the membership of one workspace: `list` and `get` read, `add` and `update` set
   the role, and `remove` takes the person out. The five routes need an organization credential with
   `org_workspaces:read` and the role check of the workspace: the session of `nouter-platform login --admin` (an owner
@@ -464,6 +509,11 @@ A store mounted on a session appears in `sessions resources list` by its `memory
   with 400 because it is not an MCP credential.
 - The session cost is in cents (`"4"` is `US$0.04`) and the usage cost is in micro-USD (`"3402110"` is `US$3.40211`).
   Do not mix the two units, and do not convert one into the other.
+- `usage cost` reads the org report of `GET /v1/oma/cost` in cents with six decimals: `"41280.000000"` is `US$412.80`,
+  not micro-USD, and `client.platform.cost.list` returns the same string. `requests` is `null` on the charge rows
+  (`session_usage` and `web_search`) and on every row with `group_by[]=cost_type` or `token_type`; the table prints
+  `-` and the footer adds only the numbers it has. Grouping or filtering by an actor needs `members:read` and answers
+  `403 scope_insufficient` without it; `api_key_id` never asks for that scope.
 - A skill is published from its directory. A console `display_name` that differs from the frontmatter `name` makes
   `apply` create a second skill; see [skills](references/skills.md).
 - `skills create` takes a directory with `SKILL.md` at its root or a `.zip`, and `skills versions create` uploads a

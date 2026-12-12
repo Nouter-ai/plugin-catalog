@@ -74,11 +74,28 @@ The CSV export is the same report: `client.platform.usage.export({ days: "7" })`
 ## The cost report
 
 `GET /v1/oma/cost` reads the cost of the organization in a range: `starting_at` and `ending_at`, `time_bucket_width`
-(`1m`, `1h` or `1d`), up to five `group_by[]` dimensions (`model`, `workspace_id`, `cost_type`, `token_type`, …) and the
-same `*_ids[]` filters as the usage report. Each row has its `group` and a `cost` whose `amount` and `list_amount`
-are decimal strings in cents with six decimals (`currency: "USD"`). `order_by` is `amount`, `list_amount` or
-`time`; pass the response's `next_page` back as `page`, an opaque cursor tied to the same filters.
+(`1m`, `1h` or `1d`), up to five `group_by[]` dimensions (the 17 of the contract's enum; `cost_type` and `token_type`
+don't count) and the same `*_ids[]` filters as the usage report. Each row has its `group` and a `cost` whose `amount`
+and `list_amount` are decimal strings in cents with six decimals (`currency: "USD"`). `order_by` is `amount`,
+`list_amount` or `time`; pass the response's `next_page` back as `page`, an opaque cursor tied to the same filters.
+`requests` is `null` on the charge rows and with `cost_type` or `token_type`, so a total adds only the numbers it has.
 Reading needs `usage:read`; a workspace key only sees its own workspace.
+
+```ts
+const cost = await client.platform.cost.list({
+  starting_at: "2026-11-01",
+  ending_at: "2026-12-01",
+  group_by: ["model"],
+  limit: 1000,
+});
+for (const row of cost.data) {
+  console.log(row.group.model, row.cost.amount); // a string in cents with six decimals, like "41280.000000"
+}
+```
+
+The SDK sends both range extremes and serializes the arrays as `group_by[]=model`; `next_page` is still yours to
+follow, because `limit` only sets the page size. Grouping or filtering by an actor needs `members:read` and answers
+`403 scope_insufficient` without it; `api_key_id` never asks for that scope.
 
 ## The usage from the CLI
 
