@@ -4,9 +4,10 @@ Every call to the platform carries one credential: an API key (`np_…`), a fede
 session. The key is minted once and lives in the environment, never in `argv` and never in a file in the repo. The
 console is used for the first key and to revoke; the rest is the CLI or the SDK.
 
-`baseURL` is required and the SDK has no default host, so set `NOUTER_PLATFORM_BASE_URL` (for example
-`https://platform.nouter.ai`) in the same process. `NOUTER_PLATFORM_API_KEY` is the CLI's variable; the SDK never reads
-it, it receives the key through `apiKey` when the backend builds the client.
+The SDK has no default host: `baseURL` > `NOUTER_PLATFORM_BASE_URL` (for example `https://platform.nouter.ai`) > the
+profile's `baseUrl`, and without any it throws. Its credential resolves as `apiKey`/`authToken` option > the `profile`
+option > `NOUTER_PLATFORM_API_KEY` > the active CLI profile; `new NouterPlatform()` takes the credential that
+`nouter-platform login` wrote.
 
 ## The first key
 

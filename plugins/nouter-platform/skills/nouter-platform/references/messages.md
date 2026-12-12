@@ -12,8 +12,9 @@ tour. A model with no card in the organization is a `404`, and the envelopes are
 
 `client.anthropic` is a full `Anthropic` client from `@anthropic-ai/sdk`, mounted at the platform base URL. Its
 `messages` resource is the official one: `create`, `stream` and `countTokens`. The key goes in `apiKey`, which the SDK
-sends as `x-api-key` for the platform; the SDK never reads `NOUTER_PLATFORM_API_KEY`, so pass the variable through
-`apiKey`.
+sends as `x-api-key` for the platform. The SDK resolves the credential as `apiKey`/`authToken` option > the `profile`
+option > `NOUTER_PLATFORM_API_KEY` > the active CLI profile, so `new NouterPlatform()` takes the credential that
+`nouter-platform login` wrote; for `/v1/messages` that credential must be a workspace API key, not a CLI session.
 
 ```ts
 import { NouterPlatform } from "@nouter/platform";
