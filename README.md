@@ -64,8 +64,9 @@ los repone después de copiar la skill. Una familia nueva sin texto la frena el 
 ### Editores
 
 `schema/editors.json` es la copia pública de los editores del Directory: quién publica, con solo cuatro datos por editor:
-`editorId` (el slug estable), `kind` (`nouter`, `anthropic` o `partner`), `name` —el `publisher` que usa el índice— y
-`verified`. Hoy son `nouter` y `anthropic`, los dos verificados.
+`editorId` (el slug estable), `kind` (`nouter`, `anthropic`, `partner` u `organization`), `name` —el `publisher` que usa
+el índice— y `verified`. Hoy son `nouter` y `anthropic`, los dos verificados. Un `organization` es un espacio cliente que
+publica a su nombre: puede quedar sin verificar, y sus items se listan igual, sin el sello.
 
 El CI cruza cada entrada del índice —cada plugin y cada skill suelta— contra su editor: el `publisher` tiene que ser el
 `name` de un editor, el `verified` de la entrada tiene que coincidir con el del editor (en las dos direcciones) y un item
