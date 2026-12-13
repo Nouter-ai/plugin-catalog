@@ -14,9 +14,9 @@ calls to run work on the user's behalf. It is not the Anthropic API. If the requ
 
 - This is Nouter, not Anthropic. If the repo already talks to `@anthropic-ai/sdk` directly, or to
   `api.anthropic.com`, stop and ask: moving a client to Nouter is a decision, not a translation.
-- This guide documents `@nouter/platform-cli` `>=0.14.0 <0.15.0`, in lockstep with `@nouter/platform`. Before you use a
+- This guide documents `@nouter/platform-cli` `>=0.15.0 <0.16.0`, in lockstep with `@nouter/platform`. Before you use a
   command, run `nouter-platform --version`: if the version is outside that range, install the matching one
-  (`npm i -g @nouter/platform-cli@0.14.0`, or the same version as a devDependency of the repo) and check again. The
+  (`npm i -g @nouter/platform-cli@0.15.0`, or the same version as a devDependency of the repo) and check again. The
   paths and flags in this guide are the ones of that range.
 - The code calls Nouter through the SDK `@nouter/platform` (sessions, messages, usage) or the CLI `nouter-platform`
   (agents, environments, keys). Raw HTTP only when the user explicitly asks. `client.platform.request` is the raw
@@ -184,10 +184,15 @@ accepts.
 | `nouter-platform federation issuers create --name github --provider github --issuer-url <url>` | Create one |
 | `nouter-platform federation issuers archive <issuer-id>` | Archive one |
 | `nouter-platform federation issuers get <issuer-id>` | Show one with its provider, JWKS and token lifetime (`GET /v1/oma/federation_issuers/{id}`, `federation:read`, an organization credential) |
+| `nouter-platform federation issuers update <issuer-id> --name renamed` | Edit only what you pass; `--jwks-url` replaces the whole JWKS (`POST /v1/oma/federation_issuers/{id}`, `federation:admin`, an organization credential with elevation) |
 | `nouter-platform federation rules list --issuer <issuer-id>` | List the federation rules |
 | `nouter-platform federation rules create --name ci --issuer <issuer-id> --service-account <id> --subject-prefix <prefix> --workspace <workspace-id> --scopes <scopes>` | Create one |
 | `nouter-platform federation rules archive <rule-id>` | Archive one |
 | `nouter-platform federation rules get <rule-id>` | Show one with its target, match and scopes (`GET /v1/oma/federation_rules/{id}`, `federation:read`, an organization credential) |
+| `nouter-platform federation rules update <rule-id> --name ci --subject-prefix repo:acme/` | Edit only what you pass; the match and the target are replaced whole (`POST /v1/oma/federation_rules/{id}`, `federation:admin`, an organization credential with elevation) |
+| `nouter-platform federation rules workspaces list <rule-id>` | List the workspaces of a rule with the default one marked (`GET /v1/oma/federation_rules/{id}/workspaces`, `federation:read`, an organization credential) |
+| `nouter-platform federation rules workspaces add <rule-id> --workspace-id <workspace-id>` | Enable the rule for one workspace (`POST /v1/oma/federation_rules/{id}/workspaces`, `federation:admin`, an organization credential with elevation) |
+| `nouter-platform federation rules workspaces remove <rule-id> <workspace-id>` | Remove one workspace; it isn't idempotent and a missing membership gives 404 (`DELETE /v1/oma/federation_rules/{id}/workspaces/{workspace_id}`, `federation:admin`, an organization credential with elevation) |
 | `nouter-platform federation token` | Exchange the federated identity for a platform access token |
 | `nouter-platform workspaces list [--include-archived]` | List them; the archived ones are hidden by default |
 | `nouter-platform workspaces get <workspace-id>` | Show one workspace; `default` reads the Default (`GET /v1/oma/workspaces/{id}`) |
@@ -201,6 +206,17 @@ accepts.
 | `nouter-platform workspaces members add <workspace-id> --user-id <user-id> --workspace-role <role>` | Add a person to the workspace; needs an Admin API key with `org_workspaces:admin` (`POST /v1/oma/workspaces/{id}/members`) |
 | `nouter-platform workspaces members update <workspace-id> <user-id> --workspace-role <role>` | Change the role of one member; needs an Admin API key with `org_workspaces:admin` (`POST /v1/oma/workspaces/{id}/members/{userId}`) |
 | `nouter-platform workspaces members remove <workspace-id> <user-id> --yes` | Remove one member and revoke their keys and sessions; needs an Admin API key with `org_workspaces:admin` (`DELETE /v1/oma/workspaces/{id}/members/{userId}`) |
+| `nouter-platform organization users list` | List the members of the organization with their role and key count (`GET /v1/oma/tenants/{tenantId}/members`, `members:read`, an organization credential) |
+| `nouter-platform organization users get <user-id>` | Show one member with their role, key count and creation date (`GET /v1/oma/tenants/{tenantId}/members/{userId}`, `members:read`, an organization credential) |
+| `nouter-platform organization users update <user-id> --role <role> --yes` | Change one member's role; the server applies the rules (an admin can't touch owner or admin, and the last owner is protected) (`PATCH /v1/oma/tenants/{tenantId}/members/{userId}`, `members:admin`, an elevated organization credential) |
+| `nouter-platform organization users remove <user-id> --yes` | Remove one member and revoke their keys; it is not idempotent, so a retry gives 404 (`DELETE /v1/oma/tenants/{tenantId}/members/{userId}`, `members:admin`, an elevated organization credential) |
+| `nouter-platform organization invites list` | List the pending and expired invitations with their role and expiration; accepted ones are not in the list (`GET /v1/oma/tenants/{tenantId}/invitations`, `members:admin`, an organization credential) |
+| `nouter-platform organization invites get <invite-id>` | Show one invitation with its real status and who accepted it; a revoked one gives 404 (`GET /v1/oma/tenants/{tenantId}/invitations/{invitationId}`, `members:admin`, an organization credential) |
+| `nouter-platform organization invites create --email <email> --role <role>` | Create an invitation and print its link; it is additive, so each call creates another invitation and another link (`POST /v1/oma/tenants/{tenantId}/invitations`, `members:admin`, an elevated organization credential) |
+| `nouter-platform organization invites delete <invite-id> --yes` | Revoke one pending invitation; it is not idempotent and a 404 can mean it was accepted or cannot be revoked (`DELETE /v1/oma/tenants/{tenantId}/invitations/{invitationId}`, `members:admin`, an elevated organization credential) |
+| `nouter-platform organization ip-allowlist get` | Show the IP allowlist of the organization with its ETag; without a saved list it prints an empty one (`GET /v1/oma/ip_allowlist`, `settings:read`, an organization credential) |
+| `nouter-platform organization ip-allowlist update --ip-range <cidr>` | Replace the whole list; repeat `--ip-range` and set `--description <cidr>=<text>`, `--apply-to-admins` or `--no-apply-to-admins`; it reads the ETag and sends `If-Match`, and turning the control on (an empty list becoming non-empty), a removal or a change of `apply_to_admins` needs `--yes` (`PUT /v1/oma/ip_allowlist`, `settings:admin`, an elevated organization credential) |
+| `nouter-platform organization compliance get` | Show the descriptor of the deployment: workspace and inference geos, the default geo, the retention, the subprocessors with their DPA status, the DPA URL, the legal text version and the certifications (`GET /v1/oma/compliance`, `privacy:read`, an organization credential) |
 | `nouter-platform privacy export-requests get <export-request-id> --workspace <workspace-id>` | Show one person's data export request; the route asks for its workspace (`GET /v1/oma/privacy/export_requests/{exportRequestId}`) |
 | `nouter-platform webhooks list` | List the organization webhook endpoints |
 | `nouter-platform webhooks create --url <https-url> --event session.status_idled` | Create an endpoint and print its signing secret once |
@@ -310,6 +326,31 @@ elevation. A change that gives a workload organization admin access, such as `up
 target of a live federation rule, gets 403 `console_required` and is made from the console.
 The other direction, `workspaces service_accounts`, is not a command: the route does not exist yet.
 
+## Federation
+
+A federation issuer (`fdis_…`) is the OIDC provider a workload trusts, and a federation rule (`fdrl_…`) ties it to a
+service account with a match, a workspace, scopes and a token lifetime. `update` changes only the flags you pass:
+`--jwks-url` replaces the whole JWKS configuration, and the match and the target of a rule are replaced whole, so
+`--subject-prefix`, `--audience` or `--claim` rebuild the match and it needs a prefix or a claim.
+
+```sh
+nouter-platform federation issuers update <issuer-id> --name github-actions
+nouter-platform federation rules update <rule-id> --service-account <id> --subject-prefix repo:acme/ \
+  --workspace <workspace-id>
+nouter-platform federation rules workspaces list <rule-id>
+nouter-platform federation rules workspaces add <rule-id> --workspace-id <workspace-id>
+nouter-platform federation rules workspaces remove <rule-id> <workspace-id>
+```
+
+The membership is `{ workspace_id, is_default }`, and when the rule applies to all workspaces the server synthesizes
+those of the target. `add` refuses a rule that applies to all and a target that isn't a member of the workspace;
+`remove` isn't idempotent: a workspace that wasn't a member gives 404, and leaving the rule without one gives 400.
+
+The editions and every write of the membership need a person's credential with `federation:admin` and elevation; an
+organization session from `login --admin` (`npo_`) passes it when elevated, and a service-account key or a federated
+token gets 403 `admin_required`. Editing an issuer or a rule that backs an admin target from a CLI session gets 403
+`console_required` and is made from the console. `workspaces list` is a read: it doesn't elevate.
+
 ## Memory stores
 
 A memory store keeps the memories of an agent or a project as UTF-8 files under `/`, and every write leaves a
@@ -380,6 +421,9 @@ pending or running dream and does not retry. Archiving or canceling a dream that
 - `cost_micros` is a string and it can be `null`; do not compare it as a number.
 - A `POST` through `client.platform` is not retried. Decisions are not idempotent; run them again only on purpose.
 - A `429` carries `Retry-After`; wait that long instead of retrying in a loop.
+- The `organization` commands take an organization credential: `login --admin` or an Admin API key. The four writes
+  elevate and don't retry. `invites create` prints the link, which carries the token: treat it as a credential; the
+  bare token only comes out with `--json`.
 - The six batch routes are in the contract but mount only with `MESSAGE_BATCHES_ENABLED`, which is not on in the
   environments yet: they wait for their own stage. Do not call one from memory; [pending](references/pending.md) has
   the owner and the plan.

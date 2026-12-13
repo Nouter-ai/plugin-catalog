@@ -280,6 +280,14 @@ the JWT's remaining life, never under 60 seconds, capped by the issuer and by `F
 denial is always the same `401 authentication_error` with `Authentication failed`; the reason stays in the federation
 auth history, never in the response.
 
+`federation issuers update` and `federation rules update` write with `federation:admin`, and
+`federation rules workspaces list|add|remove` read and write the membership of a rule. The three writes are
+`personOnly` and need elevation from a CLI session; editing an issuer or a rule that backs an admin target from a CLI
+session gets 403 `console_required` and is made from the console. `update` sends only what you pass: `--jwks-url`
+replaces the whole JWKS configuration, and the match and the target of a rule are replaced whole. `workspaces remove`
+doesn't ask for confirmation and isn't idempotent in Nouter: a workspace that wasn't a member gives 404
+`workspace_not_found`, and leaving the rule without one gives 400 `invalid_body`.
+
 ## API routes
 
 All of these are in `api/openapi.yaml`; the scope is the one the route asks for.
@@ -299,11 +307,16 @@ All of these are in `api/openapi.yaml`; the scope is the one the route asks for.
 | `GET` | `/v1/oma/federation_issuers` | `federation:read` |
 | `POST` | `/v1/oma/federation_issuers` | `federation:admin` |
 | `GET` | `/v1/oma/federation_issuers/{id}` | `federation:read` |
+| `POST` | `/v1/oma/federation_issuers/{id}` | `federation:admin` |
 | `POST` | `/v1/oma/federation_issuers/{id}/archive` | `federation:admin` |
 | `GET` | `/v1/oma/federation_rules` | `federation:read` |
 | `POST` | `/v1/oma/federation_rules` | `federation:admin` |
 | `GET` | `/v1/oma/federation_rules/{id}` | `federation:read` |
+| `POST` | `/v1/oma/federation_rules/{id}` | `federation:admin` |
 | `POST` | `/v1/oma/federation_rules/{id}/archive` | `federation:admin` |
+| `GET` | `/v1/oma/federation_rules/{id}/workspaces` | `federation:read` |
+| `POST` | `/v1/oma/federation_rules/{id}/workspaces` | `federation:admin` |
+| `DELETE` | `/v1/oma/federation_rules/{id}/workspaces/{workspace_id}` | `federation:admin` |
 | `POST` | `/v1/oauth/token` | public: the signed assertion is the credential |
 
 ## Pitfalls

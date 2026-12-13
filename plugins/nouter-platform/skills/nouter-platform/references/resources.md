@@ -445,6 +445,89 @@ member and add them again. The SDK exposes the five calls as `client.platform.wo
 The scope is the floor: the route also checks the caller's role against the workspace, and only an owner or admin of
 the organization, or a `workspace_admin` of that workspace, can write.
 
+## The organization: members, invitations and controls
+
+The organization is the tenant of the credential. The CLI takes its id from `GET /v1/oma/me` (`tenant`, or the first
+of `tenants`) and never from a saved profile; a credential without an organization exits 64 and asks for
+`nouter-platform login --admin`. The reads take an organization credential: the session of `nouter-platform login
+--admin` or an Admin API key. The writes (`users update`, `users remove`, `invites create`, `invites delete` and
+`ip-allowlist update`) go through the CLI elevation and are not retried; an Admin API key writes without a step-up.
+The controls below don't take a tenant: their routes belong to the organization of the credential itself.
+
+```sh
+nouter-platform organization users list
+nouter-platform organization users get user_123
+nouter-platform organization users update user_123 --role admin --yes
+nouter-platform organization users remove user_123 --yes
+nouter-platform organization invites list
+nouter-platform organization invites get inv_123
+nouter-platform organization invites create --email ana@acme.test --role developer
+nouter-platform organization invites delete inv_123 --yes
+nouter-platform organization ip-allowlist get
+nouter-platform organization ip-allowlist update --ip-range 203.0.113.0/24 --ip-range 198.51.100.0/24
+nouter-platform organization compliance get
+```
+
+A member has one of the five roles (`owner`, `admin`, `developer`, `billing` or `user`), a key count and a creation
+date. The server applies the rules: only an owner assigns `owner` or `admin`, and the last owner is protected. Repeating
+the same role answers success without writing. `users remove` revokes the member's personal keys and is not idempotent:
+a retry gives 404, and the CLI says the member may already be removed.
+
+An invitation carries a role, an email and an expiration; `invites list` returns the pending and expired ones and never
+the accepted ones, while `invites get` adds `accepted_by` and the real status. `invites create` is additive: every call
+creates another invitation and another link. The link (`url`) is printed on stdout only when the API has a
+`PUBLIC_BASE_URL`; the `token` never leaves the `--json` envelope, and when the email didn't go out the CLI says to
+share the link by hand. More than three creations per hour for the same email answer 429
+`invitation_rate_limited` with `Retry-After`, which the command prints in seconds without retrying. `invites delete`
+revokes a pending invitation; it is not idempotent, and a 404 means the invitation does not exist, was already
+accepted or cannot be revoked by this credential.
+
+The IP allowlist is the network control of the organization. `ip-allowlist get` prints `Apply to admins`, `Updated`,
+the `ETag` and the `CIDR | DESCRIPTION` table; without a saved list it prints an empty one with `Updated: -`.
+`ip-allowlist update` replaces the whole list with the `--ip-range` flags repeated: it reads the list first with the
+same credential, keeps the description of every range that stays (unless `--description <cidr>=<text>` overrides it, and
+an empty text removes it), and sends the `ETag` read in `If-Match`; `--if-match` overrides it with one the caller
+already has. The diff goes to stderr: `- <cidr>` for each range that leaves, `+ <cidr>` for each one that enters,
+`allowlist: off -> on` when the list was empty and the new one is not, and `apply_to_admins: <before> -> <after>` when
+the exemption changes. An empty list leaves every request through in Nouter, so the first entry turns the control on:
+that, a removal or a change of `apply_to_admins` needs `--yes`; without it the command prints the diff, exits 64 and
+makes only the read. Because an empty list turns the control off, the command requires at least one `--ip-range` and
+never sends an empty one by accident. A stale or missing
+`If-Match` answers 412 `ip_allowlist_precondition_failed`: nothing is applied, nothing is retried, and the message says
+to read the list again and retry with the new `ETag`. The same code comes out before the `PUT` when the list changed
+while the session was being elevated, and that case carries no `request_id`. The server saves first and warns after:
+when the new list has ranges, `apply_to_admins` is on and the caller's address is not on the list (or the server could
+not resolve it), the response carries `warnings: ["caller_ip_not_listed"]`. The command prints that warning on stderr,
+with the guide link,
+and still exits 0 because the save is done. With `apply_to_admins` on and the caller's address left out, their next
+request from that address gets 403, including the reads: another owner or admin from an allowed address fixes it.
+
+The compliance descriptor is read-only and belongs to the organization. `compliance get` prints the workspace and
+inference geos, the default inference geo, the session, message-log and audit retention, the DPA URL, the legal text
+version, the certifications and the `NAME | PURPOSE | LOCATION | DPA` table of subprocessors. `dpa_status` prints
+exactly as the server returns it (`signed` or `pending`), without translating or coloring it, and the command has no
+write: subprocessors and the DPA are changed by the deployment, not by the API.
+
+The SDK exposes the calls as `client.platform.organization.users` (`list`, `retrieve`, `update` and `remove`) and
+`client.platform.organization.invites` (`list`, `retrieve`, `create` and `delete`), with the contract types. The
+controls are `client.platform.organization.ipAllowlist.retrieve()` and
+`.replace({ entries, apply_to_admins }, { ifMatch })`, which return `{ data, etag }` because the `ETag` travels in the
+header and not in the body, and `client.platform.organization.compliance.retrieve()`.
+
+| Method | Path | Scope |
+| --- | --- | --- |
+| `GET` | `/v1/oma/tenants/{tenantId}/members` | `members:read` |
+| `GET` | `/v1/oma/tenants/{tenantId}/members/{userId}` | `members:read` |
+| `PATCH` | `/v1/oma/tenants/{tenantId}/members/{userId}` | `members:admin` |
+| `DELETE` | `/v1/oma/tenants/{tenantId}/members/{userId}` | `members:admin` |
+| `GET` | `/v1/oma/tenants/{tenantId}/invitations` | `members:admin` |
+| `POST` | `/v1/oma/tenants/{tenantId}/invitations` | `members:admin` |
+| `GET` | `/v1/oma/tenants/{tenantId}/invitations/{invitationId}` | `members:admin` |
+| `DELETE` | `/v1/oma/tenants/{tenantId}/invitations/{invitationId}` | `members:admin` |
+| `GET` | `/v1/oma/ip_allowlist` | `settings:read` |
+| `PUT` | `/v1/oma/ip_allowlist` | `settings:admin` |
+| `GET` | `/v1/oma/compliance` | `privacy:read` |
+
 ## API routes
 
 All of these are in `api/openapi.yaml`.
