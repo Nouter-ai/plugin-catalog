@@ -60,7 +60,8 @@ with the `name` of the frontmatter:
 latest version to compare, which is a `GET`, and sends no `POST`. After each skill it adds a `weight:` line with the
 uncompressed size, the largest file and whether the package passes the 256 KiB per-file cap and the 30 MiB ceiling;
 after an agent it adds the sum of its custom skills that are in the apply against the 1 MiB session budget, saying how
-many it could not measure. Crossing a cap is a notice, not an error: the exit stays 0.
+many it could not measure; with no measured custom skill it says `could not check` instead of `fits`. Crossing a cap
+is a notice, not an error: the exit stays 0.
 
 ```text
 would create skill "summarize-reports"

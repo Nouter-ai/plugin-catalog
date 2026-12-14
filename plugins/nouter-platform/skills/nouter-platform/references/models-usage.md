@@ -95,7 +95,9 @@ for (const row of cost.data) {
 
 The SDK sends both range extremes and serializes the arrays as `group_by[]=model`; `next_page` is still yours to
 follow, because `limit` only sets the page size. Grouping or filtering by an actor needs `members:read` and answers
-`403 scope_insufficient` without it; `api_key_id` never asks for that scope.
+`403 scope_insufficient` without it: use an organization session (`nouter-platform login --admin`) or an Admin API key
+with `members:read`, because a workspace CLI session does not have it. `api_key_id` is a filter, not a replacement for
+the actor: `--group-by api_key_id` never asks for that scope, but it does not tell you who made the request.
 
 ## The usage from the CLI
 
