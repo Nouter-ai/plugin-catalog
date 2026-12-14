@@ -84,15 +84,17 @@ credential that wins is `NOUTER_PLATFORM_API_KEY`, then the named profile, then 
 then `default`; an empty variable counts as unset. `NOUTER_PLATFORM_API_KEY` beats the profile for any command, so
 unset it when you switch profiles.
 
-`auth status` says which credential the CLI would use (`API key (NOUTER_PLATFORM_API_KEY)`, `federation (rule …)`,
-`login token` or `none`) without printing it, and checks it against the server with `GET /v1/oma/me`: it exits 0 when
-the credential works, 1 without a credential, 77 when the server rejects it (or it belongs to another installation) and
-2 when it could not check (network or 5xx), in text and with `--json`. Federation is not exchanged: `Valid: not
-checked`. With a CLI session it also shows `Expires at` and `Idle cutoff`. Checking counts as use: it resets the idle
-timeout, not the session's maximum lifetime. Don't poll it from scripts. With `--json` it adds `"schema": 2`, the
-credential source and kind, `valid`, `validity_error`, `expires_at`, `idle_cutoff`, the config directory, the two real
-file paths, the base URL and its source (`base_url_source`), the stored workspace, `installation_mismatch` and the
-`layout` (`legacy` or `profiles`). `auth print-credentials` shows
+`auth status` says which credential the CLI would use without printing it, names its kind from the prefix
+(`Credential: CLI session (organization)`, `admin key`, `API key` or `federation (rule …)`, and `(none)` without a
+credential), and checks it against the server with `GET /v1/oma/me`: it exits 0 when the credential works, 1 without
+a credential, 77 when the server rejects it (or it belongs to another installation) and 2 when it could not check
+(network or 5xx), in text and with `--json`. A rejection prints `Validity error:` with the server's reason. Federation
+is not exchanged: `Valid: not checked`. With a CLI session it also shows `Expires at` and `Idle cutoff`. Checking
+counts as use: it resets the idle timeout, not the session's maximum lifetime. Don't poll it from scripts. With
+`--json` it adds `"schema": 2`, the credential source and kind, `valid`, `validity_error`, `validity_code` (the
+server's code, such as `SESSION_IDLE`, `SESSION_EXPIRED` or `SESSION_REVOKED`, or `null`), `expires_at`, `idle_cutoff`,
+the config directory, the two real file paths, the base URL and its source (`base_url_source`), the stored workspace,
+`installation_mismatch` and the `layout` (`legacy` or `profiles`). `auth print-credentials` shows
 the same card of the
 profile, and with `--access-token` prints only the credential, without quotes or spaces, for `$(...)`; it is the only
 command that prints a secret. It reads the stored profile only: it does not consider `NOUTER_PLATFORM_API_KEY` or the
@@ -124,7 +126,12 @@ whole-account revocation moved to `auth sessions revoke --all`, which sends `DEL
 file. `auth sessions list` lists the user's sessions, `auth sessions revoke <session-id>` revokes one, and `elevate`
 renews the step-up that the destructive verbs ask for: two hours for a workspace session and fifteen minutes for an
 organization session. `elevate` opens the console's elevation page (`/cli/elevate`), and `elevate --paste` works from a
-remote machine: the person opens the URL in any browser and pastes the code back in their own terminal.
+remote machine: the person opens the URL in any browser and pastes the code back in their own terminal. The paste
+asks again with the same URL while the request is valid and explains what was pasted wrong — six digits, a URL or a
+`code#state` from another attempt — without repeating the value; an expired request exits 75. An organization session
+does not paste: on a remote host, `login --admin` and the elevation of an `npo_` cut with exit 64 before any request
+and ask to run the command on the local machine, or to add `--browser` when the editor forwards this machine's
+localhost ports to the browser.
 
 `profile list`, `profile get`, `profile set` and `profile activate` are local: they read or write the two files and
 `active_config` without a request. `profile get` shows the real config and credential paths, its `Layout:` (`legacy`
@@ -133,7 +140,8 @@ creates the named profile when it does not exist and says `(created)`. The CLI `
 resource of the console.
 
 `login --device` falls back to `--paste` only on an interactive terminal and without `--json`; with `--json` or no TTY
-it fails with exit 75 and `LOGIN_START_FAILED` and says to run `login --paste`.
+it fails with exit 75 and `LOGIN_START_FAILED` and says to run `login --paste`. Not every installation offers the
+device flow: platform.nouter.ai answers 401 today, and `login --paste` is the fallback.
 
 An agent must not run `login --paste` or ask the user to paste the code in the chat; tell the user to run
 `nouter-platform login` in their own terminal. The same applies to `elevate`: the person approves it in their own

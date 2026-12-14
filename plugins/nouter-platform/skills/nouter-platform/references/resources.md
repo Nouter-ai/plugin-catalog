@@ -415,9 +415,12 @@ An organization session (`login --admin`) cannot send the residency or the reten
 A workspace member is one person's access to a workspace, with one of three assignable roles: `workspace_admin`,
 `workspace_developer` or `workspace_user`. The organization owner and admin appear as `implicit` rows, and a row can
 carry an `expires_at`; the CLI reads both and does not write an expiry. The five routes need an organization
-credential: the session of `nouter-platform login --admin` (an owner or an admin is `workspace_admin` implicit) or an
-**Admin API key** with `org_workspaces:admin`, saved with `nouter-platform login --admin --api-key`; the console works
-too. An `add` without `expires_at` inherits the actor's expiry.
+credential: the session of `nouter-platform login --admin` (an owner or an admin is `workspace_admin` implicit),
+which is saved in the `admin` profile without activating it, so use `--profile admin` or
+`NOUTER_PLATFORM_PROFILE=admin`; `--profile admin` wins over `NOUTER_PLATFORM_API_KEY`, and you drop the profile to
+use the key. An **Admin API key** with `org_workspaces:read` reads and with `org_workspaces:admin` writes, saved with
+`nouter-platform login --admin --api-key`; the console works too. An `add` without `expires_at` inherits the actor's
+expiry.
 
 ```sh
 nouter-platform workspaces members list wrkspc_123
@@ -429,8 +432,9 @@ nouter-platform workspaces members remove wrkspc_123 user_123 --yes
 
 `list` auto-paginates with `limit=1000` and the `last_id` cursor, and prints `USER ID`, `NAME`, `EMAIL`, `ROLE`,
 `IMPLICIT`, `EXPIRES`, `EXPIRED` and `CREATED`; a null `name`, `email` or `expires_at` prints empty or `-`. `get`
-prints the same fields as labels. The writes go through the CLI elevation and are not retried; `remove` revokes the
-person's API keys and CLI sessions, so it needs `--yes`. The CLI has no flag to renew or clear an expiry: remove the
+prints the same fields as labels. `list` and `get` do not elevate. The writes go through the CLI elevation, which for
+the session asks to confirm it's you for fifteen minutes, and are not retried; `remove` revokes the person's API keys
+and CLI sessions, so it needs `--yes`. The CLI has no flag to renew or clear an expiry: remove the
 member and add them again. The SDK exposes the five calls as `client.platform.workspaces.members`
 (`list`, `add`, `retrieve`, `update` and `remove`, plus the `iterate` cursor).
 
@@ -528,6 +532,24 @@ header and not in the body, and `client.platform.organization.compliance.retriev
 | `PUT` | `/v1/oma/ip_allowlist` | `settings:admin` |
 | `GET` | `/v1/oma/compliance` | `privacy:read` |
 
+## Telemetry destinations
+
+A telemetry destination is an OTLP/HTTP collector of the organization. The flags of each command:
+
+| Command | Flags |
+| --- | --- |
+| `list` | `--json` |
+| `get` | `--json` |
+| `create` | `--name`, `--endpoint-url`, `--content-mode`, `--max-content-bytes`, `--headers-file`, `--workspaces`, `--workspace-id`, `--json` |
+| `update` | `--name`, `--endpoint-url`, `--content-mode`, `--max-content-bytes`, `--headers-file \| --clear-headers`, `--state`, `--workspaces`, `--workspace-id`, `--clear-workspaces`, `--json` |
+| `delete` | `--yes`, `--json` |
+| `test` | `--json` |
+
+`--workspaces` takes `all`, `include` or `exclude`; `include` and `exclude` take 1 to 100 distinct `--workspace-id`,
+and `all` takes none. `--max-content-bytes` runs from 1,024 to 1,048,576. `--headers-file` reads a JSON object of
+string values from a path or `-`, never inline, with a 64 KiB cap and without printing the values or naming the path
+in an error. `--content-mode` is `metadata_only` or `content`; `--state` is `enabled` or `disabled`.
+
 ## API routes
 
 All of these are in `api/openapi.yaml`.
@@ -548,6 +570,12 @@ All of these are in `api/openapi.yaml`.
 | `DELETE` | `/v1/environments/{environmentId}` | `environments:admin` |
 | `POST` | `/v1/trigger_events` | `triggers:write` |
 | `GET` | `/v1/trigger_events/{triggerEventId}` | `triggers:write` |
+| `GET` | `/v1/oma/telemetry_destinations` | `telemetry:admin` |
+| `POST` | `/v1/oma/telemetry_destinations` | `telemetry:admin` |
+| `GET` | `/v1/oma/telemetry_destinations/{id}` | `telemetry:admin` |
+| `PATCH` | `/v1/oma/telemetry_destinations/{id}` | `telemetry:admin` |
+| `DELETE` | `/v1/oma/telemetry_destinations/{id}` | `telemetry:admin` |
+| `POST` | `/v1/oma/telemetry_destinations/{id}/test` | `telemetry:admin` |
 
 A send with `user_profile_id` or `session_id` also needs `sessions:write`: it writes a session of another person.
 

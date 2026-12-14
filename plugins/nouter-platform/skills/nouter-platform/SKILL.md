@@ -14,9 +14,9 @@ calls to run work on the user's behalf. It is not the Anthropic API. If the requ
 
 - This is Nouter, not Anthropic. If the repo already talks to `@anthropic-ai/sdk` directly, or to
   `api.anthropic.com`, stop and ask: moving a client to Nouter is a decision, not a translation.
-- This guide documents `@nouter/platform-cli` `>=0.15.0 <0.16.0`, in lockstep with `@nouter/platform`. Before you use a
+- This guide documents `@nouter/platform-cli` `>=0.16.0 <0.17.0`, in lockstep with `@nouter/platform`. Before you use a
   command, run `nouter-platform --version`: if the version is outside that range, install the matching one
-  (`npm i -g @nouter/platform-cli@0.15.0`, or the same version as a devDependency of the repo) and check again. The
+  (`npm i -g @nouter/platform-cli@0.16.0`, or the same version as a devDependency of the repo) and check again. The
   paths and flags in this guide are the ones of that range.
 - The code calls Nouter through the SDK `@nouter/platform` (sessions, messages, usage) or the CLI `nouter-platform`
   (agents, environments, keys). Raw HTTP only when the user explicitly asks. `client.platform.request` is the raw
@@ -59,8 +59,10 @@ printf '%s' "$NOUTER_PLATFORM_API_KEY" | nouter-platform login --api-key
 would use, without printing it.
 
 The CLI keeps one **profile** per credential, like `ant`: `login --profile work` stores it, `--profile work` (or
-`NOUTER_PLATFORM_PROFILE=work`) picks it for one run, and `profile list` shows which one is active. The CLI `profile` is
-not the `user-profiles` API resource of the console.
+`NOUTER_PLATFORM_PROFILE=work`) picks it for one run, and `profile list` shows which one is active. `--profile` is the
+only source: it ignores `NOUTER_PLATFORM_API_KEY` and `NOUTER_PLATFORM_BASE_URL` and uses the profile's URL. Without
+`--profile`, the key wins over `NOUTER_PLATFORM_PROFILE` and the active profile, and the CLI warns on stderr. The CLI
+`profile` is not the `user-profiles` API resource of the console.
 
 For administration, `nouter-platform login --admin` opens the console and waits for an owner or an admin to approve an
 organization sign-in. It stores an `admin_session` (24 hours, 1 hour idle) in the profile `admin` and does not activate
@@ -104,7 +106,7 @@ accepts.
 | `nouter-platform login --api-key` | Read the key from stdin and store it for this API URL |
 | `nouter-platform login --browser` | Log in through the console; a loopback server receives the code |
 | `nouter-platform login --paste` | Log in by pasting the `code#state` of a remote session |
-| `nouter-platform login --device` | Show a URL and a short code; approve them from any browser, and the CLI waits |
+| `nouter-platform login --device` | Show a URL and a short code; approve them from any browser, and the CLI waits; not every installation offers it, and `login --paste` is the fallback |
 | `nouter-platform login --admin` | Open the console and wait for an organization sign-in; the CLI stores an `admin_session` of 24 hours (1 hour idle) in the profile `admin`, which it does not activate |
 | `nouter-platform login --admin --api-key` | Store an Admin API key from stdin in the profile `admin` without activating it; only `--profile` changes which profile it is and `NOUTER_PLATFORM_PROFILE` does not |
 | `nouter-platform logout` | Revoke the CLI session of the profile in effect and remove its credential |
@@ -201,11 +203,11 @@ accepts.
 | `nouter-platform workspaces archive <workspace-id> --yes` | Archive one; it can't be undone (`POST /v1/oma/workspaces/{id}/archive`) |
 | `nouter-platform workspaces rate-limits <workspace-id>` | Read its limits, inherited ones with `--include-inherited` (`GET /v1/oma/workspaces/{id}/rate_limits`) |
 | `nouter-platform workspaces rate-limits set <workspace-id> --model <model> --limiter <limiter> --value <n>` | Set one override; `--clear` removes it (`POST /v1/oma/workspaces/{id}/rate_limits`) |
-| `nouter-platform workspaces members list <workspace-id>` | List the members of one workspace, explicit and implicit (`GET /v1/oma/workspaces/{id}/members`) |
-| `nouter-platform workspaces members get <workspace-id> <user-id>` | Show one member with their role, expiry and person (`GET /v1/oma/workspaces/{id}/members/{userId}`) |
-| `nouter-platform workspaces members add <workspace-id> --user-id <user-id> --workspace-role <role>` | Add a person to the workspace; needs an Admin API key with `org_workspaces:admin` (`POST /v1/oma/workspaces/{id}/members`) |
-| `nouter-platform workspaces members update <workspace-id> <user-id> --workspace-role <role>` | Change the role of one member; needs an Admin API key with `org_workspaces:admin` (`POST /v1/oma/workspaces/{id}/members/{userId}`) |
-| `nouter-platform workspaces members remove <workspace-id> <user-id> --yes` | Remove one member and revoke their keys and sessions; needs an Admin API key with `org_workspaces:admin` (`DELETE /v1/oma/workspaces/{id}/members/{userId}`) |
+| `nouter-platform workspaces members list <workspace-id>` | List the members of one workspace, explicit and implicit; an organization CLI session or an Admin API key with `org_workspaces:read` (`GET /v1/oma/workspaces/{id}/members`) |
+| `nouter-platform workspaces members get <workspace-id> <user-id>` | Show one member with their role, expiry and person; an organization CLI session or an Admin API key with `org_workspaces:read` (`GET /v1/oma/workspaces/{id}/members/{userId}`) |
+| `nouter-platform workspaces members add <workspace-id> --user-id <user-id> --workspace-role <role>` | Add a person to the workspace; an organization CLI session or an Admin API key with `org_workspaces:admin`, and a CLI session asks for elevation (`POST /v1/oma/workspaces/{id}/members`) |
+| `nouter-platform workspaces members update <workspace-id> <user-id> --workspace-role <role>` | Change the role of one member; an organization CLI session or an Admin API key with `org_workspaces:admin`, and a CLI session asks for elevation (`POST /v1/oma/workspaces/{id}/members/{userId}`) |
+| `nouter-platform workspaces members remove <workspace-id> <user-id> --yes` | Remove one member and revoke their keys and sessions; an organization CLI session or an Admin API key with `org_workspaces:admin`, and a CLI session asks for elevation (`DELETE /v1/oma/workspaces/{id}/members/{userId}`) |
 | `nouter-platform organization users list` | List the members of the organization with their role and key count (`GET /v1/oma/tenants/{tenantId}/members`, `members:read`, an organization credential) |
 | `nouter-platform organization users get <user-id>` | Show one member with their role, key count and creation date (`GET /v1/oma/tenants/{tenantId}/members/{userId}`, `members:read`, an organization credential) |
 | `nouter-platform organization users update <user-id> --role <role> --yes` | Change one member's role; the server applies the rules (an admin can't touch owner or admin, and the last owner is protected) (`PATCH /v1/oma/tenants/{tenantId}/members/{userId}`, `members:admin`, an elevated organization credential) |
@@ -214,8 +216,8 @@ accepts.
 | `nouter-platform organization invites get <invite-id>` | Show one invitation with its real status and who accepted it; a revoked one gives 404 (`GET /v1/oma/tenants/{tenantId}/invitations/{invitationId}`, `members:admin`, an organization credential) |
 | `nouter-platform organization invites create --email <email> --role <role>` | Create an invitation and print its link; it is additive, so each call creates another invitation and another link (`POST /v1/oma/tenants/{tenantId}/invitations`, `members:admin`, an elevated organization credential) |
 | `nouter-platform organization invites delete <invite-id> --yes` | Revoke one pending invitation; it is not idempotent and a 404 can mean it was accepted or cannot be revoked (`DELETE /v1/oma/tenants/{tenantId}/invitations/{invitationId}`, `members:admin`, an elevated organization credential) |
-| `nouter-platform organization ip-allowlist get` | Show the IP allowlist of the organization with its ETag; without a saved list it prints an empty one (`GET /v1/oma/ip_allowlist`, `settings:read`, an organization credential) |
-| `nouter-platform organization ip-allowlist update --ip-range <cidr>` | Replace the whole list; repeat `--ip-range` and set `--description <cidr>=<text>`, `--apply-to-admins` or `--no-apply-to-admins`; it reads the ETag and sends `If-Match`, and turning the control on (an empty list becoming non-empty), a removal or a change of `apply_to_admins` needs `--yes` (`PUT /v1/oma/ip_allowlist`, `settings:admin`, an elevated organization credential) |
+| `nouter-platform organization ip-allowlist get` | Show the IP allowlist of the organization with its ETag; `--json` adds `etag` (`null` without the header) and the value feeds `--if-match`; without a saved list it prints an empty one (`GET /v1/oma/ip_allowlist`, `settings:read`, an organization credential) |
+| `nouter-platform organization ip-allowlist update --ip-range <cidr>` | Replace the whole list; repeat `--ip-range` and set `--description <cidr>=<text>`, `--apply-to-admins` or `--no-apply-to-admins`; it reads the ETag and sends `If-Match` (`--json` returns the new `etag` for `--if-match`), and turning the control on (an empty list becoming non-empty), a removal or a change of `apply_to_admins` needs `--yes` (`PUT /v1/oma/ip_allowlist`, `settings:admin`, an elevated organization credential) |
 | `nouter-platform organization compliance get` | Show the descriptor of the deployment: workspace and inference geos, the default geo, the retention, the subprocessors with their DPA status, the DPA URL, the legal text version and the certifications (`GET /v1/oma/compliance`, `privacy:read`, an organization credential) |
 | `nouter-platform privacy export-requests get <export-request-id> --workspace <workspace-id>` | Show one person's data export request; the route asks for its workspace (`GET /v1/oma/privacy/export_requests/{exportRequestId}`) |
 | `nouter-platform webhooks list` | List the organization webhook endpoints |
@@ -225,6 +227,12 @@ accepts.
 | `nouter-platform webhooks delete <webhook-id> --yes` | Delete an endpoint and stop its deliveries |
 | `nouter-platform webhooks deliveries <webhook-id> --limit 20` | Read one page of the delivery attempts |
 | `nouter-platform webhooks regenerate-signing-secret <webhook-id> --yes` | Rotate the signing secret and print the new one once |
+| `nouter-platform telemetry-destinations list` | List the organization's telemetry destinations, disabled ones included (`GET /v1/oma/telemetry_destinations`, `telemetry:admin`, an organization credential) |
+| `nouter-platform telemetry-destinations get <destination-id>` | Show one with its endpoint, mode, header names (never the values), coverage and delivery health (`GET /v1/oma/telemetry_destinations/{id}`, `telemetry:admin`, an organization credential) |
+| `nouter-platform telemetry-destinations create --name collector --endpoint-url <https-url> --content-mode metadata_only` | Register one; `--headers-file` reads the headers from a file or stdin and their values are never printed (`POST /v1/oma/telemetry_destinations`, `telemetry:admin`, an elevated organization credential) |
+| `nouter-platform telemetry-destinations update <destination-id> --state disabled` | Change only what you pass; `--headers-file` replaces the headers, `--clear-headers` and `--clear-workspaces` empty them (`PATCH /v1/oma/telemetry_destinations/{id}`, `telemetry:admin`, an elevated organization credential) |
+| `nouter-platform telemetry-destinations delete <destination-id> --yes` | Delete it; it can't be restored (`DELETE /v1/oma/telemetry_destinations/{id}`, `telemetry:admin`, an elevated organization credential) |
+| `nouter-platform telemetry-destinations test <destination-id>` | Send one test span without retries; a 3xx can disable the destination (`POST /v1/oma/telemetry_destinations/{id}/test`, `telemetry:admin`, an organization credential) |
 | `nouter-platform apply -f ./acme --dry-run` | Plan the files and a skill directory; drop `--dry-run` to apply them |
 | `nouter-platform skills list` | List the skills of the workspace, with the source and the latest version (`GET /v1/skills`, `skills:read`) |
 | `nouter-platform skills get <skill-id>` | Show one skill with its source, latest version and dates (`GET /v1/skills/{skillId}`, `skills:read`) |
@@ -288,6 +296,13 @@ accepts.
 | `nouter-platform keys rotate <key-id> --grace-period-seconds 3600 --yes` | Rotate a key with a grace period and print the new one once |
 | `nouter-platform keys revoke <key-id> --yes` | Revoke a key; warns when it is the key this process uses |
 | `nouter-platform keys update <key-id> --status disabled` | Rename a key or enable/disable it; the scopes are not edited, they are rotated (`PATCH /v1/oma/api_keys/{id}`, `keys:write`, an elevated CLI session) |
+| `nouter-platform feedback bug --title <title> --field what_happened=<text> --yes` | Open a bug issue in the feedback repository with the form the platform serves; `--field id=value` repeats, `--fields <file>` takes JSON or YAML, `--title` is asked in a terminal when omitted, and without `--yes` it previews and confirms |
+| `nouter-platform feedback feature --title <title> --yes` | Request a feature the same way; without `--yes` it previews and confirms, and a similar open issue asks for `--confirm-duplicate` |
+| `nouter-platform feedback question --title <title> --yes` | Ask a question the same way, with the fields of the question form |
+| `nouter-platform feedback show <n>` | Show one feedback issue with its state, labels, votes, body and replies (`--json` prints the raw object) |
+| `nouter-platform feedback vote <n>` | Vote for one feedback issue; voting again is not an error and the command says it was already voted |
+| `nouter-platform feedback comment <n> --body <text>` | Comment on one issue; `--body-file <path>` reads the text from a file instead |
+| `nouter-platform feedback list --json` | List the feedback issues you opened, voted for or commented on; `--cursor` reads the next page, which the command names on stderr |
 
 `trigger-events send` takes the body of `POST /v1/trigger_events` as a YAML or JSON document with one object; the
 `idempotency_key` travels in the body, and the CLI generates a v4 UUID when neither the document nor
@@ -297,6 +312,18 @@ body is 409 `idempotency_key_reused`. Follow the event with `nouter-platform tri
 the run with `nouter-platform deployment-runs list --trigger event` or `nouter-platform deployment-runs get <run-id>`;
 a full queue answers 429 `too_many_pending_events` with `Retry-After` in seconds. A send with `user_profile_id` or
 `session_id` also needs `sessions:write`.
+
+## Telemetry destinations
+
+`telemetry-destinations` registers the OTLP/HTTP collectors of the organization's traces. Every command needs
+`telemetry:admin` and an organization credential. The headers are write-only: `create` and `update` read them from a
+JSON object in `--headers-file <path|->`, never inline, and neither the flag nor `get` ever prints their values, only
+their names. `create` answers 201 and is not retried. `update` sends only the fields you pass and replaces a set
+whole: `--headers-file` swaps the headers, `--clear-headers` sends `{}` and `--clear-workspaces` covers every
+workspace again; changing the origin of `--endpoint-url` needs the headers again, or the server answers 400
+`telemetry_header_invalid`. The three writes elevate. `test` sends one real span, and a destination that fails still
+exits 0 with `Test failed: <error>`; a 3xx answer can disable the destination, so read it back with `get` after a
+network failure.
 
 ## Service accounts and their workspaces
 
@@ -388,11 +415,17 @@ pending or running dream and does not retry. Archiving or canceling a dream that
 
 - An agent must not run `login --paste` or ask the user to paste the code in the chat; tell the user to run
   `nouter-platform login` in their own terminal. The `code#state` is a credential: never ask for it, echo it or
-  store it.
+  store it. The paste asks again with the same URL while the request is valid and explains what was pasted wrong —
+  six digits, a URL or a code from another attempt — without repeating the value; an expired request exits 75, and
+  without an interactive stdin it reads once and exits 64.
 - On a machine without a browser, the person can run `nouter-platform login --device`: the CLI prints a URL and a
-  short code and waits while they approve them from any browser. The device code is never shown. Until the server
+  short code and waits while they approve them from any browser. The device code is never shown. Not every
+  installation offers it (platform.nouter.ai answers 401 today), and `login --paste` is the fallback. Until the server
   supports it, a remote session without a flag still pastes a code; `--device` forces the new flow and falls back to
   paste on a server that does not have it.
+- An organization sign-in (`login --admin`) and the elevation of an `npo_` need the browser on this machine: on a
+  remote host (SSH, Codespaces, a VM) they cut with exit 64 before any request and ask to run the command on the local
+  machine, or to add `--browser` when the editor forwards this machine's localhost ports.
 - The same applies to `elevate`: the person approves it in their own terminal, and the agent never asks for the code
   or pastes it on their behalf.
 
@@ -481,16 +514,17 @@ pending or running dream and does not retry. Archiving or canceling a dream that
   `organization_session_field_not_allowed`, and the CLI says to use an Admin API key (`login --admin --api-key`) or
   the console. The SDK exposes the two calls as `client.platform.workspaces.create` and `update`.
 - `workspaces members` administers the membership of one workspace: `list` and `get` read, `add` and `update` set
-  the role, and `remove` takes the person out. The five routes need an organization credential with
-  `org_workspaces:read` and the role check of the workspace: the session of `nouter-platform login --admin` (an owner
-  or an admin is `workspace_admin` implicit) or an **Admin API key** with `org_workspaces:admin`; the console works
-  too. The three
-  assignable roles are `workspace_admin`, `workspace_developer` and `workspace_user`; the CLI does not write
-  `workspace_billing`. `add`, `update` and `remove` go through the CLI elevation, and `remove` revokes the person's
-  API keys and CLI sessions, so it needs `--yes`. The CLI does not write `expires_at`: `add` without the flag
-  inherits the actor's expiry, and there is no flag to renew or clear one, so an expired member is removed with
-  `remove` and added again with `add`. The list auto-paginates and prints `expires_at` and `expired` when the server
-  sends them.
+  the role, and `remove` takes the person out. The five routes need an organization credential with the workspace
+  role check: the session of `nouter-platform login --admin`, saved in the `admin` profile without activating it, so
+  run the command with `--profile admin` or `NOUTER_PLATFORM_PROFILE=admin`, or an **Admin API key** with
+  `org_workspaces:read` to read and `org_workspaces:admin` to write; the console works too. `--profile admin` wins
+  over `NOUTER_PLATFORM_API_KEY`: drop the profile to use the key. The three assignable roles are `workspace_admin`,
+  `workspace_developer` and `workspace_user`; the CLI does not write `workspace_billing`. `add`, `update` and
+  `remove` go through the CLI elevation, which for the session asks to confirm it's you for fifteen minutes, while
+  `list` and `get` do not elevate; `remove` revokes the person's API keys and CLI sessions, so it needs `--yes`. The
+  CLI does not write `expires_at`: `add` without the flag inherits the actor's expiry, and there is no flag to renew
+  or clear one, so an expired member is removed with `remove` and added again with `add`. The list auto-paginates
+  and prints `expires_at` and `expired` when the server sends them.
 - `models list` reads with a login session; a workspace key needs `models:read` (the `backend` preset does not include
   it, and `GET /v1/models` also accepts `messages:write`). An Admin API key does not work: it has no `models:read` and
   the catalogue route is workspace-scoped.
@@ -604,3 +638,11 @@ https://github.com/Nouter-ai/feedback/blob/main/AGENTS.md before opening one.
 Security issues go through the repository's private vulnerability reporting.
 If your GitHub account is an Enterprise Managed User (EMU), follow the
 feedback repository's README.
+
+The CLI opens the same issues: `nouter-platform feedback bug --title "<title>"` (also `feature` and
+`question`) reads the form from the platform and takes `--field id=value` or `--fields <file>`;
+without `--title` it asks for one when both stdin and stdout are a terminal, and without `--yes` it
+shows a preview and asks. `nouter-platform feedback list` shows the issues of the person,
+`nouter-platform feedback show <n>` reads one, `nouter-platform feedback vote <n>` votes and
+`nouter-platform feedback comment <n> --body "<text>"` comments. The command is on by default;
+`NOUTER_PLATFORM_FEEDBACK=0` turns it off and it leaves the help.
