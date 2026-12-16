@@ -102,7 +102,8 @@ federation, and with an `nps_` session it checks `/me` even without `--access-to
 if it expired, the command fails with the log-in-again text and prints nothing.
 
 `nouter-platform login --admin` opens the console and waits for an owner or an admin to approve the organization
-sign-in; the code comes back on a loopback server, and `--paste` and `--device` are rejected for this purpose. The CLI
+sign-in; the code comes back on a loopback server, or with `--paste` from a remote machine, and `--device` is rejected
+for this purpose. The CLI
 stores an `admin_session` in the profile `admin` (or the one `--profile` names) and does not activate it, so the active
 profile does not change; use it with `--profile admin` or `NOUTER_PLATFORM_PROFILE=admin`. The session lives 24 hours
 with a 1-hour idle cutoff, manages members, invitations and workspaces, and asks for a step-up of fifteen minutes that
@@ -129,9 +130,12 @@ organization session. `elevate` opens the console's elevation page (`/cli/elevat
 remote machine: the person opens the URL in any browser and pastes the code back in their own terminal. The paste
 asks again with the same URL while the request is valid and explains what was pasted wrong — six digits, a URL or a
 `code#state` from another attempt — without repeating the value; an expired request exits 75. An organization session
-does not paste: on a remote host, `login --admin` and the elevation of an `npo_` cut with exit 64 before any request
-and ask to run the command on the local machine, or to add `--browser` when the editor forwards this machine's
-localhost ports to the browser.
+pastes too: `login --admin --paste` approves an organization sign-in from a remote machine, and so does
+`elevate --paste` or a remote `elevate` without a flag, which picks paste and says which signal it saw; both read
+`<code>#<state>`. `login --admin` without a flag on a remote host cuts with exit 64 before any request and offers
+`--browser` or `--paste`: run it on the local machine, add `--browser` when the editor forwards this machine's
+localhost ports to the browser, or add `--paste` to approve it from this terminal. `--device` stays closed for the
+organization.
 
 `profile list`, `profile get`, `profile set` and `profile activate` are local: they read or write the two files and
 `active_config` without a request. `profile get` shows the real config and credential paths, its `Layout:` (`legacy`
