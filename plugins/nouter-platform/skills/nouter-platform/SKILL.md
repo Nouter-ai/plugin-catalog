@@ -14,9 +14,9 @@ calls to run work on the user's behalf. It is not the Anthropic API. If the requ
 
 - This is Nouter, not Anthropic. If the repo already talks to `@anthropic-ai/sdk` directly, or to
   `api.anthropic.com`, stop and ask: moving a client to Nouter is a decision, not a translation.
-- This guide documents `@nouter/platform-cli` `>=0.16.0 <0.17.0`, in lockstep with `@nouter/platform`. Before you use a
+- This guide documents `@nouter/platform-cli` `>=0.17.0 <0.18.0`, in lockstep with `@nouter/platform`. Before you use a
   command, run `nouter-platform --version`: if the version is outside that range, install the matching one
-  (`npm i -g @nouter/platform-cli@0.16.0`, or the same version as a devDependency of the repo) and check again. The
+  (`npm i -g @nouter/platform-cli@0.17.0`, or the same version as a devDependency of the repo) and check again. The
   paths and flags in this guide are the ones of that range.
 - The code calls Nouter through the SDK `@nouter/platform` (sessions, messages, usage) or the CLI `nouter-platform`
   (agents, environments, keys). Raw HTTP only when the user explicitly asks. `client.platform.request` is the raw
@@ -54,6 +54,10 @@ nouter-platform --help
 export NOUTER_PLATFORM_BASE_URL=https://platform.nouter.ai
 printf '%s' "$NOUTER_PLATFORM_API_KEY" | nouter-platform login --api-key
 ```
+
+The global install takes the promoted `latest` tag: a release goes to `next` first and is promoted to `latest`
+separately, after a 48-hour minimum and only when production serves the API version it needs.
+`npm i -g @nouter/platform-cli@next` opts into the newer train.
 
 `login --browser` is the other way in. `whoami` says who the key is, and `auth status` says which credential the CLI
 would use, without printing it.
@@ -104,10 +108,10 @@ accepts.
 | Command | What it does |
 | --- | --- |
 | `nouter-platform login --api-key` | Read the key from stdin and store it for this API URL |
-| `nouter-platform login --browser` | Log in through the console; a loopback server receives the code |
-| `nouter-platform login --paste` | Log in by pasting the `code#state` of a remote session |
+| `nouter-platform login --browser` | Log in through the console; a loopback server receives the code, the short console link says when it expires, and the CLI prints the pairing code to compare with the page |
+| `nouter-platform login --paste` | Log in by pasting the `code#state` of a remote session; the short console link says when it expires and the CLI prints the pairing code to compare with the page |
 | `nouter-platform login --device` | Show a URL and a short code; approve them from any browser, and the CLI waits; not every installation offers it, and `login --paste` is the fallback |
-| `nouter-platform login --admin` | Open the console and wait for an organization sign-in; the CLI stores an `admin_session` of 24 hours (1 hour idle) in the profile `admin`, which it does not activate |
+| `nouter-platform login --admin` | Open the console, or paste a `code#state` with `--paste`, and wait for an organization sign-in; the CLI stores an `admin_session` of 24 hours (1 hour idle) in the profile `admin`, which it does not activate |
 | `nouter-platform login --admin --api-key` | Store an Admin API key from stdin in the profile `admin` without activating it; only `--profile` changes which profile it is and `NOUTER_PLATFORM_PROFILE` does not |
 | `nouter-platform logout` | Revoke the CLI session of the profile in effect and remove its credential |
 | `nouter-platform logout --profile work` | The same for the profile `work`, which keeps its non-secret config |
@@ -125,6 +129,7 @@ accepts.
 | `nouter-platform profile set workspace_id wrkspc_123 --profile work` | Write `workspace_id`, `base_url` or `organization_id` in a profile, creating it if it does not exist, without touching its credential |
 | `nouter-platform profile activate work` | Make `work` the active profile for the next commands |
 | `nouter-platform version` | Show the CLI version and the version of the SDK it ships |
+| `nouter-platform doctor` | Compare the API version this CLI embeds with the `nouter-api-version` the server serves and show the skew; exits 0 within one minor, 1 incompatible and 2 unreachable, and `--json` prints `{cli, server, skew}` |
 | `nouter-platform agents list` | List the agents |
 | `nouter-platform agents get <agent-id>` | Show one agent |
 | `nouter-platform agents archive <agent-id> --yes` | Archive one; needs `agents:admin` or an elevated session |
@@ -296,12 +301,13 @@ accepts.
 | `nouter-platform keys rotate <key-id> --grace-period-seconds 3600 --yes` | Rotate a key with a grace period and print the new one once |
 | `nouter-platform keys revoke <key-id> --yes` | Revoke a key; warns when it is the key this process uses |
 | `nouter-platform keys update <key-id> --status disabled` | Rename a key or enable/disable it; the scopes are not edited, they are rotated (`PATCH /v1/oma/api_keys/{id}`, `keys:write`, an elevated CLI session) |
-| `nouter-platform feedback bug --title <title> --field what_happened=<text> --yes` | Open a bug issue in the feedback repository with the form the platform serves; `--field id=value` repeats, `--fields <file>` takes JSON or YAML, `--title` is asked in a terminal when omitted, and without `--yes` it previews and confirms |
-| `nouter-platform feedback feature --title <title> --yes` | Request a feature the same way; without `--yes` it previews and confirms, and a similar open issue asks for `--confirm-duplicate` |
-| `nouter-platform feedback question --title <title> --yes` | Ask a question the same way, with the fields of the question form |
+| `nouter-platform feedback bug --title <title> --fields report.json --yes` | Open a bug issue in the feedback repository with the form the platform serves; the file carries every required field (`forms` names them), `--field id=value` repeats, `--fields <file>` takes JSON or YAML (`-` is stdin), `--title` and each missing field are asked in a terminal, without `--yes` it previews and confirms (without a terminal it names every missing required field and exits 64), and `--dry-run` prints the issue it would create without sending it |
+| `nouter-platform feedback feature --title <title> --fields request.json --yes` | Request a feature the same way, with the required fields in the file; in a terminal it asks the missing fields and previews the text of each checkbox and the public repository, a similar open issue asks for `--confirm-duplicate`, and `--no-input` turns every question into exit 64 or 1 naming the flag |
+| `nouter-platform feedback question --title <title> --fields question.json --yes` | Ask a question the same way, with the fields of the question form; `--dry-run`, the interactive preview and `--no-input` work as in the other two |
+| `nouter-platform feedback forms [bug\|feature\|question]` | Print the fields of each feedback form: id, type, required, label, the dropdown options as `key: label` and the text of each checkbox; `--json` prints `{version, forms}` with the keys |
 | `nouter-platform feedback show <n>` | Show one feedback issue with its state, labels, votes, body and replies (`--json` prints the raw object) |
-| `nouter-platform feedback vote <n>` | Vote for one feedback issue; voting again is not an error and the command says it was already voted |
-| `nouter-platform feedback comment <n> --body <text>` | Comment on one issue; `--body-file <path>` reads the text from a file instead |
+| `nouter-platform feedback vote <n>` | Vote for one feedback issue; voting again is not an error and the command says it was already voted (`--json` prints the raw object) |
+| `nouter-platform feedback comment <n> --body <text>` | Comment on one issue; `--body-file <path>` reads the text from a file (`-` is stdin) and, without either, it reads the pipe unless `--no-input` (`--json` prints the raw object) |
 | `nouter-platform feedback list --json` | List the feedback issues you opened, voted for or commented on; `--cursor` reads the next page, which the command names on stderr |
 
 `trigger-events send` takes the body of `POST /v1/trigger_events` as a YAML or JSON document with one object; the
@@ -423,9 +429,11 @@ pending or running dream and does not retry. Archiving or canceling a dream that
   installation offers it (platform.nouter.ai answers 401 today), and `login --paste` is the fallback. Until the server
   supports it, a remote session without a flag still pastes a code; `--device` forces the new flow and falls back to
   paste on a server that does not have it.
-- An organization sign-in (`login --admin`) and the elevation of an `npo_` need the browser on this machine: on a
-  remote host (SSH, Codespaces, a VM) they cut with exit 64 before any request and ask to run the command on the local
-  machine, or to add `--browser` when the editor forwards this machine's localhost ports.
+- An organization sign-in (`login --admin`) pastes too: on a remote host (SSH, Codespaces, a VM)
+  `login --admin --paste` prints the URL and reads `<code>#<state>`, and the elevation of an `npo_` does the same
+  (`elevate --paste`, or a remote `elevate` without a flag, which picks paste). Without a flag, `login --admin` cuts
+  with exit 64 before any request and offers `--browser` or `--paste`: run it on the local machine, add `--browser`
+  when the editor forwards this machine's localhost ports, or add `--paste` to approve it from this terminal.
 - The same applies to `elevate`: the person approves it in their own terminal, and the agent never asks for the code
   or pastes it on their behalf.
 
@@ -454,6 +462,11 @@ pending or running dream and does not retry. Archiving or canceling a dream that
 - `cost_micros` is a string and it can be `null`; do not compare it as a number.
 - A `POST` through `client.platform` is not retried. Decisions are not idempotent; run them again only on purpose.
 - A `429` carries `Retry-After`; wait that long instead of retrying in a loop.
+- To read one field, use `--transform <path> -r` (`agents list --transform id -r`) instead of piping `--json`
+  through another tool; `--format jsonl` prints one line per item. On a single resource a path without a match exits
+  1, and `--transform` only works on commands with `--json`. `profile list`, `organization users list`,
+  `organization invites list` and `feedback list` print an object, so there the path runs on the whole object
+  (`--transform 'data.#.email'`), not per item.
 - The `organization` commands take an organization credential: `login --admin` or an Admin API key. The four writes
   elevate and don't retry. `invites create` prints the link, which carries the token: treat it as a credential; the
   bare token only comes out with `--json`.
@@ -640,9 +653,25 @@ If your GitHub account is an Enterprise Managed User (EMU), follow the
 feedback repository's README.
 
 The CLI opens the same issues: `nouter-platform feedback bug --title "<title>"` (also `feature` and
-`question`) reads the form from the platform and takes `--field id=value` or `--fields <file>`;
-without `--title` it asks for one when both stdin and stdout are a terminal, and without `--yes` it
-shows a preview and asks. `nouter-platform feedback list` shows the issues of the person,
+`question`) reads the form from the platform and takes `--field id=value` or `--fields <file>`
+(`-` reads stdin). `nouter-platform feedback forms` prints the fields, the keys of the dropdowns and
+the text of each checkbox; a dropdown takes the short key or the exact label, and the platform always
+receives the key (in a terminal a dropdown also takes the option number). `feedback <kind> --help`
+points to `feedback forms <kind>`.
+Without `--title` it asks for one when both stdin and stdout are a terminal, and without `--yes` it
+asks each field that did not come by flag, with a confirmation per checkbox; `--yes` only skips the
+final confirmation. The preview prints the text of each confirmed checkbox and warns that the issue
+is public in `Nouter-ai/feedback`, and it first asks the platform for a `dryRun` to show the real
+labels and body, keeping the local preview if that call fails. Without a terminal the error names
+every missing required field together, the single case keeps `Missing required field: a.`, and it
+exits 64; `--dry-run` prints the issue it would create without sending it.
+`--customer <organization>` in any of the three records which customer a partner asks for; it is
+private and never shown in the public issue, and the CLI says so once before sending. Without it the
+notice names the organization of the login when the platform returns one.
+`nouter-platform feedback list` shows the issues of the person,
 `nouter-platform feedback show <n>` reads one, `nouter-platform feedback vote <n>` votes and
-`nouter-platform feedback comment <n> --body "<text>"` comments. The command is on by default;
-`NOUTER_PLATFORM_FEEDBACK=0` turns it off and it leaves the help.
+`nouter-platform feedback comment <n> --body "<text>"` comments (`--body-file -` or the pipe read the
+text from stdin). With `--json`, `show`, `list`, `vote` and `comment` print the raw object and an
+error leaves stdout empty and writes `{error:{...}}` to stderr; `--no-input` never asks and names the
+missing flag. The command is on by default; `NOUTER_PLATFORM_FEEDBACK=0` turns it off and it leaves
+the help.
