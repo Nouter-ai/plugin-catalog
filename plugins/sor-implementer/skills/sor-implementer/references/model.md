@@ -279,8 +279,10 @@ vale: cuenta como `party.Party`; `on_delete` `restrict` o `nullify`, nunca `casc
   tiene contesta `INTERNAL`: por eso, hasta (A), no se declara. Hasta entonces, un dato personal de la
   empresa va como campo `ext_` `pii` sobre `party.Person` o `party.Account`.
 - **Un campo `pii`** declara su `pii_shape` (`name`, `email`, `phone`, `document`, `date`, `amount` o `free_text`), se
-  enmascara al leer, no se busca, no se filtra, no se ordena —solo admite un índice único— y sobre un subtipo de la parte se
-  escribe con `update`, en los estados que abre el `editable` del destino.
+  enmascara al leer y el resultado lo lista en `masked`, con nombres de campos y sin valores; la marca sale de la política
+  y nunca de mirar el valor. Un campo que no está es `hidden`, y `hidden` no se lista. No se busca, no se filtra, no se
+  ordena —solo admite un índice único— y sobre un subtipo de la parte se escribe con `update`, en los estados que abre el
+  `editable` del destino.
 - **Un `enum`** lleva sus valores y no un tipo con nombre: el `.d.ts` publica `ext_tier: "gold" | "basic"`.
 - **Un requerido sobre una entidad que tiene `create`** (como `crm.Opportunity`) declara `sql_default`, o se declara
   opcional: el `create` de la plataforma no lo manda y cada alta caería con `23502`. Con solo `backfill`, el build sale `2`.
@@ -299,6 +301,11 @@ publicado el timestamp del que sale. Un estado que la plataforma cierra no se ab
 `create`: sobre una entidad que no lo hace —hoy `crm.Account` no tiene `update`— el campo se declara y se lee, pero no se
 publica para escribir.
 
+> **Defecto conocido (C5036): `before` y `after` sobre un campo `timestamp`.** El servidor los compara con `$n::date`: el
+> filtro mira el día entero, no el instante, y el borde del día sigue el TimeZone de la sesión (UTC por defecto). Un
+> `"2026-01-01T15:00:00Z"` se recorta a su día, y las filas cerca del borde vuelven mal sin ningún error. Pasá fechas
+> (`"2026-01-01"`), no instantes, y contá con bordes de día entero hasta que se corrija.
+
 ## Los roles de la empresa
 
 Un rol es un conjunto de scopes con nombre, armado con `role()`: se llama `ext.<rol>` (`ext.seller`) y concede scopes de
@@ -306,6 +313,13 @@ cualquier módulo del manifest compuesto (`crm:read_account`, `core:read_team`),
 ambiente**. Un scope que el manifest no tiene hace fallar el build. Un rol no cambia el esquema y no lleva migración; se
 asigna a un grupo del directorio como cualquier otro rol (el alta del grupo es de tu contacto de Nouter) y el PR de tu repo lo
 muestra como un cambio de permisos.
+
+**Reservado o asignable lo decide la plataforma, no lo declarás vos.** La build deriva de lo que el rol concede si administra
+el acceso o el modelo y lo clasifica `reservado`; el control lo revalida contra la release que sirve cada ambiente. Un rol
+reservado no lo asigna un delegado —el rechazo es `reserved_role`— y no hay nada que configurar para cambiarlo: si el negocio
+necesita asignarlo, hablalo con tu contacto de Nouter. Y si el ambiente vivo recién se creó y todavía no tiene release, las
+asignaciones de todo `ext.*` de la empresa quedan bloqueadas hasta su primera promoción: es lo seguro, no un error tuyo;
+avisá a tu contacto de Nouter y esperá esa promoción.
 
 ## El historial del modelo
 
@@ -422,10 +436,13 @@ corrige en el repo y se publica **otro commit**.
 
 **Volver a publicar el mismo commit, si lo que falló fue el build.** Un build `failed` no es un commit publicado (D13), así
 que el mismo commit se puede publicar de nuevo. Reintentar es **repetir el mismo comando**: la clave derivada
-`model-publish:<empresa>:<commit>:<digest>` es la misma, y el servidor ve que la publicación terminó sin build exitoso (el
-build `failed`, venció en la cola, o el disparo se cortó) y vuelve a disparar el build en lugar de devolver la respuesta
-guardada; con el build en vuelo o en `success`, repite la respuesta guardada. El `--reason` es parte de la clave: el
-reintento lleva el mismo de la primera publicación, y con otro contesta `IDEMPOTENCY_KEY_REUSED`.
+`model-publish:<empresa>:<commit>:<digest>:<huella del motivo>` es la misma (la huella son los primeros 16 caracteres
+del sha256 del `--reason`), y el servidor ve que la publicación terminó sin build exitoso (el build `failed`, venció en
+la cola, o el disparo se cortó) y vuelve a disparar el build en lugar de devolver la respuesta guardada; con el build en
+vuelo o en `success`, repite la respuesta guardada. **Con otro `--reason` no es un error:** la CLI deriva otra clave, y si
+el commit y el digest ya están publicados con su build, el servidor contesta `no_op: true`, la CLI sale `0` y dice «ya
+estaba: la publicación ya existía» (un typo en el motivo no corta). `IDEMPOTENCY_KEY_REUSED` queda solo para una
+`--idempotency-key` explícita repetida con otro pedido.
 
 ```sh
 nouter-sor model publish --commit <sha> --reason "<el mismo motivo de la primera publicación>"

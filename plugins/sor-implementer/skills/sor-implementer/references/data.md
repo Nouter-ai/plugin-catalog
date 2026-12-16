@@ -1,0 +1,245 @@
+# Cargar datos: el importador (`data`)
+
+`data` es el espacio de la carga masiva. Sube un archivo —CSV o JSON— y un **mapeo** que dice qué columna va a qué
+entrada y con qué verbo se escribe cada tipo de fila; el ambiente lo corre y deja una **corrida** con su estado, sus
+conteos y un informe de rechazos. La CLI **no interpreta el mapeo**: sube el archivo, transporta el mapeo y lee la
+corrida. Del CSV lee solo el **encabezado** (la primera línea): si le falta una columna que el mapeo usa, corta con `64`
+antes de subir. La validación del contenido es del servidor, que es quien conoce el modelo compuesto de la empresa.
+
+`data` habla con el **ambiente**, no con el control: su URL es la del ambiente y su bearer es una credencial de esa
+audiencia. La sesión del control no viaja, y `--api` se ignora. El espacio llega con `nouter-sor` 0.4.4: con una versión
+anterior, sus comandos salen `64` como todo comando que no está.
+
+## La URL y el bearer del ambiente
+
+- La URL va en `--env-url`, o en `SOR_ENV_URL` una vez por terminal. Es la URL `https` del ambiente, sin path ni query
+  (la que da `environment status --json`: el texto humano no imprime la URL).
+- El bearer sale **solo** de `SOR_ENV_TOKEN`. Hoy es una **credencial de máquina de la audiencia del ambiente** que se
+  pega a mano: el puente `data credential set` es de la tarea 13 y todavía **no existe** (es condicional), y tampoco hay
+  login de la persona contra el ambiente. Una credencial de máquina no dice quién tecleó: la corrida queda a nombre de
+  su dueño, y no la emite el partner a nombre de un miembro: la emite la empresa, para su dueño. **No pegues el token en
+  un comando ni en un log**; va en el entorno.
+- Sin `SOR_ENV_TOKEN`, o si el ambiente lo rechaza (vencido o revocado), el comando sale `77`.
+
+```sh
+export SOR_ENV_TOKEN='<la credencial del ambiente>'
+export SOR_ENV_URL=https://acme--dev.example
+```
+
+## El mapeo: un archivo de la empresa, versionado
+
+El mapeo es **datos, no código**: un JSON que se guarda en el repo de la empresa (por ejemplo
+`importaciones/clientes.mapping.json`) y se commitea con el cambio que lo pida. El archivo de datos, si tiene datos
+personales, no se commitea; el mapeo sí, porque es la declaración de cómo se lee y lo que permite repetir la corrida.
+El `start` congela el mapeo en la corrida: cambiarlo después no cambia lo que ya se corrió.
+
+El archivo puede ser el arreglo de filas o un objeto `{ "rows": [...] }`; la CLI manda siempre el arreglo. Cada fila del
+mapeo declara un `row_type`:
+
+| Clave | Qué es |
+| --- | --- |
+| `row_type` | la etiqueta del tipo de fila en el archivo; una por entrada, y no se repite |
+| `verb` | el ref del verbo de alta que escribe cada fila (`modulo.entidad.create`) |
+| `source_id` | la columna del archivo que trae el id de origen de la fila |
+| `columns` | un objeto `{ "<columna del archivo>": "<entrada del verbo>" }` |
+| `ignore` | las columnas que la corrida lee y no escribe |
+| `references` | las relaciones que el mapeo resuelve por alias: `{ "field": "<entrada>", "column": "<columna>" }` |
+| `update_verb` | el verbo que reescribe una fila que una corrida anterior creó |
+| `on_existing` | `skip`, `update` o `fail` para esa fila; si no está, vale el `--on-existing` de la corrida |
+
+```json
+{
+  "rows": [
+    {
+      "row_type": "personas",
+      "verb": "party.person.create",
+      "source_id": "Id",
+      "columns": { "Nombre": "given_name", "Apellido": "family_name" },
+      "references": [{ "field": "party", "column": "Cuenta" }],
+      "ignore": ["Email"]
+    }
+  ]
+}
+```
+
+Las claves y los verbos del ejemplo son la forma, no una receta: los tuyos salen del modelo de la empresa. El mapeo no
+lleva expresiones, fórmulas ni transformaciones —lo que no es una columna a una entrada, se rechaza—, y la CLI no lo
+completa. El servidor valida cada pieza y contesta con su `code`, su `field` y su `hint`:
+`IMPORT_ENTITY_NOT_IMPORTABLE` (la entidad no declara `import`), `IMPORT_MAPPING_INVALID`, `IMPORT_UNMAPPED_COLUMN`,
+`IMPORT_MISSING_FIELD`, `IMPORT_UNRESOLVED_REFERENCE`, `IMPORT_VERB_REQUIRES_APPROVAL` (el verbo mapeado pide una
+aprobación y una corrida no las abre). Cada uno tiene su próximo paso en [los errores](errors.md).
+
+El `source_system` es el origen del archivo y queda registrado en la unidad de la primera corrida `apply`: el mismo
+`source_system` no cambia de unidad (`IMPORT_SOURCE_SYSTEM_NOT_OWNED`) y no admite dos corridas activas a la vez
+(`IMPORT_IN_PROGRESS`).
+
+## El recorrido: seco, informe y `--apply`
+
+**1. El seco, primero.** Una corrida `--dry-run` recorre el archivo entero y llama a cada verbo con el modo seco: no
+escribe registros del dominio y cierra con los conteos de lo que *habría* hecho. Es la vista previa: no hay una local.
+Con `--wait <s>` se espera el final; sin la bandera, el comando vuelve apenas abre la corrida.
+
+```sh
+nouter-sor data import importaciones/clientes.csv --mapping importaciones/clientes.mapping.json --source-system crm-x --dry-run --wait 120 --json --env-url https://acme--dev.example
+```
+
+Guardá el sobre del `--json`: `record.id` es la corrida, `record.file` es el archivo del staging e `idempotency_key` es
+la base de la clave (abajo). El texto humano va a stderr —el peso y el `sha256` del archivo, y la corrida con su
+estado—; stdout queda para el sobre. Sin `--json` el id del archivo **no se imprime**: el seco solo deja ver la corrida,
+así que el `record.file` que pide el `--file-id` sale del sobre o de la pista de un error posterior a la subida.
+
+**2. El informe y los conteos.** `data status` muestra el estado, su razón, los conteos (`read`, `created`, `updated`,
+`skipped`, `rejected`), el checkpoint, las horas y el informe. Con `--errors <ruta>` baja el informe a esa ruta, tal cual
+lo escribió el servidor: un CSV con `row_number,row_type,code,field`, sin valores y sin ids de origen. La CLI no lo
+reescribe.
+
+```sh
+nouter-sor data status 6c1e… --errors rechazos.csv --check --env-url https://acme--dev.example
+```
+
+`--check` sale `1` si la corrida no terminó `succeeded`; sin él, la lectura funcionó y sale `0` aunque la corrida haya
+fallado. `--errors` sin informe **no es un error**: la corrida sigue en vuelo o cerró sin informe (una corrida vencida no
+escribe uno), y el comando dice cuál de las dos es. Un seco puede escribir informe: `status --errors` lo baja igual si
+existe.
+
+**3. El apply, sobre el mismo archivo.** `--file-id` reusa el staging del seco y no vuelve a subir: se salta
+`request_upload` y el `PUT`. Con `--file-id` el `--format` es obligatorio, porque no hay extensión de la que sacarlo. El
+archivo del staging es de la credencial que lo subió: el `--apply` va con el mismo bearer (cambiar de credencial a mitad
+de camino da `IMPORT_FILE_NOT_FOUND`). Repetí las demás banderas: el `start` lleva el mismo cuerpo.
+
+`--apply` pide `--unit`: el UUID de la unidad en la que se escriben las filas (la de la cuenta; se lee con
+`core.unit.query` por el MCP). Sin `--unit`, la CLI corta con `64` antes de tocar la red. El seco puede omitirla.
+
+```sh
+nouter-sor data import --mapping importaciones/clientes.mapping.json --source-system crm-x --unit <unit_id> --file-id <record.file> --format csv --apply --wait 600 --json --env-url https://acme--dev.example
+```
+
+**4. La espera y la salida.** `--wait <s>` es opcional, el valor es obligatorio y mayor que `0` (`--wait 0` es `64`):
+consulta el estado cada 2 s hasta un estado terminal, uno que espera a una persona (`paused`, `awaiting_approval`) o el
+tope. Al tope la corrida sigue viva: sale `75` con el último estado en `record`, y se vuelve a mirar con `data status`.
+Terminar en `failed` o `cancelled` sale `1`; el estado y la pista de `data status --errors` van en el sobre.
+
+Una corrida que ya está abierta se espera con `data status --wait`, con el mismo tope y las mismas salidas de la lectura
+(sin `--check`, sale `0` aunque la corrida falle):
+
+```sh
+nouter-sor data status <corrida> --wait 600 --check --env-url https://acme--dev.example
+```
+
+**El registro que ya existe y el tope de filas.** `--on-existing skip|update|fail` es el default de la corrida para una
+fila cuyo id de origen ya trajo un registro (por omisión `skip`); el `on_existing` de cada entrada del mapeo lo pisa.
+`update` pide que la entidad declare `import.update`: si no, el servidor rechaza el mapeo (`IMPORT_MAPPING_INVALID`).
+`--max-rows <n>` es lo más que acepta la corrida: un entero de al menos `1` (otro valor es `64` antes de la red) y de a
+lo sumo 100.000, que es el tope y el default del servidor. Sirve para un seco acotado:
+
+```sh
+nouter-sor data import importaciones/clientes.csv --mapping importaciones/clientes.mapping.json --source-system crm-x --on-existing fail --max-rows 500 --dry-run --env-url https://acme--dev.example
+```
+
+**5. En producción, la aprobación.** Un `apply` de producción deja la corrida en `awaiting_approval`: el alta es un
+éxito, no un error. `data approve` **abre** la solicitud; no la aprueba ni mueve la corrida. Deja `approval_id`,
+`approvers`, `approver_names`, `expires_at` y `approval_url` en `record`. El `approval_url` es la página de aprobaciones
+del **ambiente** (no la del control), y viene en `record.approval_url` del `--json`; el texto humano también la imprime.
+Pasásela a otro `import_admin`: el que pidió no aprueba; si no queda otro aprobador, el verbo contesta
+`SEGREGATION_OF_DUTIES`.
+
+```sh
+nouter-sor data approve <corrida> --json --env-url https://acme--dev.example
+```
+
+**6. Una corrida que espera a una persona.** Si `data status` da `paused` o `failed`, se corrige lo que la pausó y se
+reanuda con `data resume`: vuelve a la cola desde el checkpoint y **no deshace** lo aplicado; las filas que ya se
+escribieron quedan. Solo se reanuda desde `paused` o `failed`, y solo si el staging sigue vivo (`IMPORT_STAGING_EXPIRED`
+si venció). `data cancel` cierra una corrida que no terminó y **no revierte** lo aplicado: cada fila ya es un hecho y se
+corrige fila por fila.
+
+```sh
+nouter-sor data resume <corrida> --wait 600 --env-url https://acme--dev.example
+nouter-sor data cancel <corrida> --env-url https://acme--dev.example
+```
+
+## Sacar una entidad a un CSV (`data export`)
+
+`data export <módulo>.<Entidad> --out <archivo>` lee la entidad del ambiente página por página y la escribe en un CSV.
+No hay un job en el servidor: las páginas las va leyendo la CLI. La entidad se nombra como `party.Party` (o
+`party.Party.query`). El módulo tiene que ser uno de `core`, `crm`, `engagement`, `learning`, `party` o `site`, y la
+entidad tiene que publicar `query`.
+
+```sh
+nouter-sor data export party.Party --out partidos.csv --env-url https://acme--dev.example
+nouter-sor data export party.Party --out partidos.csv --no-bom --env-url https://acme--dev.example
+```
+
+- **No es una foto consistente:** cada página se lee en su momento. Al lado del CSV queda `<archivo>.meta.json`, con
+  las horas de inicio y de fin, `consistent: false`, los campos tapados (`masked`) y la cuenta de valores no confiables.
+  Al terminar, la CLI también lo avisa en stderr.
+- **El archivo:** sale en UTF-8 y con BOM por defecto, para que lo abra una planilla. `--no-bom` saca el BOM cuando lo
+  lee una máquina. El encabezado son las claves del primer registro. Sin filas, el archivo queda vacío. Un campo tapado
+  sale tapado, como lo devuelve `query`.
+- **Las fórmulas:** una celda que empieza con `=`, `+`, `-` o `@` sale con un `'` adelante, y ese `'` no se revierte si
+  el archivo se vuelve a importar.
+- **Un corte no deja un archivo a medias:** mientras pagina, la CLI escribe `<archivo>.partial` y lo renombra a
+  `<archivo>` recién al terminar. Ctrl-C termina la página en curso, deja el `.partial` y el sidecar, y sale `130`. Si la
+  red se cae después de la primera página, sale `3` con el `.partial`; si se cae antes, sale `69` y basta con volver a
+  correrlo. Si el ambiente rechaza la lectura (la entidad no existe o no publica `query`), sale `2`.
+
+## La clave de idempotencia
+
+Cada invocación acuña una **base** (un UUID, o la que pases con `--idempotency-key`), y la CLI le suma el paso:
+`<base>:upload`, `<base>:start`, `<base>:resume`, `<base>:approve`, `<base>:cancel`, `<base>:download`. Reintentar es
+**repetir con la misma base**, nunca con un sufijo de paso pegado a mano: `--idempotency-key <base>:start` armaría
+`<base>:start:start`, una corrida nueva. El `--json` trae la base en `idempotency_key`; si vas a reintentar, pasá la
+tuya y anotala (por ejemplo, el origen y la fecha: `--idempotency-key clientes-2026-12-20`).
+
+La base es de **una corrida**: la del seco **no se reutiliza para el apply**. El `start` del apply cambia `mode` en el
+cuerpo y, con la misma base, contesta `IDEMPOTENCY_KEY_REUSED` (`2`): acuñá una base nueva para el apply y guardá la del
+seco solo para repetir el seco. La base admite hasta 246 caracteres ASCII imprimibles sin espacios (del `!` al `~`). Con
+la misma base, `start` repite la respuesta guardada y no duplica la corrida; `request_upload` devuelve el mismo staging;
+el `PUT` es idempotente sobre el staging. Ctrl-C durante
+el alta o la subida corta la llamada en vuelo y sale `130` con la pista: la misma base, y el `--file-id` cuando el
+archivo ya entró. No hay `--reason`: la corrida no registra un motivo y `requested_reason` queda vacío; mandarlo sale
+`64`.
+
+## Las banderas
+
+| Comando | Banderas |
+| --- | --- |
+| `data import` | `<archivo>` (opcional con `--file-id`), `--mapping <archivo>` (obligatoria), `--source-system <nombre>` (obligatoria), `--dry-run` \| `--apply` (exactamente una), `--unit <id>` (obligatoria con `--apply`), `--file-id <id>`, `--format csv\|json`, `--on-existing skip\|update\|fail` (por omisión `skip`), `--max-rows <n>`, `--wait <s>`, `--env-url <url>` |
+| `data status` | `<corrida>`, `--errors <ruta>`, `--wait <s>`, `--check`, `--env-url <url>` |
+| `data resume` | `<corrida>`, `--wait <s>`, `--env-url <url>` |
+| `data approve` | `<corrida>`, `--env-url <url>` |
+| `data cancel` | `<corrida>`, `--env-url <url>` |
+| `data export` | `<módulo>.<Entidad>`, `--out <archivo>` (obligatoria), `--no-bom`, `--env-url <url>` |
+
+Las globales que sí valen: `--json`, `--idempotency-key <clave>` y `--timeout <s>` (el `PUT` nunca pide menos que el
+tope escalado por tamaño). `--api` se **ignora**: la URL del ambiente va solo en `--env-url` o `SOR_ENV_URL`. `--reason`
+no es de `data` y sale `64`.
+
+## Los códigos de salida
+
+| Código | Cuándo |
+| --- | --- |
+| `0` | la corrida quedó abierta (seco o apply), se leyó, se reanudó, se abrió la aprobación o se canceló; con `--wait`, terminó `succeeded` o espera a una persona |
+| `1` | `data import` o `data resume` con `--wait` terminó `failed` o `cancelled`; `data status --check` sin `succeeded`. `data status --wait` **sin** `--check` sale `0` aunque la corrida haya fallado: la lectura funcionó |
+| `2` | el ambiente rechazó el verbo: el sobre trae su `code`, su `message` y su `hint` |
+| `3` | se cortó a mitad del cuerpo: la subida de `import`, o la descarga del informe de `status --errors` |
+| `64` | uso: falta una bandera, `--wait 0`, un mapeo ilegible, un archivo vacío o de más de 25 MB, el encabezado del CSV sin una columna del mapeo, `--reason` |
+| `65` | el ambiente contestó algo que la CLI no entiende (o un `202` que este comando no pide) |
+| `69` | el servicio no contestó o la red se cayó antes de la respuesta: el pedido pudo entrar y se repite con la misma base |
+| `70` | una falla propia de la CLI |
+| `75` | `--wait` llegó al tope con la corrida viva; no se cortó nada |
+| `77` | falta `SOR_ENV_TOKEN`, el ambiente lo rechazó, o el link de subida/descarga venció |
+| `130` | Ctrl-C en `import`, `status` o `resume`: la corrida sigue en el servidor, o no se creó |
+
+`data export` tiene los suyos (arriba): `0`, `2`, `3`, `64`, `65`, `69`, `77` y `130`.
+
+`approve` y `cancel` no instalan el manejo de Ctrl-C ni esperan: sus códigos son `0`, `2`, `64`, `65`, `69` y `77`. El
+`3` tampoco sale por `resume`, `approve` ni `cancel`: es de un cuerpo cortado, y esos comandos no bajan cuerpos.
+
+## Los topes
+
+- El archivo: 25 MB y al menos un byte. Más grande o vacío sale `64` antes de la red, sin gastar un staging.
+- Los stagings vivos: 10 por persona, y cada uno dura 7 días. Al tope, `STORAGE_QUOTA_EXCEEDED` con
+  `details.resource: "stagings"`: se libera borrando un staging que no se use (`core.file.delete_file` por el MCP).
+- Las corridas activas: 3 por persona y 10 por ambiente (`IMPORT_ACTIVE_LIMIT`); el `details.scope` dice cuál se llenó.
+- Las filas: `--max-rows` es un entero de al menos 1, y el tope de una corrida es 100.000.
