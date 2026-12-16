@@ -14,9 +14,9 @@ calls to run work on the user's behalf. It is not the Anthropic API. If the requ
 
 - This is Nouter, not Anthropic. If the repo already talks to `@anthropic-ai/sdk` directly, or to
   `api.anthropic.com`, stop and ask: moving a client to Nouter is a decision, not a translation.
-- This guide documents `@nouter/platform-cli` `>=0.17.0 <0.18.0`, in lockstep with `@nouter/platform`. Before you use a
+- This guide documents `@nouter/platform-cli` `>=0.18.0 <0.19.0`, in lockstep with `@nouter/platform`. Before you use a
   command, run `nouter-platform --version`: if the version is outside that range, install the matching one
-  (`npm i -g @nouter/platform-cli@0.17.0`, or the same version as a devDependency of the repo) and check again. The
+  (`npm i -g @nouter/platform-cli@0.18.0`, or the same version as a devDependency of the repo) and check again. The
   paths and flags in this guide are the ones of that range.
 - The code calls Nouter through the SDK `@nouter/platform` (sessions, messages, usage) or the CLI `nouter-platform`
   (agents, environments, keys). Raw HTTP only when the user explicitly asks. `client.platform.request` is the raw
@@ -64,9 +64,11 @@ would use, without printing it.
 
 The CLI keeps one **profile** per credential, like `ant`: `login --profile work` stores it, `--profile work` (or
 `NOUTER_PLATFORM_PROFILE=work`) picks it for one run, and `profile list` shows which one is active. `--profile` is the
-only source: it ignores `NOUTER_PLATFORM_API_KEY` and `NOUTER_PLATFORM_BASE_URL` and uses the profile's URL. Without
-`--profile`, the key wins over `NOUTER_PLATFORM_PROFILE` and the active profile, and the CLI warns on stderr. The CLI
-`profile` is not the `user-profiles` API resource of the console.
+only source: it ignores `NOUTER_PLATFORM_API_KEY` and `NOUTER_PLATFORM_BASE_URL` and uses the profile's URL, or the URL
+its credential was issued for. `--base-url` wins over that URL and over `NOUTER_PLATFORM_BASE_URL` for one run, and a
+stored credential is never sent to another installation (exit 77). Without `--profile`, the key wins over
+`NOUTER_PLATFORM_PROFILE` and the active profile, and the CLI warns on stderr. The CLI `profile` is not the
+`user-profiles` API resource of the console.
 
 For administration, `nouter-platform login --admin` opens the console and waits for an owner or an admin to approve an
 organization sign-in. It stores an `admin_session` (24 hours, 1 hour idle) in the profile `admin` and does not activate
@@ -289,7 +291,7 @@ accepts.
 | `nouter-platform files upload <path>` | Upload one file of less than 25 MiB (26,214,400 bytes); a file you upload can't be downloaded again (`POST /v1/files`, needs `files:write`) |
 | `nouter-platform files download <file-id>` | Write one file to `-o` or `./<filename>`, in 0600, never overwriting without `--force` (`GET /v1/files/{fileId}/content`, needs `files:read`) |
 | `nouter-platform files delete <file-id> --yes` | Delete one file for good (`DELETE /v1/files/{fileId}`, needs `files:admin`) |
-| `nouter-platform messages create --model <model-id> --message <json> --max-tokens <n>` | Send messages and print the text; a workspace API key with `messages:write` (`POST /v1/messages`) |
+| `nouter-platform messages create --model <model-id> --message <json> --max-tokens <n>` | Send messages and print the text; an API key with `messages:write`, and an organization key chooses the workspace with `--workspace-id` (`POST /v1/messages`) |
 | `nouter-platform messages count-tokens --model <model-id> --message <json>` | Count the tokens of a message without creating it, with the same key and `messages:write` (`POST /v1/messages/count_tokens`) |
 | `nouter-platform usage --days 7 --group-by day,model` | Read the usage and the cost, one page at a time |
 | `nouter-platform usage cost --since 2026-11-01 --until 2026-11-30 --group-by model` | Read the organization's cost report, auto-paginated, in cents with six decimals (`GET /v1/oma/cost`, `usage:read`) |
@@ -464,9 +466,15 @@ pending or running dream and does not retry. Archiving or canceling a dream that
 - A `429` carries `Retry-After`; wait that long instead of retrying in a loop.
 - To read one field, use `--transform <path> -r` (`agents list --transform id -r`) instead of piping `--json`
   through another tool; `--format jsonl` prints one line per item. On a single resource a path without a match exits
-  1, and `--transform` only works on commands with `--json`. `profile list`, `organization users list`,
+  1. In a list, an item without a match prints `null`, and a non-empty list where no item matches exits 1 with nothing
+  on stdout. `--transform` only works on commands with `--json`. `profile list`, `organization users list`,
   `organization invites list` and `feedback list` print an object, so there the path runs on the whole object
   (`--transform 'data.#.email'`), not per item.
+- Global flags work on every command: `--base-url <url>` picks the API host for the run, and `--workspace-id
+  <wrkspc_...>` picks the workspace of `messages create` and `messages count-tokens` as `anthropic-workspace-id`
+  (`--workspace-id` > `NOUTER_PLATFORM_WORKSPACE_ID` > the profile's `workspaceId`, which is not applied when
+  `NOUTER_PLATFORM_API_KEY` wins; the variable also feeds the federation exchange). A command with its own
+  `--workspace-id` keeps it; any other command with the global exits 64.
 - The `organization` commands take an organization credential: `login --admin` or an Admin API key. The four writes
   elevate and don't retry. `invites create` prints the link, which carries the token: treat it as a credential; the
   bare token only comes out with `--json`.
@@ -541,9 +549,12 @@ pending or running dream and does not retry. Archiving or canceling a dream that
 - `models list` reads with a login session; a workspace key needs `models:read` (the `backend` preset does not include
   it, and `GET /v1/models` also accepts `messages:write`). An Admin API key does not work: it has no `models:read` and
   the catalogue route is workspace-scoped.
-- `messages create` and `messages count-tokens` need a **workspace API key** with `messages:write`, not a CLI session
-  of `login`, and the `backend` and `ci` presets do not include that scope. A `max_tokens` of 0 is rejected, unlike
-  the Anthropic reference, whose minimum is 0.
+- `messages create` and `messages count-tokens` need an API key with `messages:write`, not a CLI session of `login`,
+  and the `backend` and `ci` presets do not include that scope. A workspace key uses its workspace; an organization
+  inference key with `messages:write` picks it with `--workspace-id wrkspc_123` (`anthropic-workspace-id`), or with
+  `NOUTER_PLATFORM_WORKSPACE_ID` / the profile's `workspaceId` (not applied when `NOUTER_PLATFORM_API_KEY` wins);
+  without a workspace the server answers 400. A `max_tokens` of 0 is rejected, unlike the Anthropic reference, whose
+  minimum is 0.
 - The two `messages` commands take the core flags plus `--body`: the fields without a flag (`tools`, `thinking`,
   `output_config`, `cache_control`, `metadata`, `inference_geo`) travel in the `--body` JSON, and `stream` is not part
   of this stage.

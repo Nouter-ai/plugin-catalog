@@ -14,7 +14,8 @@ tour. A model with no card in the organization is a `404`, and the envelopes are
 `messages` resource is the official one: `create`, `stream` and `countTokens`. The key goes in `apiKey`, which the SDK
 sends as `x-api-key` for the platform. The SDK resolves the credential as `apiKey`/`authToken` option > the `profile`
 option > `NOUTER_PLATFORM_API_KEY` > the active CLI profile, so `new NouterPlatform()` takes the credential that
-`nouter-platform login` wrote; for `/v1/messages` that credential must be a workspace API key, not a CLI session.
+`nouter-platform login` wrote. For `/v1/messages` use an API key, not a CLI session; an organization inference key
+with `messages:write` also sends `anthropic-workspace-id` with the workspace it picks.
 
 ```ts
 import { NouterPlatform } from "@nouter/platform";
@@ -75,15 +76,23 @@ nouter-platform messages create --model claude-sonnet-5-5 \
   --message '{"role":"user","content":"Where is order 1234?"}' --max-tokens 1024
 nouter-platform messages count-tokens --model claude-sonnet-5-5 \
   --message '{"role":"user","content":"Where is order 1234?"}'
+# an organization inference key with messages:write picks the workspace
+nouter-platform messages count-tokens --model claude-sonnet-5-5 --workspace-id wrkspc_123 \
+  --message '{"role":"user","content":"Where is order 1234?"}'
 ```
 
 The default output is text: `create` prints the text blocks of `content` on stdout and one line of metadata on
 stderr (`model=<id> stop_reason=<reason> input_tokens=<n> output_tokens=<n>`, with `-` in what is missing), and
 `count-tokens` prints `Input tokens: <n>`. With `--json`, both print the raw response on stdout and nothing on stderr.
 
-The credential is a **workspace API key** with `messages:write`: a CLI session of `login` fails in the CLI before the
-request, and an organization key gets a 403 `workspace_required`. The `backend` and `ci` presets do not include
-`messages:write`.
+The credential is an **API key** with `messages:write`: a CLI session of `login` fails in the CLI before the request.
+A workspace key uses its own workspace; an organization inference key with `messages:write` picks the workspace with
+the global `--workspace-id` (or `NOUTER_PLATFORM_WORKSPACE_ID`, or the profile's `workspaceId`, which is not applied
+when `NOUTER_PLATFORM_API_KEY` wins), sent as `anthropic-workspace-id`; without a workspace the server answers 400
+`invalid_request_error`. An Admin key or an organization key without `messages:write` gets 403 `workspace_required`.
+The `backend` and `ci` presets do not include
+`messages:write`. The header is sent only on this family: a profile's `workspaceId` never travels on other commands,
+and `--workspace-id` on a command that does not use it exits 64.
 
 Three divergences from the reference: `--max-tokens 0` is rejected, because the contract asks for
 `exclusiveMinimum: 0`; `--message` takes strict JSON, not the unquoted example; and `--body <path|->` carries the
@@ -93,9 +102,11 @@ fields without a flag (`tools`, `thinking`, `metadata`…) mixed into the body, 
 ## Message Batches
 
 `MESSAGE_BATCHES_ENABLED` mounts six routes for sending up to 100,000 Messages requests in one call and reading the
-results as JSONL. A batch belongs to a **workspace** key: an organization key gets a `403` `workspace_required` on
-all six. A batch is `in_progress` until it ends; canceling it moves it to `canceling` and then `ended`. It expires 24
-hours after `created_at`, and its results stay downloadable for 29 days, after which the batch is archived.
+results as JSONL. A batch belongs to a **workspace**: a workspace key runs it in its own, and an organization inference
+key with `messages:write` chooses it with `anthropic-workspace-id` (without the header, a 400). An Admin key or an
+organization key without `messages:write` gets a `403` `workspace_required` on all six. A batch is `in_progress` until
+it ends; canceling it moves it to `canceling` and then `ended`. It expires 24 hours after `created_at`, and its
+results stay downloadable for 29 days, after which the batch is archived.
 
 The body of `POST /v1/messages/batches` is `{ "requests": [{ "custom_id", "params" }] }`, from 1 to 100,000 requests
 and at most 256 MiB. `custom_id` is 1 to 64 characters of `[a-zA-Z0-9_-]`, unique in the batch; `params` is the body
@@ -141,6 +152,8 @@ claude -p "hello"
   `x-api-key`. Either one; two different values in the same request are a `401`.
 - **Coming from another gateway**, clear `ANTHROPIC_API_KEY` and `ANTHROPIC_CUSTOM_HEADERS`, which that gateway used,
   and make sure no other `ANTHROPIC_BASE_URL` is left in the profile.
+- **An organization inference key** sends `anthropic-workspace-id` with the workspace of the request; without it the
+  server answers 400 `invalid_request_error`. A workspace key uses its own workspace.
 - Claude Code sends `anthropic-version` and its `anthropic-beta`; the platform forwards them and returns the SSE stream
   unchanged.
 
@@ -148,7 +161,7 @@ claude -p "hello"
 
 | Status | `error.type` | When |
 | --- | --- | --- |
-| 400 | `invalid_request_error` | a card that is neither Anthropic protocol nor `messages_api`; a model the policy rejects or a speed it does not support (with `error.details.error_code`) |
+| 400 | `invalid_request_error` | a missing `anthropic-workspace-id` on an organization key; a card that is neither Anthropic protocol nor `messages_api`; a model the policy rejects or a speed it does not support (with `error.details.error_code`) |
 | 401 | `authentication_error` | a console cookie; two different credentials in one request |
 | 403 | `permission_error` | a credential that is not an API key |
 | 404 | `not_found_error` | a `model` with no card in the organization, or a `count_tokens` the provider does not support |
@@ -173,6 +186,7 @@ Both are in `api/openapi.yaml` and need `messages:write`; a console cookie is no
 ## Pitfalls
 
 - The route needs an API key, not a console cookie; two different credentials in one request are a `401`.
+- An organization inference key needs `anthropic-workspace-id`; without it the server answers 400, not 403.
 - `ANTHROPIC_BASE_URL` has no trailing slash, and the other `ANTHROPIC_*` variables of an old gateway are cleared.
 - `count_tokens` can be a `404`; do not assume every model supports it.
 - `speed: "fast"` needs `speeds.fast` on the card and, for `messages`, `messages` in its `surfaces`.
