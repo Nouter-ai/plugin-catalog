@@ -2,7 +2,7 @@
 name: sor-implementer
 description: Implementar, configurar o extender una empresa del SOR desde un partner delegado: entrar con `nouter-sor`, leer y promover ambientes, configurar el CRM y el LMS con el MCP, extender el modelo de la empresa en su repo y declarar un sitio. Usar cuando alguien de un partner delegado implementa una empresa de Nouter —su CRM, su LMS, su modelo y su sitio— desde su propia terminal.
 metadata:
-  nouter-sor-cli-min: "0.2.1"
+  nouter-sor-cli-min: "0.4.4"
 ---
 
 # Implementar una empresa del SOR
@@ -40,12 +40,14 @@ es tu login.
 | correr comandos: instalar, entrar, mirar, promover, cerrar | [los comandos](references/commands.md) |
 | escribir el modelo: el mapeo, los `ext_`, los roles y la publicación | [el modelo](references/model.md) |
 | configurar el LMS: el corte, el orden y lo que todavía no | [el LMS](references/lms.md) |
+| cargar datos de una vez: el archivo, el mapeo versionado y la corrida | [los datos](references/data.md) |
 | declarar y publicar un sitio | [el sitio](references/sites.md) |
 | montar una demo sintética y transferírsela a un cliente | [las demos](references/demos.md) |
+| trabajar con lo común de `core` (los archivos de un registro y su política, y lo que tu ambiente sume) | las skills que sirve el ambiente: `search` con `kind: "skill"` (por ejemplo, `core_files`) y `search { ref }` para el cuerpo entero (§7); cada ambiente sirve las de su plataforma |
 
 ## 1. Instalar la CLI
 
-Esta guía supone `nouter-sor` **0.2.1** o posterior (`metadata.nouter-sor-cli-min`). Corré `nouter-sor --version`: si
+Esta guía supone `nouter-sor` **0.4.4** o posterior (`metadata.nouter-sor-cli-min`). Corré `nouter-sor --version`: si
 la versión es menor, subí la CLI del repo de la empresa (`references/commands.md`, «Instalar») antes de seguir; un
 comando o una bandera de la guía puede no existir en la vieja.
 
@@ -94,7 +96,14 @@ fijada: `npm view @nouter/sor-cli@<versión> nouter.platformRef` lo dice para un
 nouter.platformRef` para la última. La relación va en las dos direcciones: **cuando el repo sube de versión de la
 plataforma, `sor` en `tenant.json` pasa a ser el `platformRef` de esa versión**, y el mismo commit sube la dependencia: la
 receta es [cambiar de plataforma](references/commands.md#cambiar-de-plataforma), y la corrés vos. `nouter-sor tenant pin`
-no sirve para eso: mueve el `sor` a la plataforma con la que ya se publicó un commit de tu repo. No hace falta compararlos
+sin bandera no sirve para eso: mueve el `sor` a la plataforma con la que ya se publicó un commit de tu repo; el que
+sube es `nouter-sor tenant pin --latest`, que mueve `sor` al SHA que sirve el servicio y te dice la versión de la CLI
+que le corresponde (si movió el pin, volvé a correr `model check` antes de publicar). **Con la API en `0.x`, si el
+servicio sirve una menor más nueva, todo comando que escribe en el servicio frena y sale `65` antes de cambiar nada**;
+también los de [data](references/data.md): `data import`, `data resume` y
+`data approve`, salvo `data cancel`, que solo avisa, para que siempre puedas cortar una corrida (y `data status` y
+`data export` también avisan). Actualizá la CLI con esa versión, repetí el comando con la
+misma `--idempotency-key` si la llevaba, y una lectura sigue funcionando. No hace falta compararlos
 a mano: si no coinciden, `model check` y `model publish` se niegan con un `64` que dice los dos y
 el comando que los empareja. El paquete sale de npm público y no se configura: no hay archivo de credenciales ni clave
 que copiar.
@@ -106,11 +115,12 @@ nouter-sor login --api <la URL del servicio>
 ```
 
 El servicio sale de `--api`; si no lo pasás, de la variable `SOR_API`; si tampoco, del que quedó en la sesión y, al final,
-de producción. **`login` no mira la sesión**: sin `--api` ni `SOR_API`, va a producción. La URL del servicio de cada instalación (la de prueba y la de producción) te la da tu contacto de Nouter.
+de producción. **`login` no mira la sesión**: sin `--api` ni `SOR_API`, va a producción, donde el login de delegados está
+habilitado. La URL del servicio de cada instalación (la de prueba y la de producción) te la da tu contacto de Nouter.
 
-**Mientras tu acceso esté en la instalación de prueba, `SOR_API` es obligatorio.** Sin él, la CLI va a la de producción,
-donde el login de delegados todavía no está habilitado: el `login` sale `64` y te dice que entres a la de prueba con
-`--api`. La forma segura es exportarlo una vez por terminal:
+**Mientras tu acceso esté en la instalación de prueba, pasá `--api` o exportá `SOR_API`**: sin ninguno de los dos, `login`
+va a producción; después, los comandos usan el servicio de la sesión guardada. La forma segura es exportarlo una vez por
+terminal:
 
 ```sh
 export SOR_API=<la URL del servicio de prueba>
@@ -133,14 +143,16 @@ nouter-sor login --paste '<code>#<state>' --api <la URL del servicio>
 ```
 
 **La sesión dura 7 días desde el login o 24 h sin uso, lo primero que pase**, y se corta con `logout`. Lo **destructivo o que
-concede acceso** —emitir una credencial, refrescar, promover, hacer rollback, reanudar un procedimiento, crear un ambiente,
-activar la empresa, cambiar la política de clientes, publicar un sitio y crear, borrar o transferir una demo— pide además
+concede acceso** —emitir una credencial, refrescar, promover, hacer rollback, reanudar un procedimiento, crear o extender
+un ambiente, activar la empresa, cambiar la política de clientes, publicar un sitio, abrir un preview y crear, borrar o
+transferir una demo— pide además
 una **elevación**: 2 h desde la elevación, con un tope de 8 h desde el step-up (una elevación nueva abre otra ventana). Si
 el servicio contesta `ELEVATION_REQUIRED`, se corre el `elevate` de la sesión y se repite. En una máquina sin navegador, el
 `elevate` de la sesión también pasa solo al modo pegado (`--paste` lo fuerza y `--browser` lo apaga) y va en dos pasos como
-el `login --paste`: el primero imprime el link, sale `0` y deja el pendiente; el segundo pega la URL de vuelta del loopback
-(`http://127.0.0.1:…/callback?code=…&state=…`), que no carga, con o sin `--paste`; el `elevate --paste` explícito hace lo
-mismo.
+el `login --paste`: el primero imprime el link, sale `0` y deja el pendiente; el segundo pega el `code#state` que muestra la
+página de vuelta del servicio (`cli/callback`), con o sin `--paste`; el `elevate --paste` explícito hace lo mismo. Ante un
+servicio anterior a esa página, la CLI reintenta una vez con el loopback
+(`http://127.0.0.1:…/callback?code=…&state=…`), que no carga.
 **Publicar el modelo no la pide**: no es destructivo y tiene que poder correr desde una integración.
 
 Los detalles, los plazos y la trampa del `auth_time` están en [los comandos](references/commands.md#entrar).
@@ -169,14 +181,32 @@ lo mismo, y es a propósito.
 
 ## 4. El sandbox
 
-Cada empresa tiene dos ambientes: `prod` y `sbx-1`. **Se trabaja en `sbx-1`**: ahí se configura, se extiende el modelo y se
+Cada empresa tiene `prod` y sus sandboxes, `sbx-<n>`: hasta 3 vivos, que creás vos con `environment create` (`tenant show`
+los lista). **Se trabaja en un sandbox** (en los ejemplos, `sbx-1`): ahí se configura, se extiende el modelo y se
 prueba. `prod` recibe lo que antes pasó por el sandbox, con una promoción (paso 9 de
 [los comandos](references/commands.md#ambientes-y-promoción)).
 
-`sbx-1` puede ser una **copia anonimizada** de producción o un sandbox **vacío**; lo fija el alta y lo dice `environment
+Un sandbox puede ser una **copia anonimizada** de producción o un sandbox **vacío**; lo fija el alta y lo dice `environment
 status`. Si es una copia, `environment refresh` la vuelve a copiar desde producción —pisando lo del sandbox— y `rollback`
 vuelve atrás a una entrega que el ambiente ya sirvió. Los dos piden una **elevación**: `refresh` copia datos de producción y
 `rollback` cambia lo que corre.
+
+**Un sandbox tiene dos fechas de vencimiento**, la del **ambiente** y la de la **delegación** que lo emitió, y las
+extiende gente distinta:
+
+- **La del ambiente** se corre con `environment extend`, con `--expires-at` y un motivo; pide una **elevación**. No puede
+  quedar más allá del vencimiento de la delegación que emitió el sandbox: lo que se extiende es el ambiente, **nunca más
+  allá de la delegación**. Los topes de la instalación son, **por defecto**, 90 días desde hoy y 4 extensiones de
+  por vida por sandbox; la instalación los configura, no son una regla del comando. Solo un sandbox se extiende: la
+  producción no vence. `environment extend` solo anda sobre un sandbox que emitió tu delegación `operate` vigente; si
+  lo emitió el operador u otra delegación, el verbo lo rechaza y ese sandbox lo extiende Nouter. `environment status`
+  muestra las dos fechas y cuál corta.
+- **La de la delegación la extiende Nouter**, no vos: tu contacto la renueva y la CLI no la toca.
+
+**Hoy, al vencer, no se borra ni se pausa nada.** Lo que pierde el partner es el **acceso**, y lo pierde cuando vence la
+delegación; el ambiente sigue vivo y costando —conexiones, base y servicio— hasta que alguien lo borre. Y
+**`environment create` con el mismo nombre no trae nada de vuelta**: el nombre no se reusa mientras la fila exista, y un
+ambiente borrado no se restaura con otro alta.
 
 ## 5. Conectar Claude Code al MCP de un ambiente
 
@@ -237,6 +267,14 @@ juntos** y se publica con `nouter-sor model publish`.
 
 Los dos se configuran **desde el agente**, con `search` y `execute` del MCP, y en un orden que no deja callejones.
 
+**El agente lee las skills de dominio del ambiente, no de la guía.** Cada procedimiento —la parte y la cuenta, la
+oportunidad y su cierre, el catálogo del curso— viene como una skill del dominio: `search` con una `query` y
+`kind: "skill"` la encuentra y `search { ref }` la devuelve entera, por su nombre (`crm_opportunities`) o por su camino
+en el bundle, `skills/crm_opportunities/SKILL.md`. El frontmatter del cuerpo trae el `metadata_ref` y el `manifest_hash`
+del build del que salió, los mismos que el acierto; si no coinciden con la copia que tengas cargada, vale el cuerpo del
+ambiente. Las skills de dominio no se copian al plugin `sor-implementer`: son del build y del modelo de la empresa, y
+cambian con cada release y cada promoción.
+
 **El CRM**, en la primera semana: la **parte** —la empresa o la persona, sobre `party`—, después la **cuenta** sobre esa
 parte, los **contactos**, el **pipeline**, la **oportunidad** con sus líneas y, al final, el **catálogo** con lo que se
 cotiza. La oportunidad toma el dueño y la unidad de la cuenta: por eso la cuenta va antes.
@@ -246,10 +284,16 @@ cotiza. La oportunidad toma el dueño y la unidad de la cuenta: por eso la cuent
 **Lo que el negocio pide y no está** —un campo, un rol, una regla— se anota en el mapeo y es el paso 6: la configuración
 carga datos; el modelo declara lo que falta.
 
+**La carga inicial de datos** va aparte de la configuración y con lo que el negocio ya tiene: un archivo —CSV o
+JSON— y un mapeo versionado en el repo de la empresa. El recorrido —el seco primero, el `--file-id` para no volver a
+subir, el `--apply` con su unidad y la aprobación en producción— está en [los datos](references/data.md).
+
 ## 8. El sitio
 
 `site()` y `agent()` en el `module.ts`, dentro de lo que el techo `external.<audiencia>` deja exponer; los archivos se arman
-y se publican con la CLI. El alta en el ambiente la corre tu contacto de Nouter: **no es del delegado**. La declaración, el
+y se publican con la CLI. **En un sandbox, el alta del sitio la hacés vos**, con `site provision`, que pide una elevación (en un
+`sandbox_full` o un ambiente protegido, la hace tu contacto); en producción, el alta y el despliegue son de tu contacto de
+Nouter. La declaración, el
 techo, el `config.json` y lo que se provisiona están en [el sitio](references/sites.md).
 
 ## 9. Publicar y promover
@@ -257,7 +301,13 @@ techo, el `config.json` y lo que se provisiona están en [el sitio](references/s
 ```sh
 nouter-sor model publish --commit <commit> --reason "…"
 nouter-sor environment promote <empresa> <ambiente> <commit>+<sha de la plataforma> --reason "…"
+nouter-sor environment deployments <empresa> <ambiente> [--limit <n>] [--cursor <cursor>]
+nouter-sor environment rollback <empresa> <ambiente> [<commit>+<sha>] --dry-run --reason "…"
 ```
+
+`environment deployments` lee el historial de promociones y rollbacks del ambiente, del más nuevo al más viejo, para
+saber qué se sirvió y desde cuándo; `environment rollback --dry-run` pide el plan del rollback sin escribir, y dice qué
+revisión volvería y qué lo frenaría.
 
 La publicación compila el modelo en el build de Nouter y deja la imagen del commit; la promoción la lleva al ambiente y pide
 una **elevación**. El `metadata_ref` es `<commit>+<sha de la plataforma>`: el `sha` es el `sor` del `tenant.json` que compiló
@@ -271,19 +321,42 @@ nouter-sor logout
 claude mcp logout sor-<empresa>-<ambiente>
 ```
 
-`logout` revoca la sesión en WorkOS y borra el archivo local, aunque esté vencida. **Cerrá la sesión antes de los 7 días**: una
-sesión que se deja vencer sin `logout` deja el consentimiento en WorkOS, y el login siguiente puede nacer vencido.
+`logout` corta la sesión en el servicio (`DELETE /v1/cli/session`), pide a WorkOS que borre la aplicación autorizada y
+borra el archivo local: alcanza mientras la sesión vale o está inactiva (7 días desde el login), no vencida ni
+revocada. Si el servicio contesta `401` (vencida, revocada o inactiva con `logout --all`, que no admite inactiva:
+C6987), borra solo lo local, no toca WorkOS y sale `2` con `REVOKE_FAILED`. `logout --all` (`DELETE /v1/cli/sessions`)
+corta todas las de tu usuario mientras la sesión esté activa (menos de 24 h sin uso). **Cerrá la sesión antes de los 7 días**:
+si se deja vencer sin `logout`, la sesión muere sola y la autorización de WorkOS queda hasta limpiarla (C6987).
 Si algo falla antes de cerrar, [los errores](references/errors.md) tiene el próximo paso de cada `code`.
+
+## 11. Cuando algo no anda
+
+`doctor` mira el entorno entero de una vez —la CLI y la última publicada, tu sesión, el `tenant.json` del repo, la
+plataforma que acepta el promote, el pin, la skill y la caché del lanzador— y contesta una línea por chequeo, con `ok`,
+`aviso` o `falla` y qué hacer cuando no está en `ok`:
+
+```sh
+nouter-sor doctor
+nouter-sor doctor --json
+```
+
+Corrélo adentro del repo de la empresa y antes de reportar. Sale `0` si todo está bien, `1` si encontró algo para
+arreglar, `69` si el servicio no contesta y `77` sin sesión (los chequeos locales se informan igual).
+
+La CLI también imprime sola, por `stderr`, dos avisos: una versión nueva de la CLI y una plataforma que el promote ya no
+acepta. En CI o en un script que no los quiere, se apagan con `SOR_NO_UPDATE_NOTIFIER=1` (o `NO_UPDATE_NOTIFIER=1`).
 
 ## Lo que no hacés
 
 | Lo que | Quién |
 | --- | --- |
 | El alta del partner y de la empresa, la delegación, el directorio y la membresía | tu contacto de Nouter |
+| Asignarte `sor.reference_admin` y la membresía de la raíz, para cargar las opciones de un catálogo de referencia (como `learning_competency`) | tu contacto de Nouter; las opciones las cargás vos con `core.reference_option.create` (`references/lms.md`) |
+| La membresía en una unidad, si `core.unit.query` te devuelve la lista vacía (la unidad de tus altas se lee con ese verbo) | tu contacto de Nouter |
 | La política de clientes del ambiente (los `client_id` y sus scopes) | tu contacto de Nouter |
 | Pausar o borrar un ambiente, crear `prod`, `staging` o `dev`, y el `restore` y el `drop-backup` | tu contacto de Nouter |
 | **Un sandbox `sbx-<n>` sí es tuyo**: se crea con `environment create`, hasta 3 vivos por empresa | vos |
-| Provisionar el sitio y desplegar su runtime | tu contacto de Nouter |
+| El alta del sitio en producción, en un `sandbox_full` o en un ambiente protegido, y el despliegue de su runtime | tu contacto de Nouter |
 | Promover a producción de una empresa real, y el kill switch de la plataforma | tu contacto de Nouter |
 | Ver el archivo de la plataforma: el repo del SOR y su plano de control | nunca: el ensayo lo corre el servidor |
 | Una credencial de GCP, una clave de servicio, un token de Nouter | nunca: se usa tu login |

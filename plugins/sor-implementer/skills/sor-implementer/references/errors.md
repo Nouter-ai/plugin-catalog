@@ -36,21 +36,24 @@ Un error de la API llega en el sobre del `--json` (`error`) o en el texto que im
 
 ## Los códigos
 
-Los 60 códigos publicados en el catálogo —`published` quiere decir que tienen región en el `.d.ts`, no que el delegado
-los vea—. Los que el delegado recibe y no están publicados van en C4452. Los códigos de las reglas de una empresa no
-están acá: viajan dentro de `RULE_VIOLATION`, en `details.violations[]` (ver
-[un código de tu modelo](#un-código-de-tu-modelo)).
+Los 68 códigos publicados en el catálogo que no son de regla —`published` quiere decir que tienen región en el `.d.ts`,
+no que el delegado los vea—. Los que el delegado recibe y no están publicados van en C4452. Los códigos de las reglas
+(`source: rule`, de tu modelo o de los módulos de la plataforma) no están acá: viajan dentro de `RULE_VIOLATION`, en
+`details.violations[]` (ver [un código de tu modelo](#un-código-de-tu-modelo)).
 
 | Código | kind | Qué pasó | Próximo paso |
 | --- | --- | --- | --- |
 | `AMBIGUOUS_REFERENCE` | invalid_input | `resolve` encontró varios registros que se parecen y no elige | leé `details.candidates` y elegí el `id`; repetí con ese id |
 | `APPROVAL_PENDING` | confirmation_required | una persona tiene que aprobar la operación | informá `approval_id` y `approver_names` del valor y terminá; no esperes ni reintentes |
-| `ATTACHMENT_LIMIT_EXCEEDED` | invalid_input | el campo de archivos del registro ya tiene su máximo (`details.max_count`) | corregí: borrá uno con `core.file.delete_file` antes de adjuntar otro, o pedí que suban el tope en la declaración del campo |
+| `ATTACHMENT_LIMIT_EXCEEDED` | invalid_input | el campo de archivos del registro ya tiene su máximo (`details.max_count`) | corregí: sacá uno del registro con `core.file.detach_file` antes de adjuntar otro (el archivo no se borra), o pedí que suban el tope en la declaración del campo |
+| `ATTEMPT_EXPIRED` | invalid_input | el intento de login de la CLI venció: pasaron 30 minutos y el código que pegaste ya no se canjea | volvé a entrar con `nouter-sor login --paste` y pegá el código del intento nuevo: el que pegaste es de uno que venció |
 | `ATTENDANCE_POLICY_NOT_VISIBLE` | forbidden | una fila de la que se deriva el valor existe y no la podés ver | pedíselo a Nouter: el permiso de esa fila no se arregla desde la CLI |
 | `BUDGET_EXCEEDED` | exhausted | se acabó el presupuesto de la ejecución o del evento raíz | esperá o partí el trabajo: `details.unit`, `details.limit` y `details.used` dicen cuánto |
 | `CHECKSUM_MISMATCH` | invalid_input | los bytes subidos no coinciden con el `sha256` que declaró `request_upload` | corregí: subí los mismos bytes, o pedí otra subida con el hash correcto; `details.declared` y `details.computed` dicen cuáles |
 | `CHILD_LIMIT_REACHED` | exhausted | el registro al que apunta `field` ya tiene el máximo de hijos | leé `details.relation` y `details.root`; un hijo anterior vuelve restaurándolo, y si el tope no alcanza, pedíselo a Nouter |
+| `CHILD_MINIMUM_NOT_MET` | invalid_input | el alta de una relación anidada no trae el mínimo de hijas que su declaración exige (`min_children`); no se escribió nada | corregí la entrada con `field` y `details`: mandá al menos `details.min_children` filas en esa relación o ruta y repetí (`details.counted` dice cuántas llegaron) |
 | `CONFLICT_IN_FLIGHT` | conflict | otra ejecución tiene el registro, la clave o el sujeto | repetí con la misma `--idempotency-key` cuando la otra termine; leé `details.blocked_on` |
+| `DEPENDENCY_UNAVAILABLE` | transient | una dependencia de la plataforma no contesta o no está configurada (el `hint` dice cuál) | repetí con la misma `--idempotency-key` después de `retry_after_ms`; si el `hint` dice que falta una clave o una configuración, pedíselo a Nouter |
 | `DUPLICATE_SUSPECTED` | conflict | ya existe un registro con la misma clave natural | leé `details.id` o `details.ids` y usá ese registro; si no lo ves, pedíselo a Nouter |
 | `ENV_MISMATCH` | conflict | el `env` que pasaste no es el del servidor | corregí el ambiente: el que sirve el servidor está en la descripción de la tool; `nouter-sor environment status <empresa> <ambiente>` lo muestra |
 | `EXPAND_FAILED` | invalid_input | la expansión del verbo falló en una ocurrencia | corregí la ocurrencia que nombran `details.entity`, `details.occurrence`, `details.cause` y `details.field`, y repetí |
@@ -61,7 +64,7 @@ están acá: viajan dentro de `RULE_VIOLATION`, en `details.violations[]` (ver
 | `FILE_TOO_LARGE` | invalid_input | el archivo pasa el tope de tamaño del campo (`details.size` contra `details.max_size`) | corregí: subí un archivo más chico, o pedí que suban el tope en la declaración del campo |
 | `FORBIDDEN` | forbidden | el permiso del verbo dijo que no | leé `field` y `details`; si la autorización no es tuya, pedíselo a Nouter |
 | `GRANT_LIMIT_REACHED` | exhausted | el sujeto ya tiene el máximo de concesiones activas | esperá a que venza una, o pedíselo a Nouter para revocar una |
-| `IDEMPOTENCY_KEY_REUSED` | conflict | la misma clave se usó con otro pedido | corregí la `--idempotency-key`: una clave es de un pedido exacto; usá una nueva para el nuevo |
+| `IDEMPOTENCY_KEY_REUSED` | conflict | la misma clave se usó con otro pedido; en un sitio (`details.reason: "used_on_site"`), además, ya la usó un comando anterior: otra persona, la misma desde otro cliente (la CLI y después el MCP) o hace más de 7 días | corregí la `--idempotency-key`: una clave es de un pedido exacto; usá una nueva, aleatoria, para el nuevo. En un sitio no la reuses: el servidor la rechaza cuando el comando encola un despliegue o escribe una versión o un preview |
 | `IMPORT_ONLY_ARGUMENT` | invalid_input | el campo solo lo puede mandar la importación, con una corrida válida, y este pedido no la trae | corregí el pedido: sacá ese campo de la entrada; el valor llega con el archivo de la corrida, y la importación lo escribe por vos |
 | `IMPORT_REQUESTER_WITHOUT_PARTY` | invalid_input | el archivo es de una importación (`purpose: import_staging`) y la persona por la que actuás todavía no tiene parte | corregí: creá la parte de esa persona y repetí el `request_upload`; el archivo es de su parte, no de la tuya |
 | `IMPORT_ACTIVE_LIMIT` | exhausted | la persona ya tiene tres corridas activas, o el ambiente diez | informá: terminá o cancelá una corrida y volvé a intentar; `details.scope` y `details.limit` dicen cuál tope se llenó |
@@ -88,10 +91,13 @@ están acá: viajan dentro de `RULE_VIOLATION`, en `details.violations[]` (ver
 | `INVALID_ARGUMENT` | invalid_input | la validación de la forma rechazó la entrada | corregí `field` con lo que dice `hint` y repetí |
 | `INVALID_TOKEN` | invalid_input | el token no se aceptó: falta, no vale o la sesión venció | volvé a entrar con `nouter-sor login --paste` |
 | `INVALID_TRANSITION` | conflict | el estado actual no admite la transición | leé `details.allowed_from` y las transiciones que publica `inspect`, y elegí la que corresponda |
+| `LEGAL_RETENTION_ACTIVE` | forbidden | la evidencia del sujeto sigue bajo una retención legal y la purga no corre (`details.retained_until`, nula si no tiene plazo) | esperá: no reintentes antes de `details.retained_until`; con la fecha nula, la evidencia se conserva y no hay nada que hacer |
+| `NESTED_CHILDREN_LIMIT_EXCEEDED` | invalid_input | un alta con hijas anidadas (`create.children`) pasa de 500 filas contando la raíz, las hijas y las nietas; no se escribió nada | leé `details.rows` y `details.limit` y mandá menos filas en la llamada; cada relación conserva su propio tope de hijos (`CHILD_LIMIT_REACHED`) |
 | `NOT_FOUND` | invalid_input | el id no existe o no es visible para vos | leé el `field` y resolvé el id con un `find` del MCP; los ids salen de las lecturas |
 | `PARTY_HIERARCHY_CYCLE` | invalid_input | el padre metería el registro dentro de su propio subárbol | corregí el padre que dice `field`; una jerarquía no tiene ciclos |
+| `RATE_LIMITED` | transient | se pasó la cuota de intentos de una ventana (`details` dice cuál) | esperá `retry_after_ms` y repetí con una `--idempotency-key` nueva: con la misma vuelve el rechazo guardado; pedir de nuevo antes no levanta el bloqueo |
 | `READ_ONLY_FIELD` | invalid_input | el campo lo deriva la plataforma y no se escribe | corregí el pedido: `field` es derivado (la `version`, los timestamps) |
-| `RESPONSE_TOO_LARGE` | invalid_input | una respuesta superó el tope de tamaño | corregí la consulta: menos `fields`, filtros más angostos o paginación, y repetí |
+| `RESPONSE_TOO_LARGE` | invalid_input | una respuesta superó el tope de tamaño, o la lectura superó su techo de tiempo (`details.reason: cost`) | corregí la consulta: menos `fields`, filtros más angostos o paginación, y repetí; con `reason: cost` y una lectura que ya es angosta, la base está cargada: reintentá más tarde, no en un bucle |
 | `RESTRICTED_BY_REFERENCES` | conflict | hay filas vivas que referencian esta y el archive las dejaría colgadas | leé `details.references` y resolvé esas filas primero; el `hint` dice qué hacer con ellas |
 | `RULE_VIOLATION` | invalid_input | varias reglas de tu modelo rechazaron la transición | leé `details.violations[]`: cada una trae su `code`, `field` y `hint`; corregí y repetí |
 | `SANDBOX_CRASHED` | internal | el sandbox murió por algo ajeno a tu script | repetí la ejecución con la misma `executionKey`; si vuelve, pedíselo a Nouter con el `execution_id` |
@@ -137,9 +143,9 @@ códigos de antemano.
 ## Los rechazos con un motivo
 
 `DEPENDENCY_UNAVAILABLE`, `FORBIDDEN`, `RATE_LIMITED` y `NOT_FOUND` llevan `details.reason` cuando el motivo es
-conocido. Hay tres familias.
+conocido; la sesión suma `INVALID_ARGUMENT`. Hay cinco familias.
 
-**El plan de promoción** (`environment promote`, 14 motivos). El comando que los evita es el mismo: se corrige lo que
+**El plan de promoción** (`environment promote`, 15 motivos). El comando que los evita es el mismo: se corrige lo que
 falta y se vuelve a pedir el plan con
 `nouter-sor environment promote <empresa> <ambiente> <commit>+<sha> --dry-run --reason "…"`.
 
@@ -159,6 +165,7 @@ falta y se vuelve a pedir el plan con
 | `contract_not_last` | el contrato no es el último de la cadena |
 | `site_slug_retired` | el slug del sitio se retiró |
 | `site_audience_changed` | la audiencia del sitio cambió |
+| `role_content_conflict` | la entrega cambia el contenido de un rol de empresa (`ext.*`) que tiene asignaciones que cuentan |
 
 **La entrega que se pide** (`ReleaseRefusal`, 4 motivos; son los primeros cuatro del plan). También los evita una entrega
 buena: `nouter-sor environment promote` la busca y los nombres dicen qué falta.
@@ -195,6 +202,54 @@ versionados en el test de la guía, para que el nombre no cambie en silencio.
 | `judge_busy` | el juez del ensayo no contestó a tiempo | `nouter-sor model check --commit <sha> --reason "…"` |
 | `runner_failed` | el runner falló después de que el modelo arrancó; el reintento no es automático | `nouter-sor model check --commit <sha> --reason "…"` |
 
+**El alta y el aborto de un ambiente.** `platform.environment.abandon` contesta `FORBIDDEN` con `details.reason` cuando
+el ambiente no es un alta caída que ese principal pueda abortar; `platform.environment.create` contesta
+`INVALID_ARGUMENT` con `details.reason` cuando el ambiente nacería con un modelo que una base vacía no puede migrar.
+
+| reason | Cuándo | El comando que lo evita |
+| --- | --- | --- |
+| `issued_by_another_delegation` | el sandbox lo emitió el operador, otro partner, o una delegación tuya que venció y se renovó (la renovación es otra fila) | pedíselo a Nouter: lo abandona el operador, con el mismo `environment abandon` |
+| `environment_protected` | el ambiente está protegido y el aborto no lleva la confirmación que lo desprotege | pedíselo a Nouter: un operador lo desprotege o lo borra con la confirmación de `environment delete` |
+| `platform_not_tree` | el ambiente nacería con una entrega de la empresa y una base vacía solo se migra al árbol de este servicio | `nouter-sor environment create <empresa> <ambiente> --type sandbox_empty --reason "…"` sin `--image`: nace con la plataforma servida; o un sandbox_full desde producción, que ya trae el modelo |
+
+**Las aprobaciones de los ambientes.** El delegado las recibe al correr `promote`, `rollback`, `set-client-policy` o
+`restore` sobre la producción de una empresa cliente, y al pedir, mirar o retirar una aprobación. El motivo dice si
+falta pedirla, si la empresa todavía no decidió, si el ambiente cambió desde el pedido o si la aprobación ya se usó. El
+comando que las evita es `nouter-sor environment approvals <empresa>` para leer el estado, y
+`nouter-sor environment request-approval …` para pedir una; la acción se repite con `--approval-id`.
+
+| reason | Cuándo | El comando que lo evita |
+| --- | --- | --- |
+| `approval_required` | la producción de una empresa cliente pide una aprobación y la acción no llevó el id | `nouter-sor environment request-approval …`, y repetí la acción con `--approval-id` |
+| `approval_not_approved` | la aprobación existe pero la empresa todavía no la aprobó, la rechazó o la retiró | `nouter-sor environment approvals <empresa>` y esperá la decisión; no reintentes la acción |
+| `approval_expired` | la aprobación venció | `nouter-sor environment request-approval …` de nuevo |
+| `approval_stale` | el ambiente o la acción cambiaron desde que se pidió | `nouter-sor environment request-approval …` con el cambio de ahora |
+| `approval_consumed` | la aprobación ya se usó en otra corrida | `nouter-sor environment request-approval …` para el próximo cambio |
+| `approval_auth_stale` | el step-up de la persona que decide está viejo o adelantado | pedíselo a Nouter: la persona vuelve a entrar y decide |
+| `approval_approver_unresolved` | quien decidió no resuelve a una persona activa de la plataforma | pedíselo a Nouter |
+| `approval_decided_via_mismatch` | la forma de decidir no condice con el principal o con el estado | pedíselo a Nouter |
+| `already_decided` | la solicitud ya no está pendiente, o la aprobación ya no está aprobada | `nouter-sor environment approvals <empresa>` y leé el estado; no reintentes |
+| `approval_exists` | ya hay una solicitud viva para ese ambiente y esa acción | `nouter-sor environment approvals <empresa>` y usá la que está |
+| `approval_not_requester` | no sos quien pidió, o quien decide es quien pidió | pedíselo a Nouter: solo el solicitante retira lo suyo |
+| `operator_cannot_approve` | el operador intentó aprobar, y solo puede rechazar | pedíselo a Nouter: la empresa decide |
+| `approval_not_company_member` | quien decide no es una persona activa y miembro de la empresa | pedíselo a Nouter |
+| `approval_partner_approver` | quien decide es de la unidad de operadores de un partner | pedíselo a Nouter: decide la empresa |
+| `production_requires_operator` | un delegado no opera la producción de una empresa real por esta etapa | pedíselo a Nouter |
+
+**La sesión.** El `login` de la CLI y el step-up devuelven `FORBIDDEN`, `INVALID_ARGUMENT` o `DEPENDENCY_UNAVAILABLE` con
+`details.reason` cuando el motivo es conocido. El comando que los evita es `nouter-sor login --paste`; el step-up, en una
+máquina sin navegador, usa el `elevate --paste` de la sesión y pega el `code#state` que muestra la página `cli/callback`
+del servicio.
+
+| reason | Qué pasó | Qué hacer |
+| --- | --- | --- |
+| `attempt_expired` | el intento de `nouter-sor login --paste` o el del step-up venció: pasaron 30 minutos y el código que pegaste ya no se canjea | volvé a entrar con `nouter-sor login --paste` y pegá el código del intento nuevo; el step-up, repetilo con el `elevate --paste` de la sesión y un código nuevo |
+| `client_not_allowed` | el cliente con el que la CLI inicia el login no puede abrir sesión en esta instalación | actualizá la CLI a la última publicada con `nouter-sor releases`; si sigue, pedíselo a Nouter |
+| `elevate_attempts` | la sesión ya abrió cinco step-ups en diez minutos y el tope la frenó; no se aplicó ninguno | terminá o descartá el step-up abierto, esperá diez minutos y volvé a intentar |
+| `missing_id_token` | la identidad contestó el canje sin el token de identidad, así que no hay a quién atar la sesión | volvé a entrar con `nouter-sor login --paste`; si se repite, pedíselo a Nouter |
+| `redirect_not_allowed` | el servidor todavía no acepta la página de vuelta del login o del step-up (una instalación anterior a la página `cli/callback`); la CLI reintenta sola una vez con el loopback | si igual sale, actualizá la CLI a la última publicada con `nouter-sor releases`, o avisá a soporte |
+| `token_exchange_rejected` | el servidor de identidad rechazó el código del login o del step-up, y el intento ya quedó gastado | volvé a entrar con `nouter-sor login --paste` y un código nuevo; el step-up, repetilo con el `elevate --paste` de la sesión y un código nuevo |
+
 ## Los códigos de salida
 
 La tabla está en [los códigos de salida](commands.md#los-códigos-de-salida) y **no se repite acá**. Los tres números que
@@ -207,8 +262,10 @@ se pisan se leen con el `--json`:
 - **`3`** también es el veredicto `history_stale` de `model check` y los veredictos `policy` o `metadata` de
   `mcp check`: el `--json` lo distingue de una conexión cortada.
 
-Si el error es de elevación (`ELEVATION_REQUIRED`), el step-up de la sesión es lo que lo resuelve; **en producción hoy no
-anda** y se le pide a Nouter (C3341). No se reintenta antes de eso.
+Si el error es de elevación (`ELEVATION_REQUIRED`), el step-up de la sesión es lo que lo resuelve: corré el `elevate`
+de la sesión (en una máquina sin navegador, el `elevate --paste` con la página `cli/callback` del servicio) y repetí el
+comando. No se reintenta antes de eso. `FRESH_LOGIN_REQUIRED` es de un token sin fila de sesión de la CLI sin un login
+reciente: ahí se vuelve a entrar con `nouter-sor login --paste`.
 
 ## Cuando nada de esto alcanza
 
