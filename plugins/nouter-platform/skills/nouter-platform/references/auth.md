@@ -84,6 +84,19 @@ credential that wins is `NOUTER_PLATFORM_API_KEY`, then the named profile, then 
 then `default`; an empty variable counts as unset. `NOUTER_PLATFORM_API_KEY` beats the profile for any command, so
 unset it when you switch profiles.
 
+`--base-url <url>` sets the API host of one run and wins over `NOUTER_PLATFORM_BASE_URL`, the profile's `base_url`
+and the credential's issuing URL, also with `--profile`; it is not saved. A stored credential is never sent to a
+different installation: the CLI exits 77 `WRONG_INSTALLATION` before the network, and the message names the source.
+`NOUTER_PLATFORM_API_KEY` is not tied to a host and can go to `--base-url`. The URL must use `https`; plain `http` is
+allowed only for loopback hosts (`localhost`, any address in `127.0.0.0/8` or `::1`), and userinfo is rejected without
+echoing it.
+
+`--workspace-id wrkspc_123` selects the workspace of `messages create` and `messages count-tokens` as
+`anthropic-workspace-id`; precedence is `--workspace-id` > `NOUTER_PLATFORM_WORKSPACE_ID` > the profile's `workspaceId`
+(not applied when `NOUTER_PLATFORM_API_KEY` wins). The variable still feeds the federation exchange and the profile does
+not. A command with its own `--workspace-id` keeps it; any other command with the global exits 64. The header is sent
+only on the messages family.
+
 `auth status` says which credential the CLI would use without printing it, names its kind from the prefix
 (`Credential: CLI session (organization)`, `admin key`, `API key` or `federation (rule …)`, and `(none)` without a
 credential), and checks it against the server with `GET /v1/oma/me`: it exits 0 when the credential works, 1 without
@@ -152,13 +165,15 @@ An agent must not run `login --paste` or ask the user to paste the code in the c
 terminal, and the agent never asks for the code. The `code#state` is a credential: never ask for it, echo it or
 store it.
 
-The CLI refuses to send a stored key whose URL differs from `NOUTER_PLATFORM_BASE_URL`; run `login` again against that
-URL. A key from the variable is accepted with any URL. A CLI session token (`nps_…`) is stored in 0600 under a 0700
-directory; a file another user can read is rejected with `STORAGE_INSECURE` and exit 77. A stored credential is bound
-to the installation that issued it: when `profile set base_url` or a `configs/<profile>.json` points elsewhere,
+The CLI refuses to send a stored key whose URL differs from the effective base URL (`--base-url`,
+`NOUTER_PLATFORM_BASE_URL` or the profile); run `login` again against that URL. A key from the variable is accepted
+with any URL. A CLI session token (`nps_…`) is stored in 0600 under a 0700 directory; a file another user can read is
+rejected with `STORAGE_INSECURE` and exit 77. A stored credential is bound to the installation that issued it: when
+`--base-url`, `NOUTER_PLATFORM_BASE_URL`, `profile set base_url` or a `configs/<profile>.json` points elsewhere,
 `whoami`, `logout` and `auth print-credentials` exit 77 with `WRONG_INSTALLATION` without sending the secret, and the
-message says whether the URL came from `NOUTER_PLATFORM_BASE_URL` or from the profile; run `login` again against the
-new URL.
+message says whether the URL came from `--base-url`, `NOUTER_PLATFORM_BASE_URL` or the profile; run `login` again
+against the new URL. The CLI does not follow redirects with a credential: a 3xx is a host error and its `Location` is
+not printed.
 
 ## Create, rotate and revoke a key
 
