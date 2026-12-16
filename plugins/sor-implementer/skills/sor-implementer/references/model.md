@@ -1,14 +1,15 @@
 # El modelo de la empresa: los `ext_`, el historial y la publicación
 
-El modelo es lo que tu empresa le agrega al de la plataforma: `core` y `crm` (y `learning`, cuando la imagen lo trae) ya
-existen, y **lo que el negocio pide y el núcleo no tiene se declara acá**, no se parchea en la base ni se guarda en un campo
-genérico. Es el centro del trabajo: el CRM y el LMS se configuran con datos, y el modelo se escribe.
+El modelo es lo que tu empresa le agrega al de la plataforma: `core` y `party` son la base, y `crm` o `learning` existen
+en tu imagen cuando los declarás en `tenant.json`; **lo que el negocio pide y el núcleo no tiene se declara acá**, no se
+parchea en la base ni se guarda en un campo genérico. Es el centro del trabajo: el CRM y el LMS se configuran con datos, y
+el modelo se escribe.
 
 ## El repositorio de la empresa
 
 | Archivo | Qué es |
 | --- | --- |
-| `tenant.json` | la empresa (`tenant`), la versión de la plataforma (`sor`, un SHA completo), los módulos de la plataforma (`core`, `crm`) y el nombre de la extensión (`ext`) |
+| `tenant.json` | la empresa (`tenant`), la versión de la plataforma (`sor`, un SHA completo), los módulos que la empresa declara (`core`, `party` y `site` en la plantilla) y el nombre de la extensión (`ext`) |
 | `modules/ext/module.ts` | la extensión: los campos `ext_`, las entidades propias, los enums, las reglas, los índices, los roles `ext.<rol>`, los sitios, las plantillas de correo (`mail_templates`) y los agentes |
 | `modules/ext/schema-history.json` | el historial de las migraciones de la extensión, que **emite la plataforma** en el ensayo (`model check --write`), no vos |
 
@@ -43,16 +44,20 @@ Nouter te entrega el repo: no lo escribís vos, y el `sor` lo mueve la plataform
   "sor": "<los 40 hex del SHA de la plataforma>",
   "modules": [
     { "name": "core", "requires": [] },
-    { "name": "crm", "requires": ["party"] },
-    { "name": "party", "requires": [] }
+    { "name": "party", "requires": [] },
+    { "name": "site", "requires": ["party"] }
   ],
   "extension": "ext"
 }
 ```
 
-- `modules` es **una lista de objetos**, no un objeto: cada módulo con su `name` y, en `requires`, los que necesita. Los del
-  template son los que la imagen sirve —`core`, `crm`, `party`, `site` y, si tu imagen lo trae, `learning`—; un nombre que la
-  plataforma no tiene frena el build.
+- `modules` es **una lista de objetos**, no un objeto: cada módulo con su `name` y, en `requires`, los que necesita. La
+  plantilla trae el mínimo (`core`, `party` y `site`). Para usar el CRM, sumá `{ "name": "crm", "requires": ["party"] }`;
+  para el LMS, `{ "name": "learning", "requires": ["party"] }`. El `requires` es el `depends` de la plataforma (`core` no
+  se nombra: es el directorio y está exento) y un nombre que la plataforma no tiene frena el build.
+- `modules` es el **selector**: lo que no declarás no se expone. La clausura sale del `depends` de la plataforma (declarar
+  `psa` arrastra `crm` y `party`); el bump de la plataforma sincroniza los `requires` y lista los módulos nuevos como
+  disponibles sin escribirlos. Una extensión que depende o extiende un módulo no declarado frena el build.
 - `extension` es el nombre de la carpeta bajo `modules/` donde vive la extensión: `ext`, o sea `modules/ext/`. Tiene que
   coincidir con el `name` del `module.ts`.
 
@@ -278,9 +283,14 @@ vale: cuenta como `party.Party`; `on_delete` `restrict` o `nullify`, nunca `casc
   una entidad propia (`data_subject_ref`) la plataforma lo exige como `ref` a `party.Party`, y archivar la parte que lo
   tiene contesta `INTERNAL`: por eso, hasta (A), no se declara. Hasta entonces, un dato personal de la
   empresa va como campo `ext_` `pii` sobre `party.Person` o `party.Account`.
-- **Un campo `pii`** declara su `pii_shape` (`name`, `email`, `phone`, `document`, `date`, `amount` o `free_text`), se
-  enmascara al leer, no se busca, no se filtra, no se ordena —solo admite un índice único— y sobre un subtipo de la parte se
-  escribe con `update`, en los estados que abre el `editable` del destino.
+- **Un campo `pii`** declara su `pii_shape` (`name`, `email`, `phone`, `document`, `date`, `amount` o `free_text`) y se
+  enmascara al leer **para un lector interno sin el permiso de lo sensible**: el resultado lo lista en `masked`, con
+  nombres de campos y sin valores, y la marca sale de la política y nunca de mirar el valor. Con el permiso
+  (`<módulo>:read_sensitive_<entidad>`) sale en claro, y en un ambiente sin la máscara configurada el que no
+  es `free_text` sale `hidden`. El lector de un sitio que lo expone, si su techo lo admite, lo recibe en claro
+  (feedback#216). Un campo que no está es `hidden`, y `hidden` no se lista. No se busca, no se filtra, no se
+  ordena —solo admite un índice único— y sobre un subtipo de la parte se escribe con `update`, en los estados que abre el
+  `editable` del destino.
 - **Un `enum`** lleva sus valores y no un tipo con nombre: el `.d.ts` publica `ext_tier: "gold" | "basic"`.
 - **Un requerido sobre una entidad que tiene `create`** (como `crm.Opportunity`) declara `sql_default`, o se declara
   opcional: el `create` de la plataforma no lo manda y cada alta caería con `23502`. Con solo `backfill`, el build sale `2`.
@@ -299,6 +309,11 @@ publicado el timestamp del que sale. Un estado que la plataforma cierra no se ab
 `create`: sobre una entidad que no lo hace —hoy `crm.Account` no tiene `update`— el campo se declara y se lee, pero no se
 publica para escribir.
 
+> **Defecto conocido (C5036): `before` y `after` sobre un campo `timestamp`.** El servidor los compara con `$n::date`: el
+> filtro mira el día entero, no el instante, y el borde del día sigue el TimeZone de la sesión (UTC por defecto). Un
+> `"2026-01-01T15:00:00Z"` se recorta a su día, y las filas cerca del borde vuelven mal sin ningún error. Pasá fechas
+> (`"2026-01-01"`), no instantes, y contá con bordes de día entero hasta que se corrija.
+
 ## Los roles de la empresa
 
 Un rol es un conjunto de scopes con nombre, armado con `role()`: se llama `ext.<rol>` (`ext.seller`) y concede scopes de
@@ -306,6 +321,13 @@ cualquier módulo del manifest compuesto (`crm:read_account`, `core:read_team`),
 ambiente**. Un scope que el manifest no tiene hace fallar el build. Un rol no cambia el esquema y no lleva migración; se
 asigna a un grupo del directorio como cualquier otro rol (el alta del grupo es de tu contacto de Nouter) y el PR de tu repo lo
 muestra como un cambio de permisos.
+
+**Reservado o asignable lo decide la plataforma, no lo declarás vos.** La build deriva de lo que el rol concede si administra
+el acceso o el modelo y lo clasifica `reservado`; el control lo revalida contra la release que sirve cada ambiente. Un rol
+reservado no lo asigna un delegado —el rechazo es `reserved_role`— y no hay nada que configurar para cambiarlo: si el negocio
+necesita asignarlo, hablalo con tu contacto de Nouter. Y si el ambiente vivo recién se creó y todavía no tiene release, las
+asignaciones de todo `ext.*` de la empresa quedan bloqueadas hasta su primera promoción: es lo seguro, no un error tuyo;
+avisá a tu contacto de Nouter y esperá esa promoción.
 
 ## El historial del modelo
 
@@ -422,10 +444,13 @@ corrige en el repo y se publica **otro commit**.
 
 **Volver a publicar el mismo commit, si lo que falló fue el build.** Un build `failed` no es un commit publicado (D13), así
 que el mismo commit se puede publicar de nuevo. Reintentar es **repetir el mismo comando**: la clave derivada
-`model-publish:<empresa>:<commit>:<digest>` es la misma, y el servidor ve que la publicación terminó sin build exitoso (el
-build `failed`, venció en la cola, o el disparo se cortó) y vuelve a disparar el build en lugar de devolver la respuesta
-guardada; con el build en vuelo o en `success`, repite la respuesta guardada. El `--reason` es parte de la clave: el
-reintento lleva el mismo de la primera publicación, y con otro contesta `IDEMPOTENCY_KEY_REUSED`.
+`model-publish:<empresa>:<commit>:<digest>:<huella del motivo>` es la misma (la huella son los primeros 16 caracteres
+del sha256 del `--reason`), y el servidor ve que la publicación terminó sin build exitoso (el build `failed`, venció en
+la cola, o el disparo se cortó) y vuelve a disparar el build en lugar de devolver la respuesta guardada; con el build en
+vuelo o en `success`, repite la respuesta guardada. **Con otro `--reason` no es un error:** la CLI deriva otra clave, y si
+el commit y el digest ya están publicados con su build, el servidor contesta `no_op: true`, la CLI sale `0` y dice «ya
+estaba: la publicación ya existía» (un typo en el motivo no corta). `IDEMPOTENCY_KEY_REUSED` queda solo para una
+`--idempotency-key` explícita repetida con otro pedido.
 
 ```sh
 nouter-sor model publish --commit <sha> --reason "<el mismo motivo de la primera publicación>"

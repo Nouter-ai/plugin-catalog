@@ -19,13 +19,46 @@ Esto es lo que se puede modelar y configurar; el resto está diseñado y todaví
 | La asistencia | `learning.AttendancePolicy` y `learning.Attendance`, con el conjunto cerrado de estados y la corrección con motivo |
 | La inscripción | `learning.Enrollment`, hija de la oferta, con el cupo por rollup y el retiro |
 
+## Lo que tiene que existir antes
+
+El paso 1 no se puede hacer en un sandbox recién creado hasta que existan dos cosas: las opciones del catálogo de
+competencias y la unidad. Las dos las resolvés vos con el MCP; lo único que le pedís a tu contacto de Nouter es el rol que
+carga las opciones.
+
+**Las opciones del catálogo `learning_competency`.** `learning.level_scale.create` pide `competency`, y un
+`learning.Group` o un `learning.LearnerLevel` también: es el código de una opción activa de ese catálogo. En un sandbox
+vacío el catálogo no tiene ninguna, y la escritura contesta `INVALID_ARGUMENT` en `competency`, con
+`details.reason: "unknown_option"` y `details.empty_domain: true`. Las opciones las carga un **administrador de
+catálogos**, el rol `sor.reference_admin`, con
+`core.reference_option.create({ set: "learning_competency", code, label })`. El rol concede las cuatro escrituras del
+catálogo (`create`, `update`, `deprecate_option` y `merge_option`) y no decide acceso: no es reservado. La escritura
+pide además ser miembro de la unidad raíz de la empresa. Pedile a tu contacto de Nouter que te asigne
+`sor.reference_admin` y la membresía de la raíz, y cargá las opciones vos. Después las listás con
+`core.reference_option.query({ filters: { set: "learning_competency", status: "active" } })`. La lectura pide
+`core:read_reference_option`, que concede `sor.member`; si la consulta contesta
+[`INSUFFICIENT_SCOPE`](errors.md), pedile a tu contacto que sume `sor.member` a tu grupo.
+
+El otro catálogo del LMS es `learning_course_kind`, para el `kind` de `learning.Course`, `learning.Series` y
+`learning.Session`. Es opcional y **ya viene sembrado** en todo ambiente, con `regular`, `workshop`, `masterclass`,
+`club`, `exam` y `tutoring`; `sor.reference_admin` lo edita —depreca las opciones que no se usan y agrega las
+suyas— con los mismos verbos. Un curso sin `kind` es `regular`.
+
+**La unidad.** `learning.level_scale.create` y `learning.course.create` piden `unit_id`. Las unidades se leen con
+`core.unit.query({ kind: "root" })`, o por nombre con `core.unit.query({ name })`; `core.unit.get({ id })` lee una. Cada
+una vuelve como `{ id, name, kind, parent_id }`, y `kind` es `root`, `security` o `collaboration`. `api.resolve({ q,
+types: ["core.unit"] })` la busca por texto. La lectura pide `core:read_unit`, que concede `sor.member`, y ves las
+unidades de tus membresías y las que cuelgan de ellas: si la consulta vuelve vacía, no sos miembro de la unidad que
+buscás, y la membresía se la pedís a tu contacto. El `owner_id` es un `core.User` de la empresa: el `user_id` con
+el que te identifica el MCP es ese mismo id si tu usuario está en el directorio del ambiente. Si el alta contesta que
+el dueño no existe, el `owner_id` se lo pedís al contacto.
+
 ## El orden de la primera semana
 
-0. **La coordinación de learning**, antes que nada y antes de que L5-1b cambie las policies: el **rol de negocio**
-   `learning_coordination` con sus coordinadores adentro. Hasta que exista, la coordinación solo alcanza las sesiones que dicta
-   —`GET /v1/whoami` lo dice con `LEARNING_COORDINATION_MISSING` o `LEARNING_COORDINATION_NOT_MEMBER`—, y la receta completa
-   (el grupo, los miembros y `core.business_role.create`) está en `docs/operacion-infraestructura.md`, «La coordinación de
-   learning (L5-1)». Verificá con `/v1/whoami` que no queda aviso antes de pasar al resto.
+0. **La coordinación de learning**, antes que nada: el **rol de negocio** `learning_coordination` con sus coordinadores
+   adentro lo crea tu contacto de Nouter (está en «Lo que no hacés» de [la guía](../SKILL.md)). Hasta que exista, la
+   coordinación solo alcanza las sesiones que dicta: el `GET /v1/whoami` de una persona con permisos de coordinación lo dice
+   con `LEARNING_COORDINATION_MISSING` o `LEARNING_COORDINATION_NOT_MEMBER` (el de tu delegación no trae ese aviso). Pedile
+   a tu contacto que lo cree antes de armar la academia y que lo verifique con el `/v1/whoami` de un coordinador.
 1. **La escala y los niveles**, si la empresa evalúa por competencias. Sin eso, el resto no la necesita.
 2. **Los cursos y una versión de cada uno**: el catálogo. Una versión nace en `draft`, pasa a `in_review` y de ahí a
    `published`, y una vez publicada queda congelada: cambiarla es **una versión nueva**, no una edición. Publicar la corre
@@ -38,40 +71,90 @@ Esto es lo que se puede modelar y configurar; el resto está diseñado y todaví
 **Un ejemplo es un ejemplo.** Una academia de idiomas con niveles y cohortes semanales es un caso, no el producto: el
 procedimiento es el de arriba, y lo que la empresa pida de distinto va al mapeo y se declara como `ext_` o se pide al núcleo.
 
+## Importar el catálogo
+
+La carga masiva del catálogo va por `core.import_run.start` con un CSV y un `mapping` que declara, por tipo de fila, el
+verbo y qué columna alimenta cada entrada. El worker que escribe las filas llega con FF-IMP T4 (dev 23/12); hasta
+entonces `start` valida el mapeo y el `dry_run` informa, y las filas se cargan con los verbos del agente. Las cuatro
+entidades del catálogo declaran `import` y su mapeo es:
+
+| Entidad | Verbo | Columnas → entradas | Referencias |
+| --- | --- | --- | --- |
+| `learning.LevelScale` | `learning.level_scale.create` | `Code`→`code`, `Name`→`name`, `Competency`→`competency`, `OwnerId`→`owner_id`, `UnitId`→`unit_id` | — |
+| `learning.Level` | `learning.level.create` | `Code`→`code`, `Label`→`label`, `Ordinal`→`ordinal` | `ScaleSourceId`→`scale_id` |
+| `learning.Course` | `learning.course.create` | `Code`→`code`, `Title`→`title`, `Summary`→`summary`, `Kind`→`kind`, `OwnerId`→`owner_id`, `UnitId`→`unit_id` | — |
+| `learning.CourseVersion` | `learning.course_version.create` | `VersionNumber`→`version_number`, `Language`→`language`, `DeliveryMode`→`delivery_mode`, `CompletionPolicy`→`completion_policy`, `EquivalenceToPrevious`→`equivalence_to_previous`, `EstimatedMinutes`→`estimated_minutes` | `CourseSourceId`→`course_id` |
+
+- **Las referencias van por id de origen**, en `references`, con el mismo `source_system` de la corrida: el alias que
+  dejó la fila del catálogo resuelve el `scale_id` y el `course_id`. Si el catálogo se cargó con otro `source_system`,
+  se declara en la referencia. Una referencia a una fila que aparece **más abajo** en el archivo no resuelve: la fila
+  referenciada va antes, o en una corrida anterior.
+- **`owner_id` y `unit_id` son UUID** del directorio (los de `core.User` y `core.Unit`), no códigos. `competency` y
+  `kind` son el **código de una opción viva** de `learning_competency` y `learning_course_kind`. `learning_course_kind`
+  viene sembrado; `learning_competency` no: se siembra antes de la corrida con `core.reference_option.create` (lo que
+  exige pertenecer a la unidad raíz). Sin opciones, el alta de la escala falla con `unknown_option` y
+  `details.empty_domain: true`.
+- **CourseVersion nace `draft`.** El import no publica: la publica una persona (`PUBLISH_REQUIRES_HUMAN`), y recién
+  entonces una oferta puede referenciarla. Una versión histórica que estaba retirada se carga `draft`, se publica y
+  después se retira.
+- **El orden del archivo.** Una fila va después de las que referencia: la escala antes que sus niveles, el curso antes
+  que sus versiones. El archivo solo crea: **los `retire` no van en el import** —el `start` rechaza un verbo de
+  transición con `IMPORT_MAPPING_INVALID`, porque el importer no tiene autoridad de update— y una persona los corre
+  después de la corrida, en el orden niveles → escala (`SCALE_HAS_ACTIVE_LEVELS` lo exige), y el curso después de que
+  sus versiones estén publicadas (una versión nueva no se publica sobre un curso retirado). Un curso o un nivel
+  retirado sigue legible y sigue siendo una referencia válida.
+- **Sin `update`.** El import del catálogo inserta y lee; no reescribe una fila que ya existe. Una segunda corrida con
+  el mismo id de origen no duplica: la fila se saltea.
+
 ## Qué ve el alumno
 
 El bloque `external.learner` de cada entidad es la superficie del alumno: un sitio de audiencia `learner` la expone, la
-invitación lo identifica y el `read` —`ext_self(...)` sobre la persona del acceso— acota cada fila a lo suyo. Son las
-ocho entidades de la tabla, de `core`, `party` y `learning`, con su `read`, sus verbos y sus escrituras: **no es una
-superficie nueva ni una tool aparte**, y lo que el alumno no puede ver no se declara.
+invitación lo identifica y el `read` —`ext_self(...)` sobre la persona del acceso, o `ext_published(...)` sobre la
+agenda viva del acceso— acota cada fila a lo suyo. Son las quince entidades de la tabla, de `core`, `party` y `learning`,
+con su `read`, sus verbos y sus escrituras: **no es una superficie nueva ni una tool aparte**, y lo que el alumno no
+puede ver no se declara.
 
 | Entidad | Campos que lee | `read` | ¿Solo lo suyo? | Verbos | Escribe |
 | --- | --- | --- | --- | --- | --- |
 | `core.Notice` | `id`, `state`, `level`, `subject`, `body`, `created_at`, `expires_at`, `read_at` | `ext_self("person")` | sí | `query` | `mark_read` (self) |
 | `learning.Attendance` | `id`, `session`, `status`, `minutes` | `ext_self("learner")` | sí | `query` | — |
+| `learning.Coursework` |  | `ext_published` | no |  | — |
 | `learning.Enrollment` | `id`, `course_version`, `offering`, `group`, `source`, `state`, `access_until` | `ext_self("learner")` | sí | `query` | — |
+| `learning.LearnerCoursework` | `id`, `coursework`, `enrollment`, `session`, `title`, `instructions`, `due_at`, `accepts`, `max_points`, `state`, `published_at` | `ext_self("learner")` | sí | `query` | — |
 | `learning.LearnerLevel` | `id`, `competency`, `scale`, `level`, `effective_from`, `source` | `ext_self("learner")` | sí | `query` | — |
-| `learning.LearnerSession` | `id`, `session`, `starts_at`, `ends_at`, `timezone`, `location_label`, `join_url`, `kind`, `status` | `ext_self("learner")` | sí | `query` | — |
+| `learning.LearnerSession` | `id`, `session`, `starts_at`, `ends_at`, `timezone`, `location_label`, `join_url`, `kind`, `status`, `summary` | `ext_self("learner")` | sí | `query` | — |
+| `learning.MakeupRequest` | `id`, `enrollment`, `missed_session`, `target_session`, `reason`, `state`, `requested_at`, `decided_at`, `decision_code` | `ext_self("learner")` | sí | `query` | — |
+| `learning.Submission` | `id`, `coursework`, `enrollment`, `body`, `url`, `state`, `turned_in_at`, `created_at` | `ext_self("learner")` | sí | `query`, `create` | `turn_in` (self), `reclaim` (self) |
+| `learning.SubmissionReturn` | `id`, `submission`, `feedback`, `points`, `returned_at` | `ext_self("learner")` | sí | `query` | — |
+| `learning.TutoringRequest` | `id`, `topic`, `description`, `state`, `requested_at`, `scheduled_session`, `scheduled_at`, `ends_at`, `timezone`, `join_url`, `location`, `decision_code` | `ext_self("learner")` | sí | `query` | — |
+| `learning.TutoringSlot` | `id`, `request`, `starts_at`, `ends_at`, `timezone`, `source` | `ext_self("learner")` | sí | `query` | — |
 | `party.ContactPoint` | `id`, `party`, `type`, `value`, `is_primary`, `verified_at`, `status` | `ext_self("party")` | sí | `query` | — |
 | `party.Party` | `id`, `kind`, `status` | `ext_self("id")` | sí | `query` | — |
 | `party.Person` | `id`, `party`, `given_name`, `family_name`, `second_family_name`, `preferred_name`, `name_order` | `ext_self("party")` | sí | `query` | — |
 
-**El alumno lee lo suyo y escribe solo donde el bloque abre una escritura.** Hoy el único que la abre es `core.Notice`,
-con `mark_read`, la transición del propio sujeto (`writes: { mark_read: { scope: "self" } }`); fuera de eso, este corte no
-abre otra. Los `pii` del techo son los del propio sujeto —los nombres de `party.Person`, el `value` de `party.ContactPoint`
-y el `subject` y el `body` del aviso—: el `read` es la persona del acceso, ningún bloque declara `third_party_pii`, y la
-tabla no publica ningún campo fuera de los que declara el bloque. El `join_url` del aula virtual solo viaja por
-`LearnerSession` al bloque externo; la superficie interna no lo publica. La tabla sale de la declaración: si una entidad
+**El alumno lee lo suyo y escribe solo donde el bloque abre una escritura.** `core.Notice` abre `mark_read`, la
+transición del propio sujeto (`writes: { mark_read: { scope: "self" } }`); `learning.Submission` abre `turn_in` y
+`reclaim`, las dos del propio sujeto, y su `create` (entregar es crear la entrega); fuera de eso, este corte no abre
+otra escritura. Los `pii` del techo son los del propio sujeto —los nombres de `party.Person`, el `value` de `party.ContactPoint`,
+el `subject` y el `body` del aviso, el `reason` del pedido de recuperación y el `topic` y la `description` del pedido de
+tutoría—: el `read` es la persona del acceso, ningún
+bloque declara `third_party_pii`, y la
+tabla no publica ningún campo fuera de los que declara el bloque. El `join_url` del aula virtual está en el bloque de
+`LearnerSession` y, desde C3579, también en su superficie interna: el sitio solo expone lo que esa superficie publica, y
+ahora la publica, así que **el link de la clase llega al alumno por la agenda del sitio** cuando el `expose` de
+`LearnerSession` lo nombra. La tabla sale de la declaración: si una entidad
 suma o pierde su bloque `learner`, o cambia sus campos o sus verbos, esta tabla cambia con ella.
 
 ## Lo que todavía no
 
 Está diseñado y no implementado; si el negocio lo pide el 15/12, se dice que no se puede, con nombre y apellido:
 
-- **Un portal armado por la plataforma**: no lo hay. El bloque externo `learner` **sí existe** sobre las ocho entidades de
-  la tabla de arriba —las cuatro de `learning` desde L2-1, las de `party` desde X1a1 (T4) y `core.Notice` desde P5—: sus
-  avisos, su agenda, su inscripción, su asistencia, su nivel, su perfil y sus datos de contacto; la aplicación del sitio la
-  armás vos ([el sitio](sites.md)).
+- **Un portal armado por la plataforma**: no lo hay. El bloque externo `learner` **sí existe** sobre las quince entidades de
+  la tabla de arriba —las once de `learning` (las cuatro de L2-1, el pedido de recuperación de LRN6, la tarea, la agenda de
+  tareas, la entrega y la devolución de LRN5 y el pedido de tutoría con sus franjas de LRN7), las de `party` desde X1a1 (T4) y
+  `core.Notice` desde P5—: sus avisos, su
+  agenda, su inscripción, su asistencia, su nivel, sus pedidos de recuperación, sus tareas con su entrega y su devolución,
+  su perfil y sus datos de contacto; la aplicación del sitio la armás vos ([el sitio](sites.md)).
 - **La lista de espera, la promoción y el traslado** entre ofertas o grupos, y **el cupo por cuenta** patrocinante.
 - **La evaluación** (banco de preguntas, intentos, notas) y **la credencial** (Open Badges): no entran en este corte.
 - **La aprobación de la corrección de una sesión cerrada**, la **excepción de una ocurrencia** (cancelar o mover una clase de

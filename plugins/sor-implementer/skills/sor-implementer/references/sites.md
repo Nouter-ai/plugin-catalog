@@ -16,11 +16,12 @@ sites: [site({
 ```
 
 - **`slug`** es un slug (`^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$`, de 3 a 63) y no se repite en el módulo.
-- **`audience`** es la que el sitio sirve, y **`expose` no puede salirse del techo que la plataforma declara en cada entidad
-  para esa audiencia** (`external.<audiencia>`): una entidad sin bloque de esa audiencia no se puede exponer, y un campo
-  fuera de su techo hace fallar el build. **La extensión no suma a ese techo**: un `ext_` no se expone, y una entidad propia
-  no declara `external` —la empresa no crea bloques de audiencia—, así que lo que el sitio muestra es lo que el núcleo
-  publica. Un campo propio en el portal se pide al núcleo.
+- **`audience`** es la que el sitio sirve, y **`expose` no puede salirse del techo que la entidad declara para esa audiencia**
+  (`external.<audiencia>`): una entidad sin bloque de esa audiencia no se puede exponer, y un campo fuera de su techo hace
+  fallar el build. **La extensión sí suma a ese techo** (1g): el `ext_*` que publica y agrega a `external.<audiencia>` se
+  puede exponer, y una entidad propia declara su bloque `external` de solo lectura. El sitio elige un **subconjunto
+  explícito** de ese techo, sin comodín y sin nada por defecto (F2): lo que no nombra no viaja aunque el bloque lo abra, y
+  solo se expone lo que la superficie interna publica (C3579: la build rechaza el resto).
 - **`roles`** son los del sitio: cada scope tiene que salir de los verbos que el sitio expone.
 - **`public_flags`** (hasta 30) es lo que el `/config.json` del sitio entrega **al navegador**: claves y valores escalares,
   nada con aspecto de secreto. El runtime lo arma desde la declaración.
@@ -32,6 +33,32 @@ sites: [site({
 
 Los topes de una lista que se pasa se rechazan con un solo problema: 20 sitios por empresa, 20 roles por sitio, 256 scopes por
 rol, 64 entidades expuestas y 32 verbos y 256 campos por entidad.
+
+### Un campo derivado en el sitio
+
+Un total, una edad o un nombre compuesto llegan al sitio solo como **fórmula guardada** de una entidad propia: con
+`stored: true` tiene columna, va en `surface.fields` y en el bloque `external.<audiencia>`, y el sitio la expone como
+cualquier otro campo.
+
+```ts
+display: t.formula({ as: "text", stored: true, trust: "trusted", expr: { op: "concat", args: [field("status"), lit("!")] } }),
+```
+
+- **Se guarda como `string`, `text` o `decimal`.** Si es de texto, declara `trust` (`"trusted"` o `"untrusted"`): sin eso,
+  la build la rechaza, porque el agente del sitio recibe envuelto el texto que viene de un tercero. Declarar `"trusted"`
+  no pisa la derivación: si la fórmula lee un campo `untrusted`, el agente la recibe envuelta igual.
+- **Lee solo campos del mismo techo.** Si la fórmula lee un campo que el bloque `external.<audiencia>` no tiene, la build la
+  rechaza (C3753). Tampoco lee `pii`, `sensitive` ni `secret` (XP1B T6). Es más estricto que Salesforce, donde una fórmula
+  «can also be visible to users even though they reference fields that your users can’t see»
+  (<https://help.salesforce.com/s/articleView?id=platform.users_profiles_field_perms.htm&language=en_US&type=5>). Acá
+  la fórmula no lee nada fuera del techo de la audiencia, pero exponerla es exponer lo que lee, aunque el sitio no exponga
+  esa fuente: un `display` que concatena `status` deja ver `status`.
+- **No llega al sitio:**
+  - una fórmula sin `stored`: vive en `surface.read.computed`, no en `surface.fields`, y la build la rechaza (C3579);
+  - un `lookup` o un `rollup`: el techo externo lleva solo columnas escalares o una fórmula (C3753);
+  - una fórmula con una referencia viva (`lookupValue`), que ya no admite `stored`.
+
+  Para esos casos no hay receta: es un límite (C4662).
 
 ## El agente del sitio
 
@@ -74,49 +101,72 @@ y el despliegue siguen siendo de tu contacto.
 | El alta del sitio en un `sandbox_full` (datos reales), igual que con `site dev` | tu contacto de Nouter: a vos el servidor te contesta `FORBIDDEN` con `reason: sandbox_full` |
 | El alta en un ambiente protegido o que no está activo (borrándose, congelado, por vencer o desincronizado) | tu contacto de Nouter: a vos, `FORBIDDEN` con `reason: protected_environment` o `environment_not_live` |
 | La publicación de esos archivos en el ambiente | vos, con `nouter-sor site publish` |
+| La vista previa de una rama o un PR en un sandbox, sin tocar la versión publicada | vos, con `nouter-sor site preview open` y `site preview close` |
+| La promoción de una versión ya publicada a otro ambiente | vos, con `site promote`; en producción la aprueba un miembro de la empresa con `site.admin` |
 | El estado del sitio, su URL, la versión que sirve y su configuración pública | vos, con `nouter-sor site status` |
-| El alta y el despliegue en producción | tu contacto de Nouter (fila 6.1) |
+| El alta del dominio propio, su retiro y su host canónico | vos, con `nouter-sor site domain add`, `rm` y `canonical` (en un sandbox de dev; en producción, tu contacto) |
+| Los registros DNS del dominio propio | vos en el DNS de la empresa, con lo que devuelve `nouter-sor site domain status` |
+| El alta y el despliegue en producción | tu contacto de Nouter |
 
 ```sh
 nouter-sor site build <dir> --entry <archivo> [--trusted-types <política>]… --out <dir> [--source-ref <commit|ref>]
-nouter-sor site types --manifest <archivo> --site <slug> --out <dir> [--check]
+nouter-sor site types (--tenant <empresa> | --manifest <archivo>) --site <slug> --out <dir> [--check]
+nouter-sor site headers <dir> --site <slug> [--manifest <archivo>] [--frame-src <origen>]… [--json]
 nouter-sor site openapi --out <ruta>
-nouter-sor site publish <empresa> <ambiente> <sitio> --from <dir> [--ack-write-verb <verbo>]… [--source-ref <commit|ref>] --reason "…"
-nouter-sor site provision <empresa> <ambiente> <sitio> --ui-redirect <url>… --agent-redirect <url>… --reason "…"
-nouter-sor site status <empresa> <ambiente> <sitio>
+nouter-sor site publish <empresa> <ambiente> <sitio> --from <dir> [--ack-write-verb <verbo>]… [--source-ref <commit|ref>] [--wait <s>] --reason "…"
+nouter-sor site preview open <empresa> <ambiente> <sitio> --from <dir> --ref <rama|pr> [--ack-write-verb <verbo>]… --reason "…"
+nouter-sor site preview close <empresa> <ambiente> <sitio> <preview> --reason "…"
+nouter-sor site promote <empresa> <sitio> --from-env <ambiente> --to-env <ambiente> --bundle-hash <sha256> [--ack-write-verb <verbo>]… --reason "…"
+nouter-sor site provision <empresa> <ambiente> <sitio> [--ui-redirect <url>…] [--agent-redirect <url>…] --reason "…"
+nouter-sor site status <empresa> <ambiente> <sitio> [--watch <s>]
+nouter-sor site domain status <empresa> <ambiente> <sitio> [<host>]
+nouter-sor site domain add <empresa> <ambiente> <sitio> <host> --reason "…"
+nouter-sor site domain rm <empresa> <ambiente> <sitio> <host> --reason "…"
+nouter-sor site domain canonical <empresa> <ambiente> <sitio> <host> --reason "…"
+nouter-sor site test-person create <empresa> <ambiente> --site <sitio> --role <rol> --audience <customer|partner|learner> [--tag <tag>] --reason "…"
+nouter-sor site test-person list <empresa> <ambiente> --site <sitio>
+nouter-sor site test-person revoke <empresa> <ambiente> <id> --site <sitio> --reason "…"
 ```
 
-**El origen del sitio no se elige: sale de la terna.** Es `https://s-<empresa>--<ambiente>--<sitio>.nouter.page`, y
-`site provision` no lleva `--origin`. Las redirecciones cuelgan de ese host y cada bandera lleva su ruta: `--ui-redirect`
-es exactamente `<origen>/api/v1/auth/callback`, y `--agent-redirect`, `<origen>/api/v1/auth/agent/callback`. Otro host,
-un puerto o un dominio propio dan `INVALID_ARGUMENT` con `reason: host_not_origin`; en dev también se acepta una vuelta a
-loopback, para probar con `site dev`.
-
-Si la etiqueta `s-<empresa>--<ambiente>--<sitio>` pasa de 63 caracteres, se recorta: quedan hasta 51 caracteres (los
-primeros 51, sin los guiones del final), más `--` y los diez primeros hex del sha256 de la etiqueta entera, que podés calcular con
-`printf %s 's-<empresa>--<ambiente>--<sitio>' | sha256sum | cut -c1-10`. Si no querés calcularla, el primer
-`site provision` con una vuelta cualquiera contesta `INVALID_ARGUMENT` con la vuelta exacta en el mensaje
-(`one ui redirect URI must be the callback of origin, <origen>/api/v1/auth/callback`): repetilo con ese valor.
-`site status` da `NOT_FOUND` hasta el alta, así que no sirve para esto. Que la CLI arme sola las redirecciones cuando no
-pasás `--origin` está pedido y va a salir; hasta entonces, van a mano.
+**El origen del sitio no se elige: sale de la terna.** Es `https://s-<empresa>--<ambiente>--<sitio>.<zona>`, con `<zona>`
+la zona de sitios de tu instalación, y `site provision` no lleva `--origin`. **Las redirecciones son opcionales:** sin
+`--ui-redirect` ni `--agent-redirect`, el alta usa las del origen derivado, `<origen>/api/v1/auth/callback` y
+`<origen>/api/v1/auth/agent/callback`, y en un sitio que ya tiene sus clientes, una lista que no pasás deja la registrada.
+Pasalas solo para sumar otra vuelta: cada una es exactamente la ruta de su bandera sobre ese host, y la lista de
+`--ui-redirect` incluye la del origen. Otro host, un puerto o un dominio propio dan `INVALID_ARGUMENT` con
+`reason: host_not_origin`; en dev también se acepta una vuelta a loopback, para probar con `site dev`. Si la etiqueta
+`s-<empresa>--<ambiente>--<sitio>` pasa de 63 caracteres, el servidor la recorta; `site status` muestra el origen que quedó.
 
 Para la empresa `acme`, el ambiente `sbx-1` y el sitio `portal`:
 
 ```sh
+nouter-sor site provision acme sbx-1 portal --reason "alta del portal en el sandbox"
+# con una vuelta a loopback para `site dev` (solo en dev), la lista de ui lleva también la del origen:
 nouter-sor site provision acme sbx-1 portal \
-  --ui-redirect https://s-acme--sbx-1--portal.nouter.page/api/v1/auth/callback \
-  --agent-redirect https://s-acme--sbx-1--portal.nouter.page/api/v1/auth/agent/callback \
-  --reason "alta del portal en el sandbox"
+  --ui-redirect https://s-acme--sbx-1--portal.<zona>/api/v1/auth/callback \
+  --ui-redirect http://127.0.0.1:5173/api/v1/auth/callback \
+  --reason "alta del portal con site dev"
 ```
 
-`--source-ref` anota de qué commit o referencia salió el sitio; sin la bandera, la CLI toma el commit del repo donde
-corre, y fuera de un repo la versión queda sin fuente. Una referencia con otra forma (letras, dígitos y `. _ / @ : + -`,
-hasta 200) sale `64`.
+`--source-ref` anota de qué commit o referencia salió el sitio; sin la bandera, `site build` y `site publish` anotan el
+commit del repo de la carpeta que arman o publican (el sitio, o el artefacto del `--from`), aunque se corran desde otra;
+si esa carpeta no está en un repo, `site publish` usa el repo desde donde se corre, y si no hay ninguno, lo avisan y
+siguen. Una referencia con otra forma (letras, dígitos y `. _ / @ : + -`, hasta 200) sale `64`.
 
-`site types` tampoco usa sesión ni red: desde el manifest compuesto de la empresa escribe el `.d.ts` y el
-`site.schema.json` del sitio, con solo lo que el `expose` deja ver de su audiencia. `--check` no escribe y sale `1` si los
-archivos del repo están atrasados, y `64` con `site_not_found` si el `--site` no está en el manifest. El manifest compuesto
-hoy lo baja tu contacto.
+`site types` escribe el `.d.ts` y el `site.schema.json` del sitio, con solo lo que el `expose` deja ver de su audiencia, de
+dos maneras. Con `--tenant <empresa>` pide el manifest compuesto de tu empresa a la plataforma con tu sesión (un delegado
+con lectura sobre la empresa) y no baja nada más: es la forma normal del implementador. Con `--manifest <archivo>` lo lee de
+un archivo, sin sesión ni red, que es lo que corre la CI con el manifest commiteado o cacheado. En los dos modos `--check`
+no escribe y sale `1` si los archivos del repo están atrasados, y `64` con `site_not_found` si el `--site` no está en el
+manifest.
+
+`site headers` lee el `bundle.json` de `<dir>` y el manifest de tu empresa (`--manifest`, local y sin sesión ni red) y
+escribe los encabezados que el runtime daría a una respuesta del bundle, sin `X-Request-Id`, que es por pedido: la CSP con
+el `frame_src` que declara el sitio —`--frame-src` es solo el repuesto cuando no hay manifest— y las políticas de Trusted
+Types del bundle. Con `--json` los da como objeto, con `frame_src_source` (`"declaration"`, `"flag"` o `"none"`); sin él,
+un encabezado por línea. Sale `64` si el `--site` no está en el manifest y `65` si el bundle o el manifest no se leen.
+Sirve para cargar esos mismos encabezados en otro servidor —el de pruebas propio, un contenedor, el staging de tu CDN— y
+ver lo que va a servir el runtime sin publicar: la CSP del runtime no se cambia desde el bundle.
 
 `site openapi` escribe el documento del runtime que viaja con la CLI (`runtime-openapi.json`), byte a byte: es la forma
 legible del contrato del navegador, para leerlo o para un mock, sin abrir sesión.
@@ -126,13 +176,119 @@ Trusted Types del bundle (no se admiten `default` ni `allow-duplicates`). Para p
 dev` lo sirve en tu máquina y reenvía la API al sitio de un sandbox, con la sesión de una persona de prueba (abajo, «Probar el
 front en tu máquina»). `site publish` los sube al ambiente y **pide una elevación** —`platform.site.publish` está entre
 los verbos que la exigen—, igual que promover: si el servicio contesta `ELEVATION_REQUIRED`, se corre el `elevate` de la
-sesión y se repite. `--ack-write-verb <verbo>` reconoce cada escritura —y cada lectura fuera del techo
+sesión y se repite. **El sitio tiene que estar provisionado:** uno que la entrega declara y todavía no se dio de alta
+(`declared`) se rechaza con `RULE_VIOLATION` y `site_not_provisioned`; corrés `site provision` primero, y si tu delegación
+no puede darla de alta en ese ambiente, la da un operador de Nouter. Un sitio pausado (la entrega dejó de declararlo) sí
+publica, pero la pausa retiene la versión hasta que la entrega lo declare de nuevo: el registro lo dice con `will_serve:
+false` y `held_by: ["site_paused"]`. `held_by` también lleva `pending_approval` cuando la publicación espera la aprobación
+de la empresa y, si el sitio está pausado, los dos motivos juntos (`["site_paused", "pending_approval"]`); aprobarla no la
+sirve mientras la entrega no vuelva a declarar el sitio. `will_serve` no promete un despliegue: publicar no despliega, y
+`site status` informa el último despliegue terminado.
+
+**Con `--wait <s>`** (`site publish`) la CLI espera el despliegue que encoló esa publicación; **con `--watch <s>`**
+(`site status`) sigue el último despliegue del sitio. Las dos piden un tope en segundos, obligatorio y mayor que 0 (si no,
+`64` antes de la sesión y sin pedido), y sin la bandera los comandos hacen lo mismo que antes. Imprimen una línea por
+cambio de estado (`queued`, `running`, `done`, `failed` o `superseded`) y salen `0` cuando termina `done`, `1` si terminó
+`failed` o `superseded` (o si la publicación no encoló un despliegue, DEPLOY_NOT_FOUND), `75` si se acabó el tope con el
+despliegue en curso (IN_FLIGHT) o si la publicación quedó retenida sin servir (DEPLOY_HELD, por ejemplo esperando la
+aprobación), y `130` con Ctrl-C. Al cortarse, el despliegue sigue en el servidor y el mensaje trae el `execution_id` y el
+comando exacto (`site status … --watch 600`) para retomar. Con `--json`, el sobre suma la clave `deploy`. `done` quiere
+decir que el job terminó de escribir: la propagación puede tardar hasta un minuto o más en servirse en todas las
+ubicaciones. Con `--watch`, si el sitio no tiene ningún despliegue, imprime su estado y sale `0` sin esperar.
+`--ack-write-verb <verbo>` reconoce cada escritura —y cada lectura fuera del techo
 del sitio— que tu aplicación llame: sin ese reconocimiento, la publicación la rechaza. `site provision` también pide una
 elevación: da de alta el sitio en un sandbox con las
 redirecciones que cuelgan del origen derivado, y no recibe los secretos de los clientes (los deja entregados). `site status`
 es una lectura sin `--reason`: muestra el estado, la URL, los hosts, la versión que sirve y la **configuración pública**, que
-es exactamente el `/config.json` del sitio. En producción, el alta y el despliegue siguen siendo de tu contacto: hasta que
-los corre, el sitio está declarado y publicado, pero no se sirve.
+es exactamente el `/config.json` del sitio. En producción, el alta y el despliegue siguen siendo de tu contacto: mientras el
+sitio esté `declared` (sin provisionar), publicar se rechaza con `site_not_provisioned`; ya provisionado, tu publicación
+queda pendiente de la aprobación de un miembro de la empresa con `site.admin` y no se sirve hasta que la apruebe.
+
+## Previews de una rama en un sandbox
+
+Un preview es la UI de una rama o un PR servida en un sitio de un sandbox, **sin tocar la versión publicada**: sus
+bytes van a un prefijo propio y su fila vive en `site_previews`, no en `site_bundles`. Es para mostrarle a alguien lo
+que estás armando antes de publicarlo. Son dos comandos, `site preview open` sobre el verbo `platform.site.preview` y
+`site preview close` sobre `platform.site.preview_retire`.
+
+```sh
+nouter-sor site preview open <empresa> <ambiente> <sitio> --from <dir> --ref <rama|pr> [--ack-write-verb <verbo>]… --reason "…"
+nouter-sor site preview close <empresa> <ambiente> <sitio> <preview> --reason "…"
+```
+
+`open` reusa el empaquetado de `site publish` (`--from <dir>`) y suma `--ref`, que es el porqué del preview (la rama o
+el PR): el servidor lo **normaliza** —recorta los espacios, pasa a minúsculas, cambia cada corrida de caracteres que no
+son `[a-z0-9]` por un guion y saca los guiones de los extremos—, así que PR 27 y `pr-27` son el mismo `ref`. La salida
+imprime el `preview` (el id que va en `close`), la `url`, la `versión`, el `vence` y la línea `cerrar:` con el comando exacto para este preview. **La `url`
+es la que se comparte:** un host propio del preview, distinto del origen del sitio, y **vence a los 7 días**.
+
+Hay **5 previews vivos por sitio** y **uno por `ref`**: abrir el mismo `ref` otra vez retira el anterior en la misma
+transacción y lo dice en la salida. Con el sexto `ref` distinto el servidor contesta `RULE_VIOLATION` con
+`reason: preview_quota` y la lista de los vivos (`live_previews`, cada uno con su id, su `ref` y su `expires_at`) para
+que retires el que ya no uses con `site preview close`; sin esa lista, la CLI nombra los `live_refs`. `open` pide una
+elevación, como `site publish`; `close` no.
+
+Las reglas del ambiente son las de un sandbox: **producción no** (`reason: preview_production`), y un ambiente
+protegido o `sandbox_full` tampoco (`reason: preview_protected_source`): un preview es código de una rama sin revisar y
+no se publica en una URL con bearer sobre datos reales. El sitio tiene que estar provisionado, o se rechaza con
+`site_not_provisioned` (feedback#136). **Un preview no compite con la versión publicada ni la reemplaza**: el sitio
+sigue sirviendo su versión, y retirar el preview —o dejarlo vencer— no cambia la publicación. Cuando el preview ya no
+hace falta, `site preview close <preview>` deja la fila `retired` y el runtime borra su host y su script; un id
+desconocido, o de otro sitio, da `NOT_FOUND`.
+
+## Un dominio propio del sitio
+
+Un dominio propio es un subdominio de la empresa —`tienda.empresa.com`— que sirve el mismo sitio que su origen. Tiene que
+ser un subdominio: el apex (`empresa.com`) pide un `A` y una IP estática, y no está soportado. El alta todavía no lo
+rechaza: si lo pedís, entra como `requested` y no va a avanzar al verificar, así que no lo pidas. No puede ser un dominio
+de Nouter ni uno que otro sitio ya haya tomado.
+
+Hoy la plataforma guarda el pedido y nada más: la verificación que escribe el desafío y los registros DNS, la activación
+del host y el corte del servicio al retirarlo todavía no están disponibles. El camino completo es el de abajo; en cada
+paso se dice hasta dónde llega hoy.
+
+El camino se reparte entre la CLI y el DNS de la empresa: la CLI pide el dominio y, cuando la verificación esté, te dice qué
+cargar; vos cargás los registros. El certificado y el alta del host los hace la plataforma; la CLI no tiene token de esa zona.
+
+1. **El alta.** `nouter-sor site domain add <empresa> <ambiente> <sitio> <host> --reason "…"` deja el dominio `requested`.
+   Pide una elevación, como `site publish`: si el servicio contesta `ELEVATION_REQUIRED`, corrés el `elevate` de la sesión
+   y repetís. Volver a pedir el mismo host del mismo sitio, mientras su fila no esté retirada, es idempotente y devuelve
+   la misma fila tal como está, aunque sea una `expired`. El alta ve las filas de los sitios que tu empresa puede leer: si
+   ve la de otro sitio ya tomada, contesta `INVALID_ARGUMENT` con `reason: host_taken`; si no la ve, el alta entra y el
+   conflicto aparece después como `error: host_taken` en la fila, cuando la verificación reserve el host. Un host de Nouter
+   da `host_platform`.
+2. **El desafío.** Hoy no está disponible: no hay trabajo que escriba el token, así que la fila queda en `requested` y
+   `site domain status` no trae desafío ni registros. Cuando la verificación esté, el trabajo deja la fila
+   `challenge_pending` con el **desafío**: un TXT `_nouter-challenge.<host>` con su valor. Ese será el primero a cargar:
+   es la prueba de que el DNS es de la empresa, y sin él la plataforma no crea el host ni el certificado.
+3. **Los registros de la plataforma.** Llegan con la verificación. Cuando el desafío verifica, el estado pasa a
+   `challenge_verified` y después a `awaiting_dns`, y `site domain status` trae los `dns_records`: el TXT de propiedad y
+   los registros de validación del certificado. Cargá los que devuelve, en el mismo orden: el **TXT de propiedad**
+   (informativo) y el **DCV** elegido, que suele ser un CNAME `_acme-challenge.<host>` —uno solo, y se renueva solo— o un
+   TXT si el DNS de la empresa no permite delegar. Si ya hay un TXT `_acme-challenge`, la delegación no funciona: cargá el
+   TXT que te da la salida.
+4. **El CNAME de ruteo.** Es el registro que hace que el dominio resuelva al sitio: un **CNAME del host al CNAME target de
+   la zona de sitios** que configura Nouter. No es el apex de la zona (`nouter.page` en dev, `noutersites.com` en
+   producción): es el target al que cada cliente apunta su CNAME y que resuelve al fallback origin de la zona. Hoy no se publica:
+   ni la ruta ni la CLI lo devuelven. Pedíselo a tu contacto de Nouter.
+5. **El estado.** Los estados del registro son `requested`, `challenge_pending`, `challenge_verified`, `awaiting_dns`,
+   `pending_ssl`, `verified`, `active`, `moved`, `expired`, `retiring` y `retired`. Hoy el camino llega hasta `requested`:
+   los demás los mueve la verificación, que todavía no está disponible. `pending_ssl` espera el certificado; `verified`
+   es «el host y el certificado están prontos»; `active` es «el sitio se sirve en ese host» y llega con la activación. Si
+   el host deja de apuntar al target, la fila pasa a `moved`; si el desafío no se verifica en **7 días**, a `expired`:
+   para reintentar, retiralo con `site domain rm`, esperá a que `site domain status` lo muestre `retired` y volvé a
+   pedirlo: mientras esté `retiring`, el alta devuelve esa misma fila. `retiring` y `retired` son el retiro. Un `error` en
+   la salida lo explica: `host_taken` (otro sitio ganó el host) u `host_orphan` (había un host que la fila no creó: no se
+   adopta; lo mira tu contacto de Nouter).
+
+**El canónico y el retiro.** `nouter-sor site domain canonical <empresa> <ambiente> <sitio> <host> --reason "…"` elige el
+host al que redirige la navegación del sitio, entre sus dominios **activos** o su propio origen (para volver al host de la
+plataforma); no pide elevación. Hoy no hay dominios `active`, así que solo el origen está a mano, y el cambio llega al
+sitio servido con la activación, que todavía no está disponible. `nouter-sor site domain rm <empresa> <ambiente> <sitio>
+<host> --reason "…"` retira el dominio: la fila pasa a `retiring`, o a `retired` directo si no hay host que borrar en el
+proveedor, y pide elevación. Hoy el retiro no saca el host del KV ni de las `redirect_uris`, así que no corta el servicio por
+sí solo: ese corte llega con las etapas siguientes. Los dos son idempotentes: repetir el pedido no cambia lo que ya está. Por eso `rm` de un host que el sitio no tiene
+también contesta `retired`: si escribiste mal el host, no hubo retiro. Confirmalo con `site domain status`.
 
 ## El acceso de una persona al sitio
 
@@ -143,6 +299,29 @@ Una persona entra al sitio con su acceso (`party.external_access`), y el ciclo e
 - Con el acceso `active`, `suspend` lo pausa y `reactivate` lo vuelve a abrir.
 - `revoke` lo cierra para siempre, desde cualquiera de los tres estados. Para frenar una invitación que todavía no se canjeó,
   se revoca: `suspend` y `reactivate` sobre un acceso `invited` dan `INVALID_TRANSITION`.
+
+## Una persona de prueba del sitio
+
+Para entrar al sitio de un sandbox como lo haría alguien de la audiencia, das de alta una **persona de prueba**:
+
+```sh
+nouter-sor site test-person create <empresa> <ambiente> --site <sitio> --role <rol> --audience learner --tag qa --reason "probar el alta"
+```
+
+- **Dónde:** solo en el `sandbox_empty` de la instalación de dev, con el sitio `active`. Con producción, con
+  `sandbox_full` o en la instalación de producción contesta `FORBIDDEN`, y una demo no tiene sandbox.
+- **Quién:** pedís con tu delegación activa de nivel `operate` sobre la empresa.
+- **El rol y la audiencia:** el rol tiene que ser uno de los que el sitio declara para su audiencia, y no de administración
+  (`admin`, `owner` y parecidos se rechazan). La audiencia (`customer`, `partner` o `learner`) es la del sitio.
+- **El mail:** no lo elegís. El ambiente arma la persona con el mail de tu cuenta, con `+<tag>` si pasás `--tag`
+  (minúsculas, dígitos y guiones, hasta 20); si tu mail ya tiene un `+`, el pedido se rechaza. Por eso la invitación solo la
+  canjeás vos, aunque el link se filtre: la herramienta no sirve para invitar a terceros.
+- **El tope:** 10 personas vivas por defecto, por sitio y por delegado; las pendientes cuentan.
+
+El alta no es instantánea: la toma el worker del ambiente, así que `site test-person list` la muestra primero `pending` y
+después `active`. La lista trae el id, el estado y el tag, nunca el mail. Cuando terminás, `site test-person revoke <empresa>
+<ambiente> <id> --site <sitio> --reason "…"` la da de baja: una pendiente se cancela en el acto y una activa pierde el acceso
+cuando el ambiente lo cierra.
 
 ## Probar el front en tu máquina
 
@@ -170,7 +349,7 @@ cerrás y volvés a arrancar, la URL cambia.
 
 **La sesión de la persona de prueba.** `site dev` no hace el login: lo hacés vos en el sitio del sandbox.
 
-1. Abrí `https://<host>` en el navegador y entrá como la persona de prueba.
+1. Abrí `https://<host>` en el navegador y entrá como la persona de prueba (arriba, «Una persona de prueba del sitio»).
 2. En las herramientas del navegador (Application → Cookies → `https://<host>`), copiá el valor de `__Host-session`. Es
    `HttpOnly`: `document.cookie` no lo muestra, las herramientas sí.
 3. Guardalo solo en un archivo con `chmod 600`, sin que quede en el historial de la terminal: nada de `echo <valor> >`.
@@ -184,15 +363,35 @@ cerrás y volvés a arrancar, la URL cambia.
   `https://<host>` se saltea el proxy y el navegador lo bloquea.
 - El login (`/api/v1/auth/...`, el logout incluido) no pasa por `site dev`: la sesión se cambia en el sitio del sandbox.
 - La sesión de prueba usa los topes reales del sitio: un front que consulta en bucle ve `429`, como lo vería publicado.
-- La CSP local es mínima: solo limita a dónde se conecta tu front. La CSP estricta del runtime (arriba) se prueba publicando
-  en el sandbox.
+- **La CSP depende del modo.** Con `--front <dir>`, `site dev` sirve los mismos encabezados que el runtime —la CSP completa,
+  con el `frame-src` de la declaración y Trusted Types— y **es el modo que reproduce lo publicado**: si tu front carga así,
+  carga publicado. Para que `frame_src` salga de la declaración, pasá `--manifest <archivo>`; sin manifest, `--frame-src` o
+  `frame-src 'none'`. Con `--front <url>`, la CSP mínima queda aplicada —Vite inyecta el CSS en un `<style>` y con la del
+  runtime no cargaría nada en dev— y la del runtime viaja en `Content-Security-Policy-Report-Only`, con `report-to` hacia
+  un endpoint local del proxy: cada violación se imprime en la terminal como `site dev: la CSP del runtime bloqueó …`.
+  Hasta 32 por envío, y si hay más, una línea con «… y N más»; el envío puede demorar unos segundos porque el navegador
+  las junta antes de mandarlas. Ese modo avisa y no bloquea; lo que quieras bloquear de verdad, probalo con `--front
+  <dir>`. En el modo dev server (`--front <url>`), sin `--manifest` ni `--frame-src`, al arrancar avisa por stderr que la
+  CSP del runtime va con `frame-src 'none'`: si tu front enmarca un player, pasá los orígenes con `--frame-src` o
+  declaralos en el manifest.
+
+**Lo que ni el e2e en Chromium ni el modo dev server muestran.** Una rama que solo corre en WebKit de iOS: React Aria, por
+ejemplo, inserta un `<style>` en `usePreventScroll` solo ahí, y la CSP del runtime (`style-src 'self'`) lo bloquea. En un
+e2e con Playwright y WebKit, fijá `navigator.platform` con `addInitScript` antes de cargar la página
+(`Object.defineProperty(navigator, "platform", { get: () => "iPhone" })`), así la rama corre en tu máquina; y probá el front
+con `--front <dir>`, que es el modo que aplica la CSP del runtime.
 
 Para volver a una versión anterior no hace falta rearmar nada: `site rollback` vuelve a publicar una que el historial del
 sitio ya tiene, y **el contenido sale del servidor, no de un directorio**. El `--hash` es el `bundle_hash` que devolvió una
 publicación anterior; el historial lo lee el equipo con `sor site bundles` y te pasa el hash. El rollback es una publicación
 nueva: **pide la misma elevación** que `site publish` y el ack de los verbos que hoy son escritura o no están declarados.
-En un ambiente `production` un delegado no lo puede correr —contesta `FORBIDDEN` con `release_requires_approval`—: lo hace una
-persona de la empresa con `site.admin`.
+En un ambiente `production` el rollback vuelve como **versión pendiente** —solo hacia una versión que la empresa ya aprobó
+alguna vez—, y la aprueba una persona de la empresa con `site.admin`; quien la pidió no aprueba la suya, pero quien la
+pide sos vos (delegado) o Nouter (operador), así que una empresa con una sola persona con `site.admin` sí puede aprobarlo.
+Un hash que la empresa nunca aprobó —uno que solo publicó directo el operador— contesta `FORBIDDEN` con
+`bundle_never_approved`; si la versión vigente se publicó directo y no hay ninguna aprobada a la que volver, volvé a
+publicar el artefacto: pasa por la pendiente y la aprobación, y desde ahí ya se puede volver a él. Lo que todavía no se
+puede es iniciar el rollback desde la empresa sin un delegado ni el operador (D5, C3931).
 
 ```sh
 nouter-sor site rollback <empresa> <ambiente> <sitio> --hash <bundle_hash> [--ack-write-verb <ref>]… --reason "…"
@@ -230,7 +429,7 @@ caso no escribe nada. Sale 64 si la carpeta de entrada no existe. Para volver a 
 - **Sin `_headers`, `_redirects`, `sw.js` ni `_worker.js`; nada bajo `/api` ni `/__runtime`; y ni `/config.json`, ni
   `/invite`, ni `/invite/`, ni `/invite/verify`** (esas cuatro, exactas: `/invite/x` es tuya). Esas rutas son del runtime. Si alguno de esos archivos o rutas está en el bundle, el build falla. Los encabezados y la CSP los pone el
   runtime, y un archivo del bundle no los cambia.
-- **Los topes**, provisorios: 4 MiB por archivo, 5 MiB en total, 1000 archivos y 512 bytes por ruta.
+- **Los topes**, provisorios: 4 MiB por archivo, 5 MiB en total, 1000 archivos y 512 bytes por ruta, y 8 MiB por pedido (el cuerpo completo que viaja al publicar o abrir un preview).
 
 **La CSP es estricta y no se configura:** `script-src`, `style-src`, `connect-src` y `font-src` aceptan solo el mismo
 origen; `img-src` acepta además `data:`; y Trusted Types está prendido. La app que arma la plantilla de React de Vite
@@ -249,8 +448,15 @@ funciona sin cambios: lo medimos el 30/11 con Vite 8.4.0, en Chrome y con la CSP
 **Cómo habla tu aplicación con el SOR.** No compiles una URL de API. Al arrancar, leé `GET /config.json`: trae `site`,
 `tenant`, `env`, `env_type`, `audience`, `min_age`, los `flags` públicos y `api_base` (`/api/v1`). Después:
 
-- `GET /api/v1/session` dice si la persona entró. Si entró, trae el `csrf_token`. Si no, mandala a
-  `/api/v1/auth/login?return_to=<ruta>`, y lo mismo con un 401 `AUTH_REQUIRED` de cualquier llamada.
+- `GET /api/v1/session` dice si la persona entró. Si entró, trae el `csrf_token`, el `whoami`, el aviso de una invitación
+  fallida en `invitation` y el estado del agente del sitio en `agent`: `"ready"` (se puede conversar), `"reconnect"` (hay
+  que reconectar una vez, con el gesto a `/api/v1/auth/agent/login`), `"relogin"` o `null` (el sitio no tiene agente para esta
+  persona ahora). Si
+  no entró, mandala a `/api/v1/auth/login?return_to=<ruta>`, y lo mismo con un 401 `AUTH_REQUIRED` de cualquier llamada.
+- **Si el sitio declara agente**, el bundle conversa con él por `POST /api/v1/agent/sessions` (abrir), `POST
+  /api/v1/agent/sessions/{conversation_id}/messages`, `GET …/stream` (el SSE) y `POST …/close`, del mismo origen, con
+  `credentials: "same-origin"` y `X-CSRF-Token` salvo el `GET` del stream. La apertura devuelve `conversation_id`,
+  `stream_url` y `ai`; un 403 con `details.reason: "agent_reconnect"` pide el gesto de reconectar, no el login.
 - Cada verbo es `POST /api/v1/verbs/<verbo>`, del mismo origen y con `credentials: "same-origin"`, con
   `Content-Type: application/json` y con `X-CSRF-Token`. Sin el token, o con otro `Origin`, contesta `CSRF_INVALID`. En
   una escritura mandá una `Idempotency-Key`, así reintentar no la duplica.
