@@ -14,9 +14,9 @@ calls to run work on the user's behalf. It is not the Anthropic API. If the requ
 
 - This is Nouter, not Anthropic. If the repo already talks to `@anthropic-ai/sdk` directly, or to
   `api.anthropic.com`, stop and ask: moving a client to Nouter is a decision, not a translation.
-- This guide documents `@nouter/platform-cli` `>=0.18.0 <0.19.0`, in lockstep with `@nouter/platform`. Before you use a
+- This guide documents `@nouter/platform-cli` `>=0.19.0 <0.20.0`, in lockstep with `@nouter/platform`. Before you use a
   command, run `nouter-platform --version`: if the version is outside that range, install the matching one
-  (`npm i -g @nouter/platform-cli@0.18.0`, or the same version as a devDependency of the repo) and check again. The
+  (`npm i -g @nouter/platform-cli@0.19.0`, or the same version as a devDependency of the repo) and check again. The
   paths and flags in this guide are the ones of that range.
 - The code calls Nouter through the SDK `@nouter/platform` (sessions, messages, usage) or the CLI `nouter-platform`
   (agents, environments, keys). Raw HTTP only when the user explicitly asks. `client.platform.request` is the raw
@@ -460,6 +460,8 @@ pending or running dream and does not retry. Archiving or canceling a dream that
 ## Common pitfalls
 
 - The key never goes in the agent file, in `argv` or in a resource file. `login --api-key` reads it from stdin.
+  For one run without saving it, pipe it to `--api-key-stdin` (or a bearer token to `--auth-token-stdin`): it wins
+  over every other credential, and the command can no longer read its own input from stdin (`--body -` exits 64).
 - A session stream does not end by itself, and the first resumable event is never the answer.
 - `cost_micros` is a string and it can be `null`; do not compare it as a number.
 - A `POST` through `client.platform` is not retried. Decisions are not idempotent; run them again only on purpose.
@@ -475,6 +477,9 @@ pending or running dream and does not retry. Archiving or canceling a dream that
   (`--workspace-id` > `NOUTER_PLATFORM_WORKSPACE_ID` > the profile's `workspaceId`, which is not applied when
   `NOUTER_PLATFORM_API_KEY` wins; the variable also feeds the federation exchange). A command with its own
   `--workspace-id` keeps it; any other command with the global exits 64.
+- `--debug` prints each HTTP request and response to stderr (`Request Content:` and `Response Content:`) without
+  changing stdout or the exit code. Credentials, tokens and secrets in headers, query and bodies come out as
+  `<REDACTED>`, but message content does not: read the log before pasting it anywhere.
 - The `organization` commands take an organization credential: `login --admin` or an Admin API key. The four writes
   elevate and don't retry. `invites create` prints the link, which carries the token: treat it as a credential; the
   bare token only comes out with `--json`.
