@@ -149,10 +149,11 @@ The three accept `--json` for the raw response. These commands read agent sessio
 `auth sessions`, and they need a workspace credential: an organization key gets a 403 `workspace_required`.
 
 The threads of a multiagent session have their own commands. `threads list` prints one row per thread, with its
-status, agent, parent, created time, cost and whether it is archived; `threads get` prints the detail lines of one
-thread; `threads events` prints its trace, one line per event; `threads stream` follows one thread until
-`session.thread_status_idle` or `session.thread_status_terminated`, and `--json` writes NDJSON. `threads archive`
-asks for `--yes`, can't be undone and leaves the thread `terminated`.
+status, agent, parent, created time, `CONTEXT` (from `context_size`, between `CREATED` and `COST`), cost and whether
+it is archived; `CONTEXT` and `Context` print `-` when `context_size` is missing or null. `threads get` prints the
+detail lines of one thread; `threads events` prints its trace, one line per event; `threads stream` follows one
+thread until `session.thread_status_idle` or `session.thread_status_terminated`, and `--json` writes NDJSON.
+`threads archive` asks for `--yes`, can't be undone and leaves the thread `terminated`.
 
 ```sh
 nouter-platform sessions threads list <session-id>
@@ -164,13 +165,18 @@ nouter-platform sessions threads archive <session-id> <thread-id> --yes
 
 `sessions update` changes a session with only the fields you pass: `--title <title>` or `--clear-title`,
 `--metadata key=value` and `--remove-metadata key` (a patch, where the removal sends `null`), `--budget <usd>` or
-`--clear-budget --yes` (removing the budget is one-way), and `--vault-id`, repeated. It prints the session detail,
-or the raw response with `--json`, and a failed request warns that the change may have been applied anyway.
+`--clear-budget --yes` (removing the budget is one-way), `--vault-id`, repeated, and `--agent`, a JSON object with
+`tools` and/or `mcp_servers` (the only fields updatable mid-session, replacing the whole value; the session must not
+be running). It prints the session detail, or the raw response with `--json`, and a failed request warns that the
+change may have been applied anyway. The server enforces the limits: `--title` takes 1 to 500 characters and
+`--metadata` holds at most 16 pairs, keys of 1 to 64 and values up to 512 characters; the 16-pair cap is the server
+refinement of the contract.
 
 ```sh
 nouter-platform sessions update <session-id> --title "Order 1234"
 nouter-platform sessions update <session-id> --metadata team=payments --remove-metadata scratch
 nouter-platform sessions update <session-id> --vault-id <vault-id> --budget 5
+nouter-platform sessions update <session-id> --agent '{"tools":[],"mcp_servers":[]}'
 ```
 
 The `span.*` events are the trace of each model request: `span.model_request_end` shows its input and output tokens.
@@ -183,14 +189,20 @@ The cycle is `create`, `stream`, `send` and `archive`. They need a workspace cre
 gets a 403 `workspace_required`. `--environment` is required at create, and there is no default one.
 
 `--user-profile` sets `user_profile_id`; `--budget` takes dollars with up to two decimals (`5` or `5.25`);
-`--agent-version` pins one version of the agent instead of the last one; and `--metadata key=value` is repeatable,
-with the last value winning for a key. A 4xx from the create proves the session was not created, so the "run
-`sessions list`" warning only appears when there was no response or a 5xx.
+`--agent-version` pins one version of the agent instead of the last one; `--title` takes up to 500 characters; and
+`--metadata key=value` is repeatable, with the last value winning for a key, at most 16 pairs, keys of 1 to 64 and
+values up to 512 characters (server-validated). `--agent` also takes a JSON object (`type` `agent_with_overrides`
+with `id`
+and optional `model`, `tools`, `mcp_servers`, `skills` and `system`): each field replaces the agent's value for
+the session and is not merged; `--agent-version` can't be used with the object. A 4xx from the create proves the
+session was not created, so the "run `sessions list`" warning only appears when there was no response or a 5xx.
 
 ```sh
 nouter-platform sessions create --agent <agent-id> --environment <environment-id> --title "Order 1234"
 nouter-platform sessions create --agent <agent-id> --environment <environment-id> --agent-version 3 \
   --metadata team=api --metadata env=dev
+nouter-platform sessions create --agent '{"type":"agent_with_overrides","id":"<agent-id>","model":"<model-id>"}' \
+  --environment <environment-id>
 nouter-platform sessions stream <session-id>       # in another terminal, before sending
 nouter-platform sessions send <session-id> "Where is order 1234?"
 nouter-platform sessions archive <session-id> --yes

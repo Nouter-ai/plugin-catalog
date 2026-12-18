@@ -121,7 +121,8 @@ A `run` with an `error` in the response did not start a session. The CLI prints 
 
 `deployments list` filters by `--agent`, `--status active|paused`, `--since`/`--until` and `--include-archived` (the
 archived are hidden by default). `deployments get` prints the state, the agent, the environment, the schedule with its
-next runs, the budget and the resources.
+last run (`Last run`, after `Schedule` and before `Upcoming runs`, omitted when `schedule.last_run_at` is null or
+empty), its next runs, the budget and the resources.
 
 ```sh
 nouter-platform deployments list --agent <agent-id> --status active
