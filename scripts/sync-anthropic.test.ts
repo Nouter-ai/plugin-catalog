@@ -73,8 +73,8 @@ test("con cambios copia, mueve el lock e informa el item, la versión y los serv
   assert.equal(m.plugins.find((p: any) => p.name === "sales").version, "1.1.0");
   const texto = await reporte();
   assert.match(texto, /plugin sales: 1\.0\.0 → 1\.1\.0/);
-  assert.match(texto, /servidor mcp hubspot: https:\/\/mcp\.hubspot\.com\/v1 → https:\/\/mcp\.hubspot\.com\/v2/);
-  assert.match(texto, /servidor mcp notes: https:\/\/mcp\.notes\.example\/mcp \(nuevo\)/);
+  assert.match(texto, /servidor mcp hubspot: `https:\/\/mcp\.hubspot\.com\/v1` → `https:\/\/mcp\.hubspot\.com\/v2`/);
+  assert.match(texto, /servidor mcp notes: `https:\/\/mcp\.notes\.example\/mcp` \(nuevo\)/);
   assert.match(texto, /servidor mcp benchling: ya no está/);
   assert.match(texto, /skill alpha/);
 });
@@ -186,7 +186,7 @@ test("un upstream que solo sube la versión toma la suya, sin sumar un patch", a
   assert.ok(!/1\.1\.1/.test(texto));
 });
 
-// SMP1 y SMP7 (docs/nouter/trabajo/seed-mcp-probe.md en Nouter-ai/nouter): el job mide solo las URLs nuevas o cambiadas y una
+// SMP1, SMP5 y SMP7 (nouter-directory-decisiones.md en Nouter-ai/nouter): el job mide solo las URLs nuevas o cambiadas y una
 // medición nunca cambia la salida.
 test("mide solo los servidores nuevos o cambiados y agrega la medición a su línea", async () => {
   const { sync, reporte } = await armado(async (fx) => {
@@ -206,9 +206,9 @@ test("mide solo los servidores nuevos o cambiados y agrega la medición a su lí
   assert.deepEqual(pedidas.toSorted(), ["https://hcls.mcp.claude.com/benchling/mcp", "https://pubmed.mcp.claude.com/mcp"],
     "hubspot no cambió y otro está fuera de *.mcp.claude.com");
   const texto = await reporte();
-  assert.match(texto, /servidor mcp pubmed: https:\/\/pubmed\.mcp\.claude\.com\/mcp \(nuevo\) · medida: `200` · `pubmed-mcp-server` `1\.0\.0`/);
-  assert.match(texto, /servidor mcp benchling: sin URL → https:\/\/hcls\.mcp\.claude\.com\/benchling\/mcp · medida: `200`/);
-  assert.match(texto, /servidor mcp otro: https:\/\/mcp\.otro\.example\/mcp \(nuevo\) · sin medir: fuera de `\*\.mcp\.claude\.com`/);
+  assert.match(texto, /servidor mcp pubmed: `https:\/\/pubmed\.mcp\.claude\.com\/mcp` \(nuevo\) · medida: `200` · `pubmed-mcp-server` `1\.0\.0`/);
+  assert.match(texto, /servidor mcp benchling: sin URL → `https:\/\/hcls\.mcp\.claude\.com\/benchling\/mcp` · medida: `200`/);
+  assert.match(texto, /servidor mcp otro: `https:\/\/mcp\.otro\.example\/mcp` \(nuevo\) · sin medir: fuera de `\*\.mcp\.claude\.com`/);
   assert.ok(!/servidor mcp hubspot/.test(texto), "hubspot no cambió");
 });
 
@@ -218,5 +218,20 @@ test("una medición que falla no cambia la salida del job", async () => {
   });
   const fetch = (async () => { throw new TypeError("fetch failed"); }) as typeof globalThis.fetch;
   assert.equal(await sync(NUEVO, { fetch }), 0);
-  assert.match(await reporte(), /servidor mcp pubmed: https:\/\/pubmed\.mcp\.claude\.com\/mcp \(nuevo\) · no se pudo medir: `red`/);
+  assert.match(await reporte(), /servidor mcp pubmed: `https:\/\/pubmed\.mcp\.claude\.com\/mcp` \(nuevo\) · no se pudo medir: `red`/);
+});
+
+test("un servidor nuevo sin URL dice sin medir, y el nombre y la URL del upstream van saneados al informe", async () => {
+  const { sync, reporte } = await armado(async (fx) => {
+    await writeFile(join(fx.kwp, "sales/.mcp.json"), JSON.stringify({ mcpServers: {
+      foo: { type: "http" },
+      "x```</code><img src=x>": { type: "http", url: "https://pubmed.mcp.claude.com/mcp\n\n## <img src=x>`" } } }));
+  });
+  const fetch = (async () => new Response("{}", { status: 503 })) as typeof globalThis.fetch;
+  assert.equal(await sync(NUEVO, { fetch }), 0);
+  const texto = await reporte();
+  assert.match(texto, /servidor mcp foo: sin URL \(nuevo\) · sin medir: sin URL/);
+  assert.match(texto, /servidor mcp xcodeimg srcx: `https:\/\/pubmed\.mcp\.claude\.com\/mcp##imgsrc=x` \(nuevo\) · medida: `503`/);
+  assert.ok(!/<img|```/.test(texto));
+  assert.ok(!/^## (?!Lo )/m.test(texto), "ningún encabezado que no sea del informe");
 });

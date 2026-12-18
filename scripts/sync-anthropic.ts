@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { type AnthropicLock, EXCLUDED, type Excluded, importAnthropic, KWP_REPO, leerLock, LOCK_FILE, PLUGINS, type PluginRow,
   SKILLS, type SkillRow, SKILLS_REPO, type VersionBump } from "./import-anthropic.ts";
 import { licenseOf } from "./marketplace.ts";
-import { lineaMedicion, probeMcp } from "./mcp-probe.ts";
+import { limpio, lineaMedicion, probeMcp, urlMostrable } from "./mcp-probe.ts";
 
 const ROOT = resolve(fileURLToPath(import.meta.url), "../..");
 
@@ -223,13 +223,14 @@ export async function syncAnthropic(o: SyncOptions): Promise<number> {
       cambios.push(`- plugin ${row.name}${de && a && de !== a ? `: ${de} → ${a}${porque}` : ""}`);
       const antesMcp = mcpAntes.get(row.name) ?? {};
       const despuesMcp = await servidores(join(out, "plugins", row.name));
+      // El nombre y la URL vienen del `.mcp.json` del upstream: van saneados al informe, como la medición (SMP5).
       for (const [servidor, url] of Object.entries(despuesMcp)) {
-        if (!(servidor in antesMcp)) cambios.push(`  - servidor mcp ${servidor}: ${url || "sin URL"} (nuevo)`);
-        else if (antesMcp[servidor] !== url) cambios.push(`  - servidor mcp ${servidor}: ${antesMcp[servidor] || "sin URL"} → ${url || "sin URL"}`);
+        if (!(servidor in antesMcp)) cambios.push(`  - servidor mcp ${limpio(servidor)}: ${urlMostrable(url)} (nuevo)`);
+        else if (antesMcp[servidor] !== url) cambios.push(`  - servidor mcp ${limpio(servidor)}: ${urlMostrable(antesMcp[servidor] ?? "")} → ${urlMostrable(url)}`);
         else continue;
-        if (url) aMedir.push({ linea: cambios.length - 1, url });
+        aMedir.push({ linea: cambios.length - 1, url });
       }
-      for (const servidor of Object.keys(antesMcp)) if (!(servidor in despuesMcp)) cambios.push(`  - servidor mcp ${servidor}: ya no está`);
+      for (const servidor of Object.keys(antesMcp)) if (!(servidor in despuesMcp)) cambios.push(`  - servidor mcp ${limpio(servidor)}: ya no está`);
     }
     // La medición informa y nunca tira ni cambia la salida (SMP4); lo que dice el servidor llega saneado (SMP5).
     if (aMedir.length) {

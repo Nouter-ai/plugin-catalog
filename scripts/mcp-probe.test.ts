@@ -1,9 +1,9 @@
-// La medición de las URLs MCP del seed (SMP1 a SMP5 de docs/nouter/trabajo/seed-mcp-probe.md en Nouter-ai/nouter): un
+// La medición de las URLs MCP del seed (SMP1 a SMP7 de nouter-directory-decisiones.md en Nouter-ai/nouter): un
 // `fetch` falso registra cada pedido, así ningún test sale a la red.
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { hostLimpio, limpio, lineaMedicion, type Medicion, motivoSinMedir, probeMcp } from "./mcp-probe.ts";
+import { hostLimpio, limpio, lineaMedicion, type Medicion, motivoSinMedir, POR_URL, probeMcp, TOPE, urlMostrable } from "./mcp-probe.ts";
 
 interface Pedido { url: string; init: RequestInit }
 
@@ -103,11 +103,12 @@ test("un 401 sin metadata queda medido sin host de autorización", async () => {
   assert.deepEqual((await probeMcp([M365], { fetch })).get(M365), { estado: "medida", status: 401 });
 });
 
-test("un 3xx no se sigue: un solo pedido y el host de Location saneado", async () => {
+test("un 3xx no se sigue: un solo pedido y solo el status, sin el Location", async () => {
   const { fetch, pedidos } = falso(() => new Response(null, { status: 302, headers: { location: "https://Otro.Example:8443/x?y=`z`" } }));
   const r = await probeMcp([PUBMED], { fetch });
   assert.equal(pedidos.length, 1);
-  assert.deepEqual(r.get(PUBMED), { estado: "medida", status: 302, redirige: "otro.example" });
+  assert.deepEqual(r.get(PUBMED), { estado: "medida", status: 302 });
+  assert.equal(lineaMedicion(r.get(PUBMED)!), "medida: `302`");
 });
 
 test("lo que no es https de *.mcp.claude.com no genera ningún pedido", async () => {
@@ -192,8 +193,46 @@ test("las líneas del informe", () => {
     "medida: `200` · `pubmed-mcp-server` `1.0.0`");
   assert.equal(lineaMedicion({ estado: "medida", status: 401, autoriza: "login.microsoftonline.com" }),
     "medida: `401` · autoriza `login.microsoftonline.com`");
-  assert.equal(lineaMedicion({ estado: "medida", status: 302, redirige: "otro.example" }), "medida: `302` · redirige a `otro.example`");
   assert.equal(lineaMedicion({ estado: "medida", status: 503 }), "medida: `503`");
   assert.equal(lineaMedicion({ estado: "no se pudo medir", motivo: "timeout" }), "no se pudo medir: `timeout`");
   assert.equal(lineaMedicion({ estado: "sin medir", motivo: "tope de 60 s" }), "sin medir: tope de 60 s");
+});
+
+test("un status de error se informa con su número y el cuerpo no se lee", async () => {
+  let leido = false;
+  const cuerpo = new ReadableStream({ pull() { leido = true; } }, { highWaterMark: 0 });
+  const { fetch } = falso(() => new Response(cuerpo, { status: 500 }));
+  assert.deepEqual((await probeMcp([PUBMED], { fetch })).get(PUBMED), { estado: "medida", status: 500 });
+  assert.equal(leido, false);
+});
+
+test("un 200 cuyo cuerpo no termina se corta en el plazo por URL", async () => {
+  const { fetch } = falso((_url, init) => {
+    const cuerpo = new ReadableStream({ start(c) {
+      c.enqueue(new TextEncoder().encode(": ping\n"));
+      init.signal?.addEventListener("abort", () => c.error(init.signal?.reason));
+    } });
+    return new Response(cuerpo, { status: 200, headers: { "content-type": "text/event-stream" } });
+  });
+  assert.deepEqual((await probeMcp([PUBMED], { fetch, porUrl: 50 })).get(PUBMED), { estado: "no se pudo medir", motivo: "timeout" });
+});
+
+test("un cuerpo de más de 64 KB no se lee entero", async () => {
+  let enviados = 0;
+  const cuerpo = new ReadableStream({ pull(c) { enviados += 16 * 1024; c.enqueue(new TextEncoder().encode("x".repeat(16 * 1024))); } });
+  const { fetch } = falso(() => new Response(cuerpo, { status: 200, headers: { "content-type": "application/json" } }));
+  assert.deepEqual((await probeMcp([PUBMED], { fetch })).get(PUBMED), { estado: "no se pudo medir", motivo: "respuesta inválida" });
+  assert.ok(enviados <= 128 * 1024, `leyó ${enviados} bytes`);
+});
+
+test("los plazos por defecto son 10 s por URL y 60 s en total", () => {
+  assert.equal(POR_URL, 10_000);
+  assert.equal(TOPE, 60_000);
+});
+
+test("urlMostrable deja solo caracteres de URL dentro de code", () => {
+  assert.equal(urlMostrable("https://pubmed.mcp.claude.com/mcp"), "`https://pubmed.mcp.claude.com/mcp`");
+  assert.equal(urlMostrable("https://a.example/x\n\n<img src=x>`"), "`https://a.example/ximgsrc=x`");
+  assert.equal(urlMostrable(""), "sin URL");
+  assert.equal(urlMostrable("``"), "sin URL");
 });

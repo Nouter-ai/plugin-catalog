@@ -1,6 +1,6 @@
-// La medición de las URLs MCP que trae el seed (SMP1 a SMP5 de docs/nouter/trabajo/seed-mcp-probe.md en Nouter-ai/nouter):
-// un `initialize` de MCP sin credenciales a cada URL nueva o cambiada de un `.mcp.json`, como la medición a mano del
-// 2026-11-28 (nouter-directory.md, «Las URLs de los `.mcp.json` sembrados»).
+// La medición de las URLs MCP que trae el seed (docs/nouter/producto/conectores/nouter-directory.md, «Las URLs de los
+// `.mcp.json` sembrados», y SMP1 a SMP7 de nouter-directory-decisiones.md, en Nouter-ai/nouter): un `initialize` de MCP sin
+// credenciales a cada URL nueva o cambiada de un `.mcp.json`, como la medición a mano del 2026-11-28.
 //
 // Lo que devuelve el servidor es contenido externo: al informe va solo lo que elige este módulo (el status, el nombre y la
 // versión de `serverInfo` y el host del servidor de autorización), recortado a una lista blanca de caracteres y dentro de
@@ -9,7 +9,7 @@
 // del protocolo, 10 s por URL y 60 s en total. Una medición nunca tira: informa.
 
 export type Medicion =
-  | { estado: "medida"; status: number; nombre?: string; version?: string; autoriza?: string; redirige?: string }
+  | { estado: "medida"; status: number; nombre?: string; version?: string; autoriza?: string }
   | { estado: "sin medir"; motivo: string }
   | { estado: "no se pudo medir"; motivo: "timeout" | "red" | "respuesta inválida" };
 
@@ -23,8 +23,8 @@ export interface ProbeOptions {
   tope?: number;
 }
 
-const POR_URL = 10_000;
-const TOPE = 60_000;
+export const POR_URL = 10_000;
+export const TOPE = 60_000;
 const SUFIJO = ".mcp.claude.com";
 // Lo que se lee de una respuesta: un `initialize` entra de sobra; el resto no se lee (un SSE puede no cerrar nunca).
 const MAX_CUERPO = 64 * 1024;
@@ -58,6 +58,13 @@ export function hostLimpio(v: unknown): string {
   } catch { return "—"; }
 }
 
+/** Una URL del `.mcp.json` (dato del upstream) para el informe: solo caracteres de URL, sin espacios, backticks ni `<>`,
+ * recortada y dentro de `code`; «sin URL» si queda vacía. */
+export function urlMostrable(v: string): string {
+  const s = v.replace(/[^A-Za-z0-9._~:/?#[\]@!$&'()*+,;=%-]/g, "").slice(0, 200);
+  return s ? `\`${s}\`` : "sin URL";
+}
+
 /** La medición como texto del informe: cada valor del servidor, dentro de `code` (SMP5). */
 export function lineaMedicion(m: Medicion): string {
   if (m.estado === "sin medir") return `sin medir: ${m.motivo}`;
@@ -65,7 +72,6 @@ export function lineaMedicion(m: Medicion): string {
   const partes = [`medida: \`${Math.trunc(m.status)}\``];
   if (m.nombre || m.version) partes.push([m.nombre, m.version].filter(Boolean).map((v) => `\`${limpio(v)}\``).join(" "));
   if (m.autoriza) partes.push(`autoriza \`${limpio(m.autoriza)}\``);
-  if (m.redirige) partes.push(`redirige a \`${limpio(m.redirige)}\``);
   return partes.join(" · ");
 }
 
@@ -135,11 +141,7 @@ async function medirUna(url: string, fetch: typeof globalThis.fetch, porUrl: num
       body: INITIALIZE, redirect: "manual", credentials: "omit", signal,
     });
     const status = res.status;
-    if (status >= 300 && status < 400) {
-      await res.body?.cancel().catch(() => {});
-      const destino = hostLimpio(res.headers.get("location") ?? undefined);
-      return { estado: "medida", status, ...(destino !== "—" ? { redirige: destino } : {}) };
-    }
+    // Un 3xx se informa solo con su status: el `Location` lo elige el servidor y no va al informe (SMP3).
     if (status === 401) {
       await res.body?.cancel().catch(() => {});
       const autoriza = await hostDeAutorizacion(new URL(url).origin, fetch, signal).catch(() => undefined);
@@ -167,7 +169,8 @@ async function medirUna(url: string, fetch: typeof globalThis.fetch, porUrl: num
 /** Mide cada URL de a una, con el plazo por URL y el tope total (SMP4). Nunca tira. */
 export async function probeMcp(urls: string[], o: ProbeOptions = {}): Promise<Map<string, Medicion>> {
   const fetch = o.fetch ?? globalThis.fetch;
-  const ahora = o.ahora ?? Date.now;
+  // Un reloj monótono: un ajuste del reloj del runner no estira el tope.
+  const ahora = o.ahora ?? (() => performance.now());
   const porUrl = o.porUrl ?? POR_URL;
   const tope = o.tope ?? TOPE;
   const inicio = ahora();
