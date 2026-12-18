@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import { type AnthropicLock, EXCLUDED, type Excluded, importAnthropic, KWP_REPO, leerLock, LOCK_FILE, PLUGINS, type PluginRow,
   SKILLS, type SkillRow, SKILLS_REPO, type VersionBump } from "./import-anthropic.ts";
 import { licenseOf } from "./marketplace.ts";
+import { lineaMedicion, probeMcp } from "./mcp-probe.ts";
 
 const ROOT = resolve(fileURLToPath(import.meta.url), "../..");
 
@@ -27,6 +28,8 @@ export interface SyncOptions {
   excluded?: Excluded[];
   clonar?: (repo: string, destino: string, pin: string) => Promise<void>;
   head?: (dir: string) => Promise<string>;
+  /** El fetch de la medición de las URLs MCP (los tests inyectan uno falso). */
+  fetch?: typeof globalThis.fetch;
 }
 
 // El clon de los upstream: uno nuevo queda en el tip; uno que ya existe se trae el tip de la rama por defecto (si no, su
@@ -209,6 +212,8 @@ export async function syncAnthropic(o: SyncOptions): Promise<number> {
     // Cambió lo copiado: el informe dice qué, para que el PR se revise sin abrir cada archivo.
     const parse = (t: string) => { try { return JSON.parse(t) as { plugins?: { name?: string; version?: string }[] }; } catch { return { plugins: [] }; } };
     const cambios: string[] = [];
+    // Las URLs MCP nuevas o cambiadas se miden después (SMP1): el índice de su línea y la URL.
+    const aMedir: { linea: number; url: string }[] = [];
     for (const row of tables.plugins) {
       if (antes.get(`plugins/${row.name}`) === despues.get(`plugins/${row.name}`)) continue;
       const de = parse(mapaAntes).plugins?.find((p) => p.name === row.name)?.version;
@@ -221,8 +226,18 @@ export async function syncAnthropic(o: SyncOptions): Promise<number> {
       for (const [servidor, url] of Object.entries(despuesMcp)) {
         if (!(servidor in antesMcp)) cambios.push(`  - servidor mcp ${servidor}: ${url || "sin URL"} (nuevo)`);
         else if (antesMcp[servidor] !== url) cambios.push(`  - servidor mcp ${servidor}: ${antesMcp[servidor] || "sin URL"} → ${url || "sin URL"}`);
+        else continue;
+        if (url) aMedir.push({ linea: cambios.length - 1, url });
       }
       for (const servidor of Object.keys(antesMcp)) if (!(servidor in despuesMcp)) cambios.push(`  - servidor mcp ${servidor}: ya no está`);
+    }
+    // La medición informa y nunca tira ni cambia la salida (SMP4); lo que dice el servidor llega saneado (SMP5).
+    if (aMedir.length) {
+      const medidas = await probeMcp(aMedir.map((m) => m.url), { fetch: o.fetch }).catch(() => new Map());
+      for (const { linea, url } of aMedir) {
+        const m = medidas.get(url);
+        if (m) cambios[linea] += ` · ${lineaMedicion(m)}`;
+      }
     }
     for (const row of tables.skills) {
       if (antes.get(`skills/${row.name}`) !== despues.get(`skills/${row.name}`)) cambios.push(`- skill ${row.name}`);

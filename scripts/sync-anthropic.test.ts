@@ -185,3 +185,38 @@ test("un upstream que solo sube la versión toma la suya, sin sumar un patch", a
   assert.match(texto, /plugin sales: 1\.0\.0 → 1\.1\.0 \(upstream\)/);
   assert.ok(!/1\.1\.1/.test(texto));
 });
+
+// SMP1 y SMP7 (docs/nouter/trabajo/seed-mcp-probe.md en Nouter-ai/nouter): el job mide solo las URLs nuevas o cambiadas y una
+// medición nunca cambia la salida.
+test("mide solo los servidores nuevos o cambiados y agrega la medición a su línea", async () => {
+  const { sync, reporte } = await armado(async (fx) => {
+    await writeFile(join(fx.kwp, "sales/.mcp.json"), JSON.stringify({ mcpServers: {
+      hubspot: { type: "http", url: "https://mcp.hubspot.com/v1" },
+      benchling: { type: "http", url: "https://hcls.mcp.claude.com/benchling/mcp" },
+      pubmed: { type: "http", url: "https://pubmed.mcp.claude.com/mcp" },
+      otro: { type: "http", url: "https://mcp.otro.example/mcp" } } }));
+  });
+  const pedidas: string[] = [];
+  const fetch = (async (input: string | URL | Request) => {
+    pedidas.push(String(input));
+    return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { serverInfo: { name: "pubmed-mcp-server", version: "1.0.0" } } }),
+      { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof globalThis.fetch;
+  assert.equal(await sync(NUEVO, { fetch }), 0);
+  assert.deepEqual(pedidas.toSorted(), ["https://hcls.mcp.claude.com/benchling/mcp", "https://pubmed.mcp.claude.com/mcp"],
+    "hubspot no cambió y otro está fuera de *.mcp.claude.com");
+  const texto = await reporte();
+  assert.match(texto, /servidor mcp pubmed: https:\/\/pubmed\.mcp\.claude\.com\/mcp \(nuevo\) · medida: `200` · `pubmed-mcp-server` `1\.0\.0`/);
+  assert.match(texto, /servidor mcp benchling: sin URL → https:\/\/hcls\.mcp\.claude\.com\/benchling\/mcp · medida: `200`/);
+  assert.match(texto, /servidor mcp otro: https:\/\/mcp\.otro\.example\/mcp \(nuevo\) · sin medir: fuera de `\*\.mcp\.claude\.com`/);
+  assert.ok(!/servidor mcp hubspot/.test(texto), "hubspot no cambió");
+});
+
+test("una medición que falla no cambia la salida del job", async () => {
+  const { sync, reporte } = await armado(async (fx) => {
+    await writeFile(join(fx.kwp, "sales/.mcp.json"), JSON.stringify({ mcpServers: { pubmed: { type: "http", url: "https://pubmed.mcp.claude.com/mcp" } } }));
+  });
+  const fetch = (async () => { throw new TypeError("fetch failed"); }) as typeof globalThis.fetch;
+  assert.equal(await sync(NUEVO, { fetch }), 0);
+  assert.match(await reporte(), /servidor mcp pubmed: https:\/\/pubmed\.mcp\.claude\.com\/mcp \(nuevo\) · no se pudo medir: `red`/);
+});
