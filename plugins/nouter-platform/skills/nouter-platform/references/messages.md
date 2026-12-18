@@ -67,6 +67,30 @@ Fast belongs to the card and its surfaces. A card without `speeds.fast` answers 
 `405`, the platform normalizes it to a `404` `not_found_error` with `count_tokens is not supported for model X`. There
 is no local estimate; count differently or skip the estimate.
 
+## Pre-warming the cache
+
+A request with `max_tokens: 0` populates the prompt cache without generating a
+response. Put `cache_control` on the last block shared with the follow-up
+request (typically the `system` prompt or the tool definitions), not on the
+placeholder user message, which can be any non-empty text (the CLI example uses
+`warmup`); otherwise the cache entry is keyed to the placeholder and the
+follow-up will not hit it. Use the same thinking configuration and
+`output_config.effort` as the follow-up requests: those values are rendered
+into the prompt, so a pre-warm with a different configuration writes an entry
+your real traffic never hits.
+
+The response has `content: []`, `stop_reason: "max_tokens"` and a fully
+populated `usage`; no output tokens are billed. A pre-warm incurs a cache write
+charge if the prefix is not already cached; check
+`usage.cache_creation_input_tokens` to confirm a write occurred. The cache TTL
+still applies: with the default five-minute cache, send a new pre-warm at least
+every five minutes, or use the one-hour cache duration for longer gaps.
+
+The API rejects `max_tokens: 0` with an `invalid_request_error` when the request
+carries `stream: true`, extended thinking (`thinking.type: "enabled"`),
+structured outputs (`output_config.format`) or `tool_choice` of
+`{"type": "tool", ...}` or `{"type": "any"}`, and inside a Message Batch.
+
 ## From the CLI
 
 The two routes have a command each, over the same Model Card and the same key:
@@ -74,6 +98,8 @@ The two routes have a command each, over the same Model Card and the same key:
 ```sh
 nouter-platform messages create --model claude-sonnet-5-5 \
   --message '{"role":"user","content":"Where is order 1234?"}' --max-tokens 1024
+nouter-platform messages create --model claude-sonnet-5-5 \
+  --message '{"role":"user","content":"warmup"}' --max-tokens 0
 nouter-platform messages count-tokens --model claude-sonnet-5-5 \
   --message '{"role":"user","content":"Where is order 1234?"}'
 # an organization inference key with messages:write picks the workspace
@@ -94,10 +120,14 @@ The `backend` and `ci` presets do not include
 `messages:write`. The header is sent only on this family: a profile's `workspaceId` never travels on other commands,
 and `--workspace-id` on a command that does not use it exits 64.
 
-Three divergences from the reference: `--max-tokens 0` is rejected, because the contract asks for
-`exclusiveMinimum: 0`; `--message` takes strict JSON, not the unquoted example; and `--body <path|->` carries the
-fields without a flag (`tools`, `thinking`, `metadata`…) mixed into the body, with the flags winning. There is no
-`--stream` in this stage, and a `stream: true` in `--body` is rejected.
+With `--max-tokens 0` the request pre-warms the prompt cache without generating a response: `stdout` stays empty, the
+metadata line shows `stop_reason=max_tokens`, and `--json` prints the raw response with
+`usage.cache_creation_input_tokens`. `cache_control` and a `system` array travel in `--body` because there is no
+`--cache-control` flag. `messages count-tokens` has no `--max-tokens` and its request does not carry that field.
+
+Two divergences from the reference: `--message` takes strict JSON, not the unquoted example; and `--body <path|->`
+carries the fields without a flag (`tools`, `thinking`, `metadata`…) mixed into the body, with the flags winning.
+There is no `--stream` in this stage, and a `stream: true` in `--body` is rejected.
 
 ## Message Batches
 

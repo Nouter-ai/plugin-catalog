@@ -70,6 +70,9 @@ and the command exits 1. Run it again to finish: it is idempotent by name.
 
 - `mcp_servers`, `tools` and `skills` of an agent, its `model`, and the `config` of an environment are **replaced
   whole**: what the file sends is the whole value. A list the file omits is cleared, so send the full list.
+- An agent accepts up to 20 `mcp_servers`, each with a `name` of 1 to 255 characters and a `url` of up to 2048
+  characters; the CLI does not duplicate those limits, and the server rejects anything over them with a 400 it prints
+  as it comes.
 - `metadata` and `_oma` **merge**: a key the file omits is kept, and `null` removes it.
 - A resource the file does not name is never deleted, and renaming a resource creates another one.
 
@@ -92,7 +95,10 @@ Both take `--body <path|->`, the body of the route (not an `apply` document): th
 is a JSON object with a `type` of `cloud`, `self_hosted` or `none` (or `null`), and `update` replaces the whole config;
 in Nouter, `update --config null` resets it to `cloud` instead of keeping the stored one. `--metadata` merges key by
 key over the `metadata` of `--body`, and the flag wins on a shared key. `--metadata k=` stores the empty string, so a
-key is deleted only with `--remove-metadata` (or `--clear-description` and `--clear-scope` for the other fields).
+key is deleted only with `--remove-metadata` (or `--clear-description` and `--clear-scope` for the other fields). The
+server validates the limits: environment `--name` takes 1 to 256 characters and `--metadata` holds at most 16 pairs,
+keys of 1 to 64 and values up to 512 characters; the 16-pair cap is the server refinement of the contract, not a
+constraint in `openapi.yaml`.
 
 Environment names are not unique: two creates with the same name coexist, and `apply` updates the first match. The two
 write commands don't retry; a create that failed without an HTTP status may have created the environment, so read it
@@ -175,9 +181,9 @@ The flags that shape a write:
 | Flag | Where | Effect |
 | --- | --- | --- |
 | `--auth <path\|->` | credentials create, credentials update | The `auth` object of the contract, from a file or stdin; never inline |
-| `--display-name <name>` | vaults create, vaults update, credentials create, credentials update | The name; it cannot be empty after trimming |
+| `--display-name <name>` | vaults create, vaults update, credentials create, credentials update | The name, 1 to 255 characters |
 | `--clear-display-name` | credentials update | Send `display_name: null` |
-| `--metadata <key=value>` | vaults create, vaults update, credentials create, credentials update | Repeatable; merges key by key |
+| `--metadata <key=value>` | vaults create, vaults update, credentials create, credentials update | Repeatable; merges key by key; at most 16 pairs, keys 1 to 64, values up to 512 characters |
 | `--remove-metadata <key>` | vaults update, credentials update | Repeatable; sends `null` for each key |
 | `--include-archived` | vaults list, credentials list | Include the archived ones |
 | `--ephemeral` | vaults create | Mark the vault of a session with `_oma.ephemeral` |
@@ -215,10 +221,10 @@ and the sanitized text in a terminal, and it is mutually exclusive with `--json`
 
 | Flag | Where | Effect |
 | --- | --- | --- |
-| `--name <name>` | stores create, stores update | The name; it can't be empty |
+| `--name <name>` | stores create, stores update | The name, 1 to 255 characters |
 | `--description <text>` | stores create, stores update | Free text, up to 1,024 characters |
 | `--clear-description` | stores update | Clears the description with `null` |
-| `--metadata <key=value>` | stores create, stores update | Sets one metadata key; repeat it |
+| `--metadata <key=value>` | stores create, stores update | Sets one metadata key; repeat it; at most 16 pairs, keys 1 to 64, values up to 512 characters |
 | `--remove-metadata <key>` | stores update | Removes one metadata key; repeat it |
 | `--include-archived` | stores list | Includes the archived stores |
 | `--since <date>` / `--until <date>` | stores list, memory-versions list | Filter by creation date, `YYYY-MM-DD` or RFC 3339 |
@@ -334,10 +340,10 @@ it is.
 | Flag | Where | Effect |
 | --- | --- | --- |
 | `--external-id <id>` | list, create, update | The opaque id of the customer; in create it is required with `--relationship external` |
-| `--name <name>` | create, update | The display name; it can't be empty |
+| `--name <name>` | create, update | The display name, 1 to 255 characters |
 | `--access-type application\|passthrough` | create, update | The access type |
 | `--relationship external\|resold\|internal` | create, update | The relationship with the customer |
-| `--metadata <key=value>` | create, update | Sets one key with a non-empty value; repeat it |
+| `--metadata <key=value>` | create, update | Sets one key with a non-empty value; repeat it; at most 16 pairs, keys 1 to 64, values up to 512 characters |
 | `--remove-metadata <key>` | update | Deletes one key; this resource deletes with an empty value, not `null` |
 | `--clear-external-id`, `--clear-name`, `--clear-access-type`, `--clear-relationship` | update | Send `null` in that field |
 | `--include-archived` | list | Includes the archived profiles |

@@ -14,17 +14,18 @@ calls to run work on the user's behalf. It is not the Anthropic API. If the requ
 
 - This is Nouter, not Anthropic. If the repo already talks to `@anthropic-ai/sdk` directly, or to
   `api.anthropic.com`, stop and ask: moving a client to Nouter is a decision, not a translation.
-- This guide documents `@nouter/platform-cli` `>=0.19.0 <0.20.0`, in lockstep with `@nouter/platform`. Before you use a
+- This guide documents `@nouter/platform-cli` `>=0.20.0 <0.21.0`, in lockstep with `@nouter/platform`. Before you use a
   command, run `nouter-platform --version`: if the version is outside that range, install the matching one
-  (`npm i -g @nouter/platform-cli@0.19.0`, or the same version as a devDependency of the repo) and check again. The
+  (`npm i -g @nouter/platform-cli@0.20.0`, or the same version as a devDependency of the repo) and check again. The
   paths and flags in this guide are the ones of that range.
 - The code calls Nouter through the SDK `@nouter/platform` (sessions, messages, usage) or the CLI `nouter-platform`
   (agents, environments, keys). Raw HTTP only when the user explicitly asks. `client.platform.request` is the raw
   transport for `/v1/oma/…` paths and throws the official `APIError`, not `PlatformApiError`; it is not `curl`. For a
   route outside `/v1/oma` that the SDK does not type (for example `/v1/sessions/{id}/outputs`), call it with
   `client.anthropic.get(path, options)`: `client.anthropic` is the official client, public and readonly.
-- The SDK has no default host: `baseURL` > `NOUTER_PLATFORM_BASE_URL` > the profile's `baseUrl`, and without any of
-  them it throws. Its credential resolves as `apiKey`/`authToken` option > the `profile` option >
+- The SDK uses `https://platform.nouter.ai` (exported as `DEFAULT_BASE_URL`) when no URL is set: `baseURL` >
+  `NOUTER_PLATFORM_BASE_URL` > the profile's `baseUrl` > the default. A stored credential without a recorded URL is
+  never sent to the default. Its credential resolves as `apiKey`/`authToken` option > the `profile` option >
   `NOUTER_PLATFORM_API_KEY` > the active CLI profile; `new NouterPlatform()` takes the profile `nouter-platform login`
   wrote, and an `nps_`/`npo_` credential goes as `Authorization: Bearer`.
 - The model is never a fixed list: it comes from a Model Card of the organization, with its `model_id` and its price.
@@ -65,8 +66,9 @@ would use, without printing it.
 The CLI keeps one **profile** per credential, like `ant`: `login --profile work` stores it, `--profile work` (or
 `NOUTER_PLATFORM_PROFILE=work`) picks it for one run, and `profile list` shows which one is active. `--profile` is the
 only source: it ignores `NOUTER_PLATFORM_API_KEY` and `NOUTER_PLATFORM_BASE_URL` and uses the profile's URL, or the URL
-its credential was issued for. `--base-url` wins over that URL and over `NOUTER_PLATFORM_BASE_URL` for one run, and a
-stored credential is never sent to another installation (exit 77). Without `--profile`, the key wins over
+its credential was issued for; without any URL the CLI uses `https://platform.nouter.ai`. `--base-url` wins over that
+URL and over `NOUTER_PLATFORM_BASE_URL` for one run, and a stored credential is never sent to another installation
+(exit 77). Without `--profile`, the key wins over
 `NOUTER_PLATFORM_PROFILE` and the active profile, and the CLI warns on stderr. The CLI `profile` is not the
 `user-profiles` API resource of the console.
 
@@ -131,7 +133,7 @@ accepts.
 | `nouter-platform profile set workspace_id wrkspc_123 --profile work` | Write `workspace_id`, `base_url` or `organization_id` in a profile, creating it if it does not exist, without touching its credential |
 | `nouter-platform profile activate work` | Make `work` the active profile for the next commands |
 | `nouter-platform version` | Show the CLI version and the version of the SDK it ships |
-| `nouter-platform doctor` | Compare the API version this CLI embeds with the `nouter-api-version` the server serves and show the skew; exits 0 within one minor, 1 incompatible and 2 unreachable, and `--json` prints `{cli, server, skew}` |
+| `nouter-platform doctor` | Compare the API version this CLI embeds with the `nouter-api-version` the server serves and show the skew; exits 0 within one minor, 1 incompatible and 2 unreachable, and `--json` prints `{cli, server, skew}` with `server.base_url_source` |
 | `nouter-platform agents list` | List the agents |
 | `nouter-platform agents get <agent-id>` | Show one agent |
 | `nouter-platform agents archive <agent-id> --yes` | Archive one; needs `agents:admin` or an elevated session |
@@ -240,7 +242,7 @@ accepts.
 | `nouter-platform telemetry-destinations update <destination-id> --state disabled` | Change only what you pass; `--headers-file` replaces the headers, `--clear-headers` and `--clear-workspaces` empty them (`PATCH /v1/oma/telemetry_destinations/{id}`, `telemetry:admin`, an elevated organization credential) |
 | `nouter-platform telemetry-destinations delete <destination-id> --yes` | Delete it; it can't be restored (`DELETE /v1/oma/telemetry_destinations/{id}`, `telemetry:admin`, an elevated organization credential) |
 | `nouter-platform telemetry-destinations test <destination-id>` | Send one test span without retries; a 3xx can disable the destination (`POST /v1/oma/telemetry_destinations/{id}/test`, `telemetry:admin`, an organization credential) |
-| `nouter-platform apply -f ./acme --dry-run` | Plan the files and a skill directory; drop `--dry-run` to apply them |
+| `nouter-platform apply -f ./acme --dry-run` | Plan the files and a skill directory; drop `--dry-run` to apply them. An agent accepts up to 20 `mcp_servers`, each with a `name` of 1 to 255 characters and a `url` of up to 2048 characters; the server rejects anything over these limits |
 | `nouter-platform skills list` | List the skills of the workspace, with the source and the latest version (`GET /v1/skills`, `skills:read`) |
 | `nouter-platform skills get <skill-id>` | Show one skill with its source, latest version and dates (`GET /v1/skills/{skillId}`, `skills:read`) |
 | `nouter-platform skills create <path>` | Upload a skill directory or a `.zip` and print its id and display name; `--display-name` sets the label, a repeated one stops the upload unless `--allow-duplicate-name`; needs `skills:write` (`POST /v1/skills`) |
@@ -252,7 +254,7 @@ accepts.
 | `nouter-platform sessions list --agent <agent-id>` | List the agent sessions, filtered by status, person and date |
 | `nouter-platform sessions get <session-id>` | Show one session with its stats and its cost |
 | `nouter-platform sessions events <session-id>` | Print the trace of one session, one line per event; `--type` filters by one or more of the 43 event types (`user.message`, `agent.message`, `span.model_request_end`…) and `--since`/`--until` by date |
-| `nouter-platform sessions create --agent <agent-id> --environment <environment-id>` | Create a session; it needs a workspace credential with `sessions:write` and the environment is required, with no default (`POST /v1/sessions`) |
+| `nouter-platform sessions create --agent <agent-id> --environment <environment-id>` | Create a session; `--agent` takes an id or a JSON object with overrides (`model`, `tools`, `mcp_servers`, `skills`, `system`), each replacing the agent's value for the session without merging; it needs a workspace credential with `sessions:write` and the environment is required, with no default (`POST /v1/sessions`) |
 | `nouter-platform sessions send <session-id> <text>` | Send one `user.message`; the text comes from the positional, `-f` or stdin, one at a time (`POST /v1/sessions/{sessionId}/events`) |
 | `nouter-platform sessions stream <session-id>` | Follow a session: the last turn from the history, then the live stream, until idle, terminated or deleted (`GET /v1/sessions/{sessionId}/events/stream`) |
 | `nouter-platform sessions connect <session-id>` | Attach the terminal to a session: it prints the full history, follows the live stream and sends what you type as a `user.message`; `:allow`, `:deny` and `:interrupt` answer a tool call, `:quit` and Ctrl-C detach with `Detached.`, and in terminated or archived it is read-only (`GET /v1/sessions/{sessionId}/events`, `sessions:read` and `sessions:write`) |
@@ -266,14 +268,14 @@ accepts.
 | `nouter-platform sessions resources get <session-id> <resource-id>` | Show one resource as the detail lines of its type; a memory store is read by its `memory_store_id` (`GET /v1/sessions/{sessionId}/resources/{resourceId}`, `sessions:read`) |
 | `nouter-platform sessions resources update <session-id> <resource-id>` | Rotate the GitHub token of a repository resource; the token comes from stdin, never `argv` (`POST /v1/sessions/{sessionId}/resources/{resourceId}`, `sessions:write`) |
 | `nouter-platform sessions resources delete <session-id> <resource-id> --yes` | Delete one resource; it can't be undone, it needs `sessions:admin` and a CLI session asks to confirm it's you (`DELETE /v1/sessions/{sessionId}/resources/{resourceId}`) |
-| `nouter-platform sessions threads list <session-id>` | List the threads of a multiagent session, primary first then children in spawn order, with `PARENT` and `ARCHIVED` columns, auto-paginated (`GET /v1/sessions/{sessionId}/threads`, `sessions:read`) |
-| `nouter-platform sessions threads get <session-id> <thread-id>` | Show one thread as detail lines: status, agent, parent, stats and cost (`GET /v1/sessions/{sessionId}/threads/{threadId}`, `sessions:read`) |
+| `nouter-platform sessions threads list <session-id>` | List the threads of a multiagent session, primary first then children in spawn order, with `PARENT`, `CONTEXT` (from `context_size`) and `ARCHIVED` columns, auto-paginated (`GET /v1/sessions/{sessionId}/threads`, `sessions:read`) |
+| `nouter-platform sessions threads get <session-id> <thread-id>` | Show one thread as detail lines: status, agent, parent, stats, `Context` (from `context_size`) and cost (`GET /v1/sessions/{sessionId}/threads/{threadId}`, `sessions:read`) |
 | `nouter-platform sessions threads archive <session-id> <thread-id> --yes` | Archive one thread; it can't be undone, it frees its place under the 25-child limit, and the thread stays `terminated` (`POST /v1/sessions/{sessionId}/threads/{threadId}/archive`, `sessions:write`) |
 | `nouter-platform sessions threads events <session-id> <thread-id>` | List the events of one thread, one row per event, with no type or date filter (`GET /v1/sessions/{sessionId}/threads/{threadId}/events`, `sessions:read`) |
 | `nouter-platform sessions threads stream <session-id> <thread-id>` | Follow one thread until idle or terminated, one line per event, NDJSON with `--json`; a thread's stream doesn't replay earlier events (`GET /v1/sessions/{sessionId}/threads/{threadId}/stream`, `sessions:read`) |
-| `nouter-platform sessions update <session-id> --title <title>` | Update the title, a metadata patch, the budget or the vault ids of a session, with only the fields you pass, and print the session detail or the raw response with `--json` (`POST /v1/sessions/{sessionId}`, `sessions:write`) |
+| `nouter-platform sessions update <session-id> --title <title>` | Update the title, a metadata patch, the budget, the vault ids or `--agent` (a JSON object with `tools`/`mcp_servers`, the only fields updatable mid-session, replacing the whole value while the session is not running) of a session, with only the fields you pass, and print the session detail or the raw response with `--json` (`POST /v1/sessions/{sessionId}`, `sessions:write`) |
 | `nouter-platform deployments list --agent <agent-id> --status active` | List the deployments, filtered by agent, status, dates and archived (`GET /v1/deployments`) |
-| `nouter-platform deployments get <deployment-id>` | Show one deployment with its state, schedule and next runs (`GET /v1/deployments/{deploymentId}`) |
+| `nouter-platform deployments get <deployment-id>` | Show one deployment with its state, schedule, last run and next runs (`GET /v1/deployments/{deploymentId}`) |
 | `nouter-platform deployments create -f deployment.yaml` | Create one from a YAML or JSON document; a `${VAR}` token comes from the environment (`POST /v1/deployments`) |
 | `nouter-platform deployments update <deployment-id> -f patch.yaml` | Update it with a partial document (`POST /v1/deployments/{deploymentId}`) |
 | `nouter-platform deployments pause <deployment-id>` | Pause it; a paused deployment does not run (`POST /v1/deployments/{deploymentId}/pause`) |
@@ -459,17 +461,23 @@ pending or running dream and does not retry. Archiving or canceling a dream that
 
 ## Common pitfalls
 
+- The server validates resource limits; the CLI only checks the shape. `--metadata` holds at most 16 pairs, keys of
+  1 to 64 characters and values up to 512 characters (the 16-pair cap is the server refinement of the contract);
+  `--title` takes up to 500 characters on `sessions create` and 1 to 500 on `sessions update`; environment `--name`
+  takes 1 to 256; the `--name` of memory stores and user profiles and the `--display-name` of vaults and credentials
+  take 1 to 255.
 - The key never goes in the agent file, in `argv` or in a resource file. `login --api-key` reads it from stdin.
-  For one run without saving it, pipe it to `--api-key-stdin` (or a bearer token to `--auth-token-stdin`): it wins
-  over every other credential, and the command can no longer read its own input from stdin (`--body -` exits 64).
+  For one run without saving it, pipe it to `--api-key-stdin` (or a bearer token to `--auth-token-stdin`; a CLI
+  session `nps_` or `npo_` goes as a bearer token from either flag): it wins over every other credential, and the
+  command can no longer read its own input from stdin (`--body -` exits 64).
 - A session stream does not end by itself, and the first resumable event is never the answer.
 - `cost_micros` is a string and it can be `null`; do not compare it as a number.
 - A `POST` through `client.platform` is not retried. Decisions are not idempotent; run them again only on purpose.
 - A `429` carries `Retry-After`; wait that long instead of retrying in a loop.
 - To read one field, use `--transform <path> -r` (`agents list --transform id -r`) instead of piping `--json`
-  through another tool; `--format jsonl` prints one line per item. On a single resource a path without a match exits
-  1. In a list, an item without a match prints `null`, and a non-empty list where no item matches exits 1 with nothing
-  on stdout. `--transform` only works on commands with `--json`. `profile list`, `organization users list`,
+  through another tool; `--format jsonl` prints one line per item. An item of a list or an event of a stream without a
+  match prints in full, like `ant`, and the command exits 0. A single resource whose path matches nothing exits 1 with
+  nothing on stdout. `--transform` only works on commands with `--json`. `profile list`, `organization users list`,
   `organization invites list` and `feedback list` print an object, so there the path runs on the whole object
   (`--transform 'data.#.email'`), not per item.
 - Global flags work on every command: `--base-url <url>` picks the API host for the run, and `--workspace-id
@@ -477,9 +485,17 @@ pending or running dream and does not retry. Archiving or canceling a dream that
   (`--workspace-id` > `NOUTER_PLATFORM_WORKSPACE_ID` > the profile's `workspaceId`, which is not applied when
   `NOUTER_PLATFORM_API_KEY` wins; the variable also feeds the federation exchange). A command with its own
   `--workspace-id` keeps it; any other command with the global exits 64.
+- `--format-error auto|json|jsonl|yaml` and `--transform-error <path>` format the error envelope on stderr in any
+  command, with or without `--json`; `--format-error` wins over `--json` and `--format` for errors. `--transform-error`
+  runs on the envelope (`error.message`): a path without a match prints the whole envelope with the same exit code, an
+  invalid path exits 64, and `-r` prints a selected string without quotes, sanitized to one line. `pretty`, `raw`,
+  `explore` and unknown values exit 64.
+- `--color` and `--no-color` are accepted in any position and have no effect: the output has no color. The last one
+  wins, and `NO_COLOR` and `FORCE_COLOR` are not read.
 - `--debug` prints each HTTP request and response to stderr (`Request Content:` and `Response Content:`) without
   changing stdout or the exit code. Credentials, tokens and secrets in headers, query and bodies come out as
-  `<REDACTED>`, but message content does not: read the log before pasting it anywhere.
+  `<REDACTED>`, but message content does not: read the log before pasting it anywhere. Control bytes, bidi controls,
+  invisible characters, U+2028/U+2029, variation selectors and tags come out escaped as `\uXXXX`.
 - The `organization` commands take an organization credential: `login --admin` or an Admin API key. The four writes
   elevate and don't retry. `invites create` prints the link, which carries the token: treat it as a credential; the
   bare token only comes out with `--json`.
@@ -558,8 +574,13 @@ pending or running dream and does not retry. Archiving or canceling a dream that
   and the `backend` and `ci` presets do not include that scope. A workspace key uses its workspace; an organization
   inference key with `messages:write` picks it with `--workspace-id wrkspc_123` (`anthropic-workspace-id`), or with
   `NOUTER_PLATFORM_WORKSPACE_ID` / the profile's `workspaceId` (not applied when `NOUTER_PLATFORM_API_KEY` wins);
-  without a workspace the server answers 400. A `max_tokens` of 0 is rejected, unlike the Anthropic reference, whose
-  minimum is 0.
+  without a workspace the server answers 400. `--max-tokens 0` pre-warms the prompt cache without generating a
+  response: the answer has `content: []`, `stop_reason: "max_tokens"` and the `usage`; put `cache_control` on the
+  last block shared with the follow-up request (the `system` array or the tools, not the placeholder message) and
+  keep the same thinking and `output_config.effort` as the follow-up. A pre-warm bills the cache write when the
+  prefix is not cached, and the cache TTL keeps running. `stream: true`, extended thinking, structured outputs,
+  `tool_choice` `tool`/`any` and batches reject it with `invalid_request_error`; `count-tokens` has no
+  `--max-tokens`.
 - The two `messages` commands take the core flags plus `--body`: the fields without a flag (`tools`, `thinking`,
   `output_config`, `cache_control`, `metadata`, `inference_geo`) travel in the `--body` JSON, and `stream` is not part
   of this stage.

@@ -4,10 +4,11 @@ Every call to the platform carries one credential: an API key (`np_…`), a fede
 session. The key is minted once and lives in the environment, never in `argv` and never in a file in the repo. The
 console is used for the first key and to revoke; the rest is the CLI or the SDK.
 
-The SDK has no default host: `baseURL` > `NOUTER_PLATFORM_BASE_URL` (for example `https://platform.nouter.ai`) > the
-profile's `baseUrl`, and without any it throws. Its credential resolves as `apiKey`/`authToken` option > the `profile`
-option > `NOUTER_PLATFORM_API_KEY` > the active CLI profile; `new NouterPlatform()` takes the credential that
-`nouter-platform login` wrote.
+The SDK uses `https://platform.nouter.ai` when no URL is configured: `baseURL` > `NOUTER_PLATFORM_BASE_URL` > the
+profile's `baseUrl` > `DEFAULT_BASE_URL`, which is `https://platform.nouter.ai`. A stored credential without a recorded
+URL is never sent to the default. Its credential resolves as `apiKey`/`authToken` option > the `profile` option >
+`NOUTER_PLATFORM_API_KEY` > the active CLI profile; `new NouterPlatform()` takes the credential that `nouter-platform
+login` wrote.
 
 ## The first key
 
@@ -99,7 +100,8 @@ only on the messages family.
 
 `auth status` says which credential the CLI would use without printing it, names its kind from the prefix
 (`Credential: CLI session (organization)`, `admin key`, `API key` or `federation (rule …)`, and `(none)` without a
-credential), and checks it against the server with `GET /v1/oma/me`: it exits 0 when the credential works, 1 without
+credential), prints the effective `Base URL` and its `Base URL source` (`flag`, `environment`, `profile`, `credential`
+or `default`), and checks it against the server with `GET /v1/oma/me`: it exits 0 when the credential works, 1 without
 a credential, 77 when the server rejects it (or it belongs to another installation) and 2 when it could not check
 (network or 5xx), in text and with `--json`. A rejection prints `Validity error:` with the server's reason. Federation
 is not exchanged: `Valid: not checked`. With a CLI session it also shows `Expires at` and `Idle cutoff`. Checking
