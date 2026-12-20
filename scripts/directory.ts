@@ -8,6 +8,7 @@ import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { DirectoryCategory } from "./categories.ts";
+import { blueprintManifestErrors } from "./blueprint.ts";
 import { editorsErrors } from "./editors.ts";
 import { parseFrontmatter, taglineOf } from "./frontmatter.ts";
 import { isObj, licenseErrors, marketplaceErrors, metaErrors } from "./marketplace.ts";
@@ -40,6 +41,17 @@ async function readItems(root: string): Promise<unknown[] | string> {
   } catch { return ".nouter/directory.json: no existe o no es JSON"; }
 }
 
+// Al menos un archivo adentro de la carpeta (recursivo): un blueprint sin nada en `files/` no es un blueprint.
+async function hasAnyFile(dir: string): Promise<boolean> {
+  let entries;
+  try { entries = await readdir(dir, { withFileTypes: true }); } catch { return false; }
+  for (const e of entries) {
+    if (e.isFile()) return true;
+    if (e.isDirectory() && await hasAnyFile(join(dir, e.name))) return true;
+  }
+  return false;
+}
+
 // .nouter/directory.json: las skills y los blueprints sueltos, con las mismas reglas que un plugin.
 export async function directoryItemsErrors(root: string): Promise<string[]> {
   const items = await readItems(root);
@@ -69,6 +81,17 @@ export async function directoryItemsErrors(root: string): Promise<string[]> {
         const fm = parseFrontmatter(await readFile(join(dir, file), "utf8"));
         if (fm.name !== it.name) errors.push(`${at}.name: el frontmatter de su SKILL.md dice ${fm.name}`);
       } catch (e) { errors.push(`${at}: SKILL.md: ${(e as Error).message} (frontmatter)`); }
+    } else {
+      // Un blueprint suelto vive en `blueprints/<carpeta>`, con `blueprint.json` (las reglas del fork) y al menos un
+      // archivo en `files/`, que es lo que el formato empaqueta.
+      const folder = it.path.split("/").pop();
+      if (it.name !== folder) errors.push(`${at}.name: tiene que ser el nombre de su carpeta (${String(folder)})`);
+      if (it.path !== `blueprints/${String(it.name)}`) errors.push(`${at}.path: un blueprint suelto vive en blueprints/<carpeta> (${String(it.path)})`);
+      try {
+        const raw = JSON.parse(await readFile(join(dir, file), "utf8")) as unknown;
+        for (const e of blueprintManifestErrors(raw)) errors.push(`${at}: blueprint.json: ${e}`);
+      } catch (e) { errors.push(`${at}: blueprint.json: ${(e as Error).message}`); }
+      if (!(await hasAnyFile(join(dir, "files")))) errors.push(`${at}.path: ${it.path} no trae archivos en files/`);
     }
     errors.push(...metaErrors(at, { category: it.category, tags: it.tags ?? [], author: it.author, flag: it.flag, verified: it.verified, source: it.source, where: "item" }));
     // `licenses` se valida acá y no viaja al índice: el plano de control sigue con una licencia por entrada.

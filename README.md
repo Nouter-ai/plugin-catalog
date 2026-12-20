@@ -57,8 +57,16 @@ los repone después de copiar la skill. Una familia nueva sin texto la frena el 
   `category` (uno de los 18 temas de `schema/categories.json`), `tags` (hasta 2 temas más), `author.name`, `license`, y
   `x-nouter`: `{ verified, tagline?, flag?, source? }`. `flag` es el de nouter que esconde el item a quien no lo tiene
   (`schema/flags.json`, la foto de los nombres vigentes).
-- **Skills y blueprints sueltos:** `.nouter/directory.json`, `{ items: [{ type, name, path, description, category, tags,
-  author, license, verified, tagline?, flag?, source? }] }`. `path` es la carpeta con su `SKILL.md` o `blueprint.json`.
+- **Skills sueltas:** una carpeta en `skills/<carpeta>` con su `SKILL.md` (el `name` del frontmatter es el de la carpeta)
+  y su licencia, y su fila en `.nouter/directory.json`.
+- **Blueprints sueltos:** una carpeta en `blueprints/<carpeta>` con su `blueprint.json` en la raíz, una carpeta `files/`
+  con al menos un archivo y su licencia; y su fila en `.nouter/directory.json`. El `blueprint.json` es el manifiesto del
+  fork (`packages/bundled-blueprints`: `blueprintId`, `title`, `description`, `output`, `author`, `revision`, `created`,
+  `lastUpdated`, `version` entero y `bindings`, sin claves desconocidas); el CI lo valida con las mismas reglas y la
+  revisión de seguridad recibe `kind: "blueprint"`, con los archivos de `files/` y los bindings de su `blueprint.json`.
+- **Items sueltos en `.nouter/directory.json`:** `{ items: [{ type, name, path, description, category, tags, author,
+  license, verified, tagline?, flag?, source? }] }`. `type` es `skill` o `blueprint`; `name` es el slug de la carpeta y
+  `path` es `skills/<carpeta>` o `blueprints/<carpeta>`.
 - **Destacados:** `.nouter/featured.json`, `{ skills?: "skill:<name>", plugins?: "plugin:<name>" }`, el banner de cada pestaña.
 
 ### Editores
