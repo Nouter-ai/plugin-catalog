@@ -56,6 +56,9 @@ test("el armado: delivery-salesforce con sus categorías, su ruta, su added, sus
   assert.ok(p.tagline.length <= 100);
   const ids = new Set(idx.entries.map((e) => e.id));
   for (const id of Object.values(idx.banner!)) assert.ok(ids.has(id), id);
+  // La skill canvas-design trae fuentes OFL: su Apache-2.0 viaja con la licencia adicional en el índice.
+  const canvas = idx.entries.find((e) => e.id === "skill:canvas-design")!;
+  assert.deepEqual([canvas.license, canvas.licenses], ["Apache-2.0", ["OFL-1.1"]]);
 });
 
 test("un item suelto entra al índice como skill:<name>", async () => {
@@ -126,7 +129,7 @@ test("el tagline de un item es opcional y de hasta 100 caracteres; si falta sale
 
 const OFL = "Copyright 2025 The Alpha Project Authors\n\nThis Font Software is licensed under the SIL Open Font License, Version 1.1.\n";
 
-test("un item suelto declara licenses junto a su licencia, y el índice no lleva licenses", async () => {
+test("un item suelto declara licenses junto a su licencia y el índice lo copia; sin licenses la clave no aparece", async () => {
   const conFuentes = (r: string) => (async () => {
     await mkdir(join(r, "skills/skill-creator/canvas-fonts"), { recursive: true });
     await writeFile(join(r, "skills/skill-creator/canvas-fonts/Alpha-Regular.ttf"), "");
@@ -136,9 +139,29 @@ test("un item suelto declara licenses junto a su licencia, y el índice no lleva
   assert.deepEqual(await validateRepo(root), []);
   const idx = await buildDirectory(root, "v1", () => "x");
   const s = idx.entries.find((e) => e.id === "skill:skill-creator")!;
-  assert.ok(!("licenses" in s), "el índice lleva una sola licencia: las claves del plano de control no cambian");
+  assert.deepEqual(s.license, "Apache-2.0");
+  assert.deepEqual(s.licenses, ["OFL-1.1"]);
+  const sin = await buildDirectory(await conItems([item()]), "v1", () => "x");
+  assert.ok(!("licenses" in sin.entries.find((e) => e.id === "skill:skill-creator")!), "sin licencias adicionales la clave no viaja");
   // La regla de las fuentes también vale en un item: sin fuentes no hay OFL.
   await falla(await conItems([{ ...item(), licenses: ["OFL-1.1"] }]), /licenses|fuente/i);
+});
+
+test("un plugin declara licenses en x-nouter y el índice lo copia; sin licenses la clave no aparece", async () => {
+  const root = await baseRepo();
+  const mp = JSON.parse(await readFile(join(root, ".claude-plugin/marketplace.json"), "utf8"));
+  const p = mp.plugins.find((x: { name: string }) => x.name === "delivery-salesforce");
+  const antes = await buildDirectory(root, "v1", () => "x");
+  assert.ok(!("licenses" in antes.entries.find((e) => e.id === "plugin:delivery-salesforce")!));
+  p["x-nouter"].licenses = ["OFL-1.1"];
+  await writeFile(join(root, ".claude-plugin/marketplace.json"), JSON.stringify(mp, null, 2));
+  await falla(root, /licenses|fuente/i);
+  await mkdir(join(root, "plugins/delivery-salesforce/fonts"), { recursive: true });
+  await writeFile(join(root, "plugins/delivery-salesforce/fonts/Alpha-Regular.ttf"), "");
+  await writeFile(join(root, "plugins/delivery-salesforce/fonts/Alpha-OFL.txt"), OFL);
+  assert.deepEqual(await validateRepo(root), []);
+  const idx = await buildDirectory(root, "v1", () => "x");
+  assert.deepEqual(idx.entries.find((e) => e.id === "plugin:delivery-salesforce")!.licenses, ["OFL-1.1"]);
 });
 
 test("un SKILL.md idéntico en dos plugins (o en un plugin y una skill suelta) falla: el OS guarda una sola copia y un plugin llegaría sin esa skill", async () => {

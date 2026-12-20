@@ -25,8 +25,9 @@ Solo con licencia libre (`Apache-2.0`, `MIT`, `BSD-2-Clause`, `BSD-3-Clause` o `
 carpeta del item (`LICENSE*` o `LICENSES/`) y, si se copió de otro repo, su origen (`x-nouter.source`: repo y commit).
 Además, `licenses` suma una licencia de la lista cerrada (hoy solo `OFL-1.1`) cuando el item trae archivos de fuente: va en
 `x-nouter.licenses` de un plugin y en la raíz de un item suelto, y exige al menos una fuente y el texto de la SIL OFL 1.1
-de cada familia (`<Familia>-OFL.txt`). Es la de las 29 familias de `canvas-design`, junto a su Apache-2.0; el índice del
-Directory sigue llevando una sola licencia.
+de cada familia (`<Familia>-OFL.txt`). Es la de las 29 familias de `canvas-design`, junto a su Apache-2.0. El índice del
+Directory copia `licenses` en la entrada (`directory.json`) cuando el item las declara; `license` sigue siendo su licencia
+principal.
 
 ## La siembra de lo libre de Anthropic
 

@@ -17,7 +17,7 @@ export interface DirectoryReleaseEntry {
   id: string; type: DirectoryEntryType; name: string; tagline: string; description: string; publisher: string; verified: boolean;
   categories: DirectoryCategory[]; added: string; logo?: string; flag?: string; offered?: boolean;
   connector?: { kind: "native" | "mcp"; signIn: "account" | "company" | "none" };
-  path?: string; plugin?: string; skills?: string[]; license?: string; source?: { repo: string; commit: string };
+  path?: string; plugin?: string; skills?: string[]; license?: string; licenses?: string[]; source?: { repo: string; commit: string };
 }
 export interface FeaturedCollection { id: string; title: string; subtitle: string; items: string[] }
 export interface DirectoryReleaseIndex {
@@ -71,7 +71,7 @@ export async function directoryItemsErrors(root: string): Promise<string[]> {
       } catch (e) { errors.push(`${at}: SKILL.md: ${(e as Error).message} (frontmatter)`); }
     }
     errors.push(...metaErrors(at, { category: it.category, tags: it.tags ?? [], author: it.author, flag: it.flag, verified: it.verified, source: it.source, where: "item" }));
-    // `licenses` se valida acá y no viaja al índice: el plano de control sigue con una licencia por entrada.
+    // `licenses` se valida acá y viaja al índice (solo si viene con valores): el plano de control lo valida cerrado.
     errors.push(...await licenseErrors(at, it.license, it.licenses, dir));
   }
   return errors;
@@ -171,19 +171,19 @@ export async function buildDirectory(root: string, version: string, addedOf: (pa
   const { plugins, items } = await sources(root);
   const entries: DirectoryReleaseEntry[] = [];
   for (const p of plugins) {
-    const name = p.name as string, x = p["x-nouter"] as { verified: boolean; tagline?: string; flag?: string; source?: { repo: string; commit: string } };
+    const name = p.name as string, x = p["x-nouter"] as { verified: boolean; tagline?: string; flag?: string; licenses?: string[]; source?: { repo: string; commit: string } };
     const skillsDir = join(root, "plugins", name, "skills");
     const skills = existsSync(skillsDir) ? (await readdir(skillsDir)).filter((s) => existsSync(join(skillsDir, s, "SKILL.md"))).toSorted() : [];
     entries.push({ id: `plugin:${name}`, type: "plugin", name: typeof p.displayName === "string" ? p.displayName : name,
       tagline: x.tagline ?? taglineOf(p.description as string), description: p.description as string, publisher: (p.author as { name: string }).name,
       verified: x.verified, categories: [p.category as DirectoryCategory, ...(p.tags as DirectoryCategory[] ?? [])],
       added: addedOf(`plugins/${name}`), ...(x.flag ? { flag: x.flag } : {}), path: `plugins/${name}`, skills, license: p.license as string,
-      ...(x.source ? { source: x.source } : {}) });
+      ...(x.licenses?.length ? { licenses: x.licenses } : {}), ...(x.source ? { source: x.source } : {}) });
   }
   for (const it of items) {
     entries.push({ id: `${it.type}:${it.name}`, type: it.type, name: it.name, tagline: it.tagline ?? taglineOf(it.description), description: it.description,
       publisher: it.author, verified: it.verified, categories: [it.category, ...it.tags], added: addedOf(it.path), ...(it.flag ? { flag: it.flag } : {}),
-      path: it.path, license: it.license, ...(it.source ? { source: it.source } : {}) });
+      path: it.path, license: it.license, ...(it.licenses?.length ? { licenses: it.licenses } : {}), ...(it.source ? { source: it.source } : {}) });
   }
   const featured = await json(join(root, ".nouter/featured.json")) as { skills?: string; plugins?: string };
   return { repo: "plugin-catalog", version, entries, featured: [], banner: { ...(featured.skills ? { skills: featured.skills } : {}), ...(featured.plugins ? { plugins: featured.plugins } : {}) } };
