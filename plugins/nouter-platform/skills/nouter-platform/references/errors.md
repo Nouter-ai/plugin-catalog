@@ -82,6 +82,20 @@ try {
 }
 ```
 
+## Minimum client version
+
+The `v1` and `text` families of `/v1/oma` answer with `Nouter-Platform-Min-Client: <version>`, the minimum version of
+the Nouter client packages the server announces, and with `Vary: User-Agent`. When the operator set a date and the
+caller is one of our clients below that minimum, the response adds `Nouter-Platform-Min-Client-Sunset: <HTTP-date>`.
+The header is informative: it changes neither the status nor the body. The CLI warns once per process on `stderr`
+when its version is below the minimum, and the SDK calls `onClientVersionAdvisory` once per instance (with
+`clientVersion` defaulting to `PLATFORM_SDK_VERSION`); without a callback the SDK prints nothing. With enforcement
+on, a request from a Nouter client below the minimum —`OPTIONS` aside— gets `400 invalid_request_error` with
+`error.details.error_code: "client_outdated"` and the fields `component` (`cli` or `sdk`), `current_version`,
+`min_version` and `update_command`; in the SDK it is a `PlatformApiError` with `errorCode === "client_outdated"` and
+those fields in `details`. Update with `npm install -g @nouter/platform-cli@latest` for the CLI or
+`npm install @nouter/platform@latest` for the SDK.
+
 ## The official `APIError`
 
 The official surfaces —`client.anthropic`, `client.beta` and the raw `client.platform.request`— throw the

@@ -1,7 +1,8 @@
 # Models, usage and cost
 
 The models an organization can call are its **Model Cards**, one per model, plus the built-in models. An agent points
-at a card with `agent.model = card.model_id`. The usage is the ledger of every model request, grouped by day, model,
+at a card with `agent.model = card.model_id`; a model alias from the catalogue is accepted and stored as its canonical
+`model_id`. The usage is the ledger of every model request, grouped by day, model,
 agent, its version, person, session or API key; the cost is a string in micro-USD.
 
 ## The cards and `/v1/models`
@@ -11,6 +12,9 @@ agent, its version, person, session or API key; the cost is a string in micro-US
 card's `data_policy`, `external_eligible`, `is_default`, `labels`, `serves_messages`, `speeds` and `catalogue`. Built-in
 models do not carry `_oma`. The official `ModelInfo` type does not declare `_oma`, so read it from the raw response, or
 use `client.platform.modelCards`.
+
+`GET /v1/models/{modelId}` takes the canonical model id or an alias from the catalogue and always returns the
+canonical id as `id`; an unknown id or alias is 404. The list does not repeat aliases.
 
 The card's `data_policy` carries, besides `retention` and `dpa`, the provider's own terms for the data: `retention_days`
 and `training`, each with its source in `retention_source` and `training_source`. A documented value always comes with
@@ -94,7 +98,9 @@ for (const row of cost.data) {
 ```
 
 The SDK sends both range extremes and serializes the arrays as `group_by[]=model`; `next_page` is still yours to
-follow, because `limit` only sets the page size. Grouping or filtering by an actor needs `members:read` and answers
+follow, because `limit` only sets the page size. `context_windows: ["0-200k"]` filters by context tier (`0-200k` or
+`200k-1M`, with OR between values) and excludes runtime and search charges, which have no tier. Grouping or filtering
+by an actor needs `members:read` and answers
 `403 scope_insufficient` without it: use an organization session (`nouter-platform login --admin`) or an Admin API key
 with `members:read`, because a workspace CLI session does not have it. `api_key_id` is a filter, not a replacement for
 the actor: `--group-by api_key_id` never asks for that scope, but it does not tell you who made the request.
@@ -111,10 +117,17 @@ nouter-platform usage --days 30 --group-by agent,agent_version --user-profile <p
 
 `--days` takes `7`, `30` (the default) or `90`, and it does not combine with `--since`/`--until`; a date is
 `YYYY-MM-DD` or RFC 3339, inclusive. `--group-by` is repeated or comma-separated, up to five of `day` (the default),
-`model`, `agent`, `agent_version`, `user_profile` and `session`. `--limit` goes up to 10 000 rows (1 000 by default).
+`model`, `agent`, `agent_version`, `user_profile` and `session`. `--bucket` takes `1m`, `1h` or `1d`; `--order-by`
+takes `total_tokens`, `output_tokens`, `uncached_input_tokens`, `requests` or `time`, and `--order` takes `asc` or
+`desc`. The filters are the contract's: `--api-key-id` (an empty value asks for the rows without a key), `--model`,
+`--actor-id`, `--environment-id`, `--deployment-id` and `--agent-id` repeat or take a comma-separated list;
+`--actor-type`, `--inference-geo`, `--speed`, `--context-window` and `--service-tier` repeat with values of their enum;
+and `--user-profile` and `--workspace-id` take one value. An invalid enum value or an empty filter exits 64 before the
+request. `--limit` is the rows of that one page, from 1 to 10 000 (1 000 by default); it is not the result cap that
+the list commands accept.
 
 The command prints one page and does not follow `next_page` by itself: on stderr it writes the full command that
-repeats the page, with the flags that were used, and exits 0. The cursor alone is not enough, because it carries the
+repeats the page, with every flag that was used, and exits 0. The cursor alone is not enough, because it carries the
 grouping and not the range:
 
 ```sh
@@ -196,6 +209,20 @@ for (const entry of rateLimits.data) {
 }
 ```
 
+The organization's ceiling is `GET /v1/oma/rate_limits/organization`: the effective value per model and limiter and
+the deployment default it inherits (`source: "deployment"`), with the override a workspace sets in
+`GET /v1/oma/workspaces/{id}/rate_limits`. The organization's rate limit groups are
+`GET /v1/oma/rate_limits/organization/groups`: one entry per group (`type: "rate_limit"`, `group`, `models` with the
+visible model ids and aliases, `null` for `batch` and `web_search`, and `limits` with the active ceilings).
+`group_type` filters by group type, `model` returns the single entry that contains a model id or alias (404
+`model_not_found`), and `limit` (1 to 1000) and `page` page the list. Reading either needs `org_workspaces:read`;
+with a session cookie only an owner or an admin, and a workspace key gets 403 `organization_required`.
+
+```ts
+const groups = await client.platform.rateLimits.listOrganizationGroups({ group_type: "model_group" });
+for (const entry of groups.data) console.log(entry.group.id, entry.models, entry.limits);
+```
+
 The CLI reads the same response: `nouter-platform usage rate-limits` prints the organization's limits per minute and
 per day and one entry per API key, with the current count. The table has a `LIMITER` column between `TYPE` and `SCOPE`
 (only the workspace rows carry one, the rest show `-`) and prints `no limit` for a null `limit`; `--json` prints the
@@ -221,6 +248,8 @@ All of these are in `api/openapi.yaml`. Writing the limits needs `settings:admin
 | `GET` | `/v1/oma/usage_limits/consumption` | `usage:read` |
 | `GET` | `/v1/oma/usage_limits/notices` | `usage:read` |
 | `GET` | `/v1/oma/rate_limits` | `usage:read` |
+| `GET` | `/v1/oma/rate_limits/organization` | `org_workspaces:read` |
+| `GET` | `/v1/oma/rate_limits/organization/groups` | `org_workspaces:read` |
 
 ## Pitfalls
 

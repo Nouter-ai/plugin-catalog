@@ -139,7 +139,10 @@ nouter-platform sessions events <session-id> --type span.model_request_end
 
 `sessions list` filters by `--agent`, `--agent-version` (it needs `--agent`), `--user-profile`, `--status` (repeated
 or comma-separated), `--since`/`--until` (a date or RFC 3339) and `--order`, and `--include-archived` adds the archived
-ones. `get` prints the session with its stats, its tokens and its cost; `events` prints the trace, one line per event.
+ones; each row carries `MODEL` between `AGENT` and `USER` (the session's `agent.model.id`, `-` when absent). `get`
+prints the session with its stats, its tokens and its cost, and in text prints `Model:` after `Agent:` with the
+resolved model the session runs with (overrides applied, `-` when absent); `--json` and `sessions update` do not
+change. `events` prints the trace, one line per event.
 Every session carries its cost in `usage.list_cost` (whole cents, rounded to the nearest cent), with or without a
 budget: without one it is the sum of its model requests in the usage ledger. The detail also brings
 `_oma.effective_budget`: the spend cap enforced now and where it comes from (`session`, `agent`, `organization` or
@@ -194,8 +197,24 @@ gets a 403 `workspace_required`. `--environment` is required at create, and ther
 values up to 512 characters (server-validated). `--agent` also takes a JSON object (`type` `agent_with_overrides`
 with `id`
 and optional `model`, `tools`, `mcp_servers`, `skills` and `system`): each field replaces the agent's value for
-the session and is not merged; `--agent-version` can't be used with the object. A 4xx from the create proves the
-session was not created, so the "run `sessions list`" warning only appears when there was no response or a 5xx.
+the session and is not merged; `--agent-version` can't be used with the object. `--async-tools enabled|disabled`
+turns on work while tool calls run (disabled by default; `enabled` fails on models that do not support it);
+`--initial-event '<json>'` and `--resource '<json>'` are repeatable JSON objects for `initial_events` (up to 50,
+`user.message` or `user.define_outcome`, at most one outcome and 100 file-sourced document blocks) and `resources`
+(up to 500 `file` and 8 `memory_store`); `--vault-id <id>` is repeatable for `vault_ids`; `--conversation-key <key>`
+sets `conversation_key`. The CLI rejects an unknown enum value, a non-object JSON or an empty value before the
+request; the server validates the limits. A 4xx from the create proves the session was not created, so the "run
+`sessions list`" warning only appears when there was no response or a 5xx.
+
+`sessions send` sends a `user.message` from the positional, `-f <path>` or stdin (one place at a time), or any of
+the seven contract events with `--event '<json>'` (repeatable) or `--events-file <path>` (a JSON array or an object
+with `events`): `user.message`, `user.interrupt` (optionally with `session_thread_id`), `user.tool_confirmation`
+(`result` `allow` or `deny`, `tool_use_id`, and `deny_message` only with `deny`), `user.custom_tool_result`,
+`user.define_outcome`, `user.tool_result` and `system.message`. Because it can approve or deny a tool call, it is the
+scriptable path for a session waiting on confirmation. Unknown event types, invalid JSON, non-objects and empty
+values exit 64 before the request; events can't be mixed with a positional or `-f` message and don't read stdin (so
+`--api-key-stdin` works with them), and the server validates the shape and rules of each event. `-f <path|->` is
+always the message (`-` reads it from stdin), even when its text is JSON; `--events-file` is the events document.
 
 ```sh
 nouter-platform sessions create --agent <agent-id> --environment <environment-id> --title "Order 1234"
@@ -203,8 +222,13 @@ nouter-platform sessions create --agent <agent-id> --environment <environment-id
   --metadata team=api --metadata env=dev
 nouter-platform sessions create --agent '{"type":"agent_with_overrides","id":"<agent-id>","model":"<model-id>"}' \
   --environment <environment-id>
+nouter-platform sessions create --agent <agent-id> --environment <environment-id> --async-tools enabled \
+  --initial-event '{"type":"user.message","content":[{"type":"text","text":"Hola"}]}' \
+  --resource '{"type":"file","file_id":"<file-id>"}' --vault-id <vault-id> --conversation-key support-1234
 nouter-platform sessions stream <session-id>       # in another terminal, before sending
 nouter-platform sessions send <session-id> "Where is order 1234?"
+nouter-platform sessions send <session-id> --event '{"type":"user.tool_confirmation","result":"deny","tool_use_id":"<tool-use-id>","deny_message":"not now"}'
+nouter-platform sessions send <session-id> --events-file events.json
 nouter-platform sessions archive <session-id> --yes
 ```
 
