@@ -41,7 +41,8 @@ ask for it. Two rules matter when a backend mints keys:
 ## Install the CLI and log in
 
 The CLI reads `NOUTER_PLATFORM_API_KEY` when it is in the process; otherwise it uses the key stored by `login` for the
-profile in effect. `NOUTER_PLATFORM_BASE_URL` sets the API host for both.
+profile in effect. The variable may hold an API key or a CLI session; a session travels as `Authorization: Bearer`,
+like the stored one. `NOUTER_PLATFORM_BASE_URL` sets the API host for both.
 
 A profile has two files and one marker, like `ant`: `configs/<profile>.json` holds what is not secret (`baseUrl`,
 `workspaceId`, `organizationId`, `credentialKind`), `credentials/<profile>.json` holds the credential in 0600 under a
@@ -162,6 +163,17 @@ resource of the console.
 it fails with exit 75 and `LOGIN_START_FAILED` and says to run `login --paste`. Not every installation offers the
 device flow: platform.nouter.ai answers 401 today, and `login --paste` is the fallback.
 
+Login errors in `--json` carry `code`: the server's code, `LOGIN_FAILED` when it sends none, or `NOT_THE_API` for a
+3xx or a non-API answer in the code flow and `--api-key`. The login error text does not add the URL, like `ant`; the
+host is in `--debug`.
+
+`doctor` treats an answer as the API's only when it is not a 3xx or HTML and carries a server mark
+(`nouter-api-version`, `request-id`/`x-request-id`, or `request_id` in the JSON body). It prints `<url> (from
+<source>)` on its `server` line, also for `unreachable` and `version not reported`, and reports a non-API answer,
+including a 3xx or a 5xx without marks, as `answered <status> (<media>, not the API)` with
+`skew    unknown: the host did not answer as the API`; `--json` adds `not_the_api: true` with `reachable: false`.
+Boolean flags accept `=true` and `=false` (the last one wins; any other value exits 64 naming the flag).
+
 An agent must not run `login --paste` or ask the user to paste the code in the chat; tell the user to run
 `nouter-platform login` in their own terminal. The same applies to `elevate`: the person approves it in their own
 terminal, and the agent never asks for the code. The `code#state` is a credential: never ask for it, echo it or
@@ -196,7 +208,9 @@ nouter-platform keys revoke ak_… --yes
 `keys list` reads `GET /v1/oma/api_keys` and shows `id`, `name`, `prefix`, the credential `TYPE` (`workspace` or
 `environment`), the `PRINCIPAL` (a user or a service account), `status`, `scopes`, `expires_at` and `last_used_at`; the
 key value never comes back, only the `prefix`. `last_used_at` is updated at most every 5 minutes, not on every request,
-and both the table and `--json` print it as RFC 3339 UTC.
+and both the table and `--json` print it as RFC 3339 UTC. `--status` (`active`, `archived`, `disabled` or `expired`),
+`--workspace-id`, `--service-account-id` and `--scope` (`workspace` or `organization`) filter in the API query; an
+invalid value exits 64 before the request. `--limit` caps the rows locally (default 30; `--limit 0` prints all).
 
 `keys create` posts to `POST /v1/oma/api_keys`. `--preset backend|ci` expands `KEY_PRESETS` and cannot be combined with
 `--scopes`; `--expires-at` takes an ISO 8601 instant and `--agent-id` binds the key to one agent.
@@ -268,8 +282,9 @@ nouter-platform service-accounts archive <service-account-id>
 ```
 
 `update` changes the name, the organization role or both, and `workspaces list|add|remove` manage the membership with
-its three routes (see [resources](resources.md#service-accounts-and-their-workspaces)). The writes need a person's
-credential with `service_accounts:admin`.
+its three routes (see [resources](resources.md#service-accounts-and-their-workspaces)). `service-accounts list`,
+`federation issuers list` and `federation rules list` follow `next_page` up to `--limit` results (default 30;
+`--limit 0` reads every page). The writes need a person's credential with `service_accounts:admin`.
 
 `name` matches `^[a-z0-9-]+$` and is unique in the organization; `organization_role` is `developer` or `admin`.
 Archiving is an idempotent soft delete that revokes the keys and federated tokens of the account in the same

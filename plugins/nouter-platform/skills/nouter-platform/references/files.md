@@ -12,7 +12,7 @@ already marks deprecated.
 
 | Command | What it does |
 | --- | --- |
-| `nouter-platform files list [--scope-id <session-id>]` | List the workspace, every page (`GET /v1/files`) |
+| `nouter-platform files list [--scope-id <session-id>]` | List the workspace up to `--limit` results (default 30; `--limit 0` reads every page) (`GET /v1/files`) |
 | `nouter-platform files get <file-id>` | The metadata and `downloadable` (`GET /v1/files/{fileId}`) |
 | `nouter-platform files upload <path> [--mime-type <type>]` | Upload one file of less than 25 MiB (26,214,400 bytes) (`POST /v1/files`) |
 | `nouter-platform files download <file-id> [-o <path>] [--stdout] [--force]` | Write one file, in 0600 (`GET /v1/files/{fileId}/content`) |
@@ -23,10 +23,11 @@ bytes.
 
 ## Pagination and the scope
 
-`files list` follows `next_page` until the last page, with `limit=100` (the cap of the application); there is no
-`--limit`, `--before-id` or `--after-id`. Without `--scope-id` it lists the whole workspace, including the rows that
-have a session scope. With `--scope-id <session-id>` it lists only the files of that scope. Every text of the table
-is sanitized, and the columns are `ID`, `FILENAME`, `SIZE`, `MIME TYPE`, `CREATED`, `SCOPE` and `DOWNLOADABLE`.
+`files list` follows `next_page` with `limit=100` (the cap of the application) up to `--limit` results
+(default 30; `--limit 0` reads every page); there is no `--before-id` or `--after-id`. Without
+`--scope-id` it lists the whole workspace, including the rows that have a session scope. With
+`--scope-id <session-id>` it lists only the files of that scope. Every text of the table is sanitized, and
+the columns are `ID`, `FILENAME`, `SIZE`, `MIME TYPE`, `CREATED`, `SCOPE` and `DOWNLOADABLE`.
 
 ## Upload, download and delete
 

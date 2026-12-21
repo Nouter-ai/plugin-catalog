@@ -44,8 +44,11 @@ nouter-platform deployments list
 
 ## The document
 
-`create` and `update` read one YAML or JSON file with `-f`, and the file **is** the request body: no `kind`, no
-`spec`, no wrapper. Copy the body from the API reference and keep it in the repository.
+`create`, `update` and `run` read one YAML or JSON document with `-f <path|->`: `-` reads it from stdin as YAML,
+which accepts JSON, and the document **is** the request body, with no `kind`, no `spec`, no wrapper. `run`'s document
+is optional (`initial_events` — a `user.message` or `user.define_outcome` —, `metadata` and `user_profile_id`); without
+it the run uses the deployment's own values. The server validates the body. Copy the body from the API reference and
+keep it in the repository.
 
 ```yaml
 agent: { type: agent, id: agent_01J9F3K2M8, version: 3 }
@@ -97,7 +100,7 @@ GITHUB_TOKEN=... nouter-platform deployments create -f deployment.yaml
 
 `pause` and `unpause` are reversible and ask no confirmation; a paused deployment does not fire. `archive` asks
 `--yes`, cannot be undone, and leaves the deployment paused for good. `run` fires it now and returns the run it
-created.
+created; `-f` overrides the run with the document's `initial_events`, `metadata` and `user_profile_id`.
 
 The CLI prints the state the console shows, not the raw `status` (which is only `active` or `paused`): `archived` when
 `archived_at` is set, `error` when `paused_reason.type` is `error`, and `paused` or `active` otherwise.
@@ -105,7 +108,7 @@ The CLI prints the state the console shows, not the raw `status` (which is only 
 ```sh
 nouter-platform deployments pause <deployment-id>
 nouter-platform deployments unpause <deployment-id>
-nouter-platform deployments run <deployment-id>
+nouter-platform deployments run <deployment-id> -f run.yaml
 nouter-platform deployments archive <deployment-id> --yes
 ```
 
@@ -145,5 +148,5 @@ nouter-platform deployment-runs list --trigger event --since 2026-11-01
 nouter-platform deployment-runs get <run-id>
 ```
 
-Both lists read every page with `next_page`; the CLI does not expose `--limit` or `--page`. `--json` prints the raw
-response of one run, or the array of all runs of the list.
+Both lists follow `next_page` up to `--limit` results (default 30; `--limit 0` reads every page); the CLI does not
+expose `--page`. `--json` prints the raw response of one run, or the array of all runs of the list.

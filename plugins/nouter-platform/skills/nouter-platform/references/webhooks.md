@@ -35,10 +35,12 @@ The CLI reaches them through `client.platform.request`: the SDK has no typed res
 
 `--url` is the destination: `https:` on port 443, without credentials, and a host that resolves only to public
 addresses. `--event` names at least one event type; it may be repeated or take commas. The CLI joins and deduplicates
-the list and sends it as `event_types`.
+the list and sends it as `event_types`. `--name` and `--description` are optional labels for your own use; the CLI
+sends them as written (empty string included) and omits the key when the flag is absent, leaving the field `null`.
 
 ```sh
 nouter-platform webhooks create --url <https-url> --event session.status_idled --event session.updated
+nouter-platform webhooks create --url <https-url> --event session.status_idled --name Deploy --description "Deploy hooks"
 nouter-platform webhooks create --url <https-url> --event session.status_idled,session.updated --json
 ```
 
@@ -50,20 +52,26 @@ nouter-platform webhooks create --url <https-url> --event session.status_idled >
 ```
 
 With `--json`, stdout is the endpoint with its `secret`. No read returns the secret again: `list` and `get` only show
-`secret_last4`.
+`secret_last4`. `list` reads one response and `--limit` caps its rows locally (default 30; `--limit 0` prints all).
 
 ## Update
 
 `update` sends only the fields given. `--event` replaces the whole set; `--status` takes `active` or `disabled`.
-Disabling stops the deliveries and the events that happen meanwhile are never delivered. Reactivating a disabled
-endpoint revalidates the stored URL on the server: if it stopped resolving to a public address, the request fails with
-`400 webhook_url_invalid`.
+`--name` and `--description` set the labels as written; `--clear-name` and `--clear-description` send `null`, and each
+one can't be used together with its value flag. Disabling stops the deliveries and the events that happen meanwhile
+are never delivered. Reactivating a disabled endpoint revalidates the stored URL on the server: if it stopped
+resolving to a public address, the request fails with `400 webhook_url_invalid`.
 
 ```sh
 nouter-platform webhooks update <webhook-id> --status disabled
 nouter-platform webhooks update <webhook-id> --url <https-url> --event session.deleted
+nouter-platform webhooks update <webhook-id> --name Deploy --description "Deploy hooks"
+nouter-platform webhooks update <webhook-id> --clear-description
 nouter-platform webhooks update <webhook-id> --status active
 ```
+
+`list` prints a `NAME` column and `get` prints `NAME` and `DESCRIPTION` after `ID`; both show `-` when the field is
+`null` or absent, and fold a value onto one line.
 
 ## Delete
 

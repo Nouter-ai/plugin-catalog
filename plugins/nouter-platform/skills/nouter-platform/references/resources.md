@@ -1,14 +1,16 @@
-# Agents and environments as files
+# Resources as files
 
-An agent and an environment are YAML or JSON documents with `kind: agent` or `kind: environment`. The CLI reconciles
-them with `apply`, which matches by `name` inside the organization of the key and never deletes a resource the file does
-not name. Start with `--dry-run`, read the plan and then apply.
+`apply` takes five kinds: `agent`, `environment`, `vault` and `memory_store` as YAML or JSON documents, and `skill` as
+a directory with `SKILL.md`. It matches the documents by `name` inside the organization of the key and never deletes a
+resource the file does not name. Start with `--dry-run`, read the plan and then apply. Vault credentials are not
+declared in a document: create them with `vaults credentials create`.
 
-## The two files
+## Agent and environment documents
 
 An environment is the sandbox the agent runs in. This one is a cloud sandbox with limited networking:
 
 ```yaml
+apiVersion: platform.nouter.ai/v1
 kind: environment
 name: acme-support
 config:
@@ -22,6 +24,7 @@ An agent names the environment implicitly through the session; here it brings a 
 server whose token comes from the process:
 
 ```yaml
+apiVersion: platform.nouter.ai/v1
 kind: agent
 name: acme-support
 model:
@@ -42,8 +45,13 @@ tools:
     mcp_server_name: orders
 ```
 
+All four resource documents (`environment`, `agent`, `vault` and `memory_store`) accept
+`apiVersion: platform.nouter.ai/v1`; without it a document is read as `v1`, and another version fails before any
+write. A `skill` directory does not carry `apiVersion`.
+
 `model.effort.type` is one of `low`, `medium`, `high`, `xhigh` or `max`; `model.speed` is `standard` or `fast`. The
-model id must be one a Model Card of the organization serves: there is no fixed list.
+model id must be one a Model Card of the organization serves, or a model alias from the catalogue; there is no fixed
+list, and an alias is saved as its canonical `model_id`.
 
 ## Apply, plan and rotate
 
@@ -61,10 +69,11 @@ nouter-platform environments get <environment-id>
 `agents get` prints `Archived:` with the archive date, or `-` while the agent is active.
 
 `--dry-run` shows what would change, including the servers the file removes. A directory applies every `.yaml`, `.yml`
-and `.json` in name order; repeating `-f` applies each path in the order given, and a directory with none of those
-extensions is an error. Environments are applied before agents. Every document and variable is validated before the
-first write; if a server fails, the resources already applied keep their status, the rest are reported as `not applied`
-and the command exits 1. Run it again to finish: it is idempotent by name.
+and `.json` in name order; repeating `-f` applies each path in the order given, `-f -` reads YAML documents from stdin
+(once, also combined with paths), and a directory with none of those extensions is an error. Environments are applied
+before agents. Every document and variable is validated before the first write; if a server fails, the resources
+already applied keep their status, the rest are reported as `not applied` and the command exits 1. Run it again to
+finish: it is idempotent by name.
 
 ## What the file replaces and what it merges
 
@@ -79,6 +88,46 @@ and the command exits 1. Run it again to finish: it is idempotent by name.
 An environment `config` that omits `networking` (or `packages`) keeps the stored one, and so does `config: null`. To go
 back to a default, write the default itself, for example `networking: { type: unrestricted }`; omitting it changes
 nothing.
+
+## File references
+
+In the text values of the four resource documents (`agent`, `environment`, `vault` and `memory_store`), after
+parsing, a string that starts with `@` is replaced by the content of a local file. Maps and arrays are walked, keys
+are not expanded, an `@` in the middle of the text is not a reference, and the content read is data: it is not parsed
+again and nested references are not expanded. Skill directories (`SKILL.md`) are not documents and are not expanded,
+nor are the documents of `deployments`, `trigger-events` and `sessions`, or any flag.
+
+```yaml
+system: "@./prompts/researcher.txt"     # text, or base64 if the file is binary
+metadata:
+  logo: "@data://./logo.png"            # base64 even when the file is text
+  bio: "@file://./bio.txt"              # text; a binary or invalid UTF-8 is an error
+```
+
+`@<path>` sends the text when the bytes are valid UTF-8 without NUL and base64 otherwise; `@file://<path>` forces
+text and `@data://<path>` forces base64. Text is sent as is, without trimming or normalizing line endings. The rest
+after the prefix is the path: a scheme such as `https:` or `http:` after `@` is not a URL, it is a local path that
+fails if the file does not exist, and no scheme makes a request. A string that starts with `\@` keeps a literal `@`
+(`"\\@user"` in double-quoted YAML or JSON, `\@user` in single quotes or plain YAML); `@`, `@file://` and `@data://`
+alone are validation errors.
+
+Relative paths resolve from the real directory of the document, or from the current directory for `-f -`. The
+project tree is the root of the worktree that holds the document (the first ancestor with `.git`, file or directory),
+or the document's directory outside a repo; for `-f -` it is the worktree of the current directory or the current
+directory itself. The real path of the target must be inside the real path of that root: `..` out of the tree, an
+absolute path outside and a symlink that points outside are rejected before reading; a symlink inside is followed.
+Only regular files are read (a directory, a FIFO, a device, a broken symlink or a cycle is an error); `~` and
+environment variables are not expanded.
+
+Each file can be up to 1 MiB (1,048,576 bytes) and the references of one `apply` run up to 4 MiB in total, counted on
+the file bytes before base64; more is a validation error with exit 1 before any request. The expansion runs before the
+validations and the plan, so `--dry-run` and errors see the expanded content; an error names the document and the
+field, never the content or the expanded value; warnings and plan details redact the expanded values they show
+(values shorter than 4 characters are not matched by value), and `--dry-run` prints no content values (a resource
+`name` is its identity and is shown as usual). An agent `env` still requires `${VAR}` or `"***"` (an expanded literal
+is rejected without printing it).
+
+A document from stdin can name any file inside its project tree: run `apply -f -` only with documents you trust.
 
 ## From the CLI
 
@@ -157,18 +206,25 @@ const environment = await client.beta.environments.retrieve(environmentId, {}, b
 ## Vaults and credentials
 
 A vault holds the credentials that a session or an integration uses; a vault can be ephemeral, and an ephemeral one
-belongs to a session. The responses never return the secret, only the type and the fields that describe it. These
+belongs to a session. The responses never return the secret, only the type and the fields that describe it. A vault can
+also be declared in an `apply` document with `kind: vault`, `name` and optional `metadata`: `name` matches and is sent
+as `display_name`; a `display_name` field in the document is ignored and `apply` warns about it on stderr. Only `kind`,
+`name`, `display_name`, `metadata` and `_oma` are allowed; any other field is rejected before any request, and the error
+names the fields, not their values. `_oma` only takes `ephemeral`, a boolean (`false` removes the mark; write
+`_oma: { ephemeral: true }` for a session vault). A `_oma` that is not an object, an unknown key under it or an
+`ephemeral` that is not a boolean is rejected before any request, also with `--dry-run`, and the error names the keys,
+never their values. Credentials are not part of the document, and the plan and errors never print their values. These
 commands cover the thirteen routes:
 
 | Command | What it does | Scope |
 | --- | --- | --- |
-| `nouter-platform vaults list [--include-archived]` | List the vaults, auto-paginated | `vaults:read` |
+| `nouter-platform vaults list [--include-archived]` | List the vaults up to `--limit` results (default 30; `--limit 0` reads every page) | `vaults:read` |
 | `nouter-platform vaults get <vault-id>` | Show one vault, with its dates and `Ephemeral: yes` when it is | `vaults:read` |
 | `nouter-platform vaults create --display-name <name>` | Create one; `--metadata` repeats `key=value` and `--ephemeral` marks a session vault | `vaults:write` |
 | `nouter-platform vaults update <vault-id>` | Update the name or patch the metadata | `vaults:write` |
 | `nouter-platform vaults archive <vault-id> --yes` | Archive one; irreversible and elevated | `vaults:admin` |
 | `nouter-platform vaults delete <vault-id> --yes` | Delete one and its credentials; irreversible and elevated | `vaults:admin` |
-| `nouter-platform vaults credentials list <vault-id> [--include-archived]` | List the credentials, auto-paginated | `vaults:read` |
+| `nouter-platform vaults credentials list <vault-id> [--include-archived]` | List the credentials up to `--limit` results (default 30; `--limit 0` reads every page) | `vaults:read` |
 | `nouter-platform vaults credentials get <vault-id> <credential-id>` | Show one credential by type, without its secret | `vaults:read` |
 | `nouter-platform vaults credentials create <vault-id> --auth ./cred.json` | Create one from the `auth` JSON of the contract | `vaults:write` |
 | `nouter-platform vaults credentials update <vault-id> <credential-id> --auth -` | Push a new token or patch the name and metadata | `vaults:write` |
@@ -202,7 +258,8 @@ nouter-platform vaults credentials update vlt_123 vcrd_456 --auth - < ./cred.jso
 
 A memory store keeps the memories of one agent or one project as plain UTF-8 files under `/`. Every write leaves a
 version: `created`, `modified` or `deleted`, with the content, the actor and the date, so the store is a small audit
-trail. The store is created with `memory-stores create`; `apply` does not know about stores.
+trail. A store can also be declared in an `apply` document with `kind: memory_store`, `name`, optional `description`
+and `metadata`; `apply` matches it by `name`. The memories are managed with `memory-stores memories`.
 
 ```sh
 nouter-platform memory-stores create --name notes --description "Project notes"
@@ -367,8 +424,10 @@ requested with `delete`, which archives and enqueues the erasure.
 
 ## Service accounts and their workspaces
 
-`service-accounts update` changes the name or the organization role; `workspaces list|add|remove` manage the
-membership. The membership is `{ workspace_id, is_default }`, without a workspace role, and `list` does not paginate.
+`service-accounts update` changes the name or the organization role; `workspaces list|add|remove` manage
+the membership. The membership is `{ workspace_id, is_default }`, without a workspace role, and `list`
+does not paginate: the route reads one response, which `--limit` caps locally (default 30; `--limit 0`
+prints all).
 
 | Method | Path | Scope |
 | --- | --- | --- |
@@ -384,6 +443,11 @@ access gets 403 `console_required` and is made from the console. The removal als
 account's keys and tokens in that workspace.
 
 ## Workspaces
+
+`workspaces list` follows the cursor up to `--limit` results (default 30; `--limit 0` reads every page).
+The archived ones are hidden unless `--include-archived`; the Default is included unless
+`--no-include-default` (`--include-default` is its explicit opposite, and the two are exclusive); `--q`
+filters by search text and `--id` takes up to 100 ids, repeated or comma-separated.
 
 `workspaces create` and `workspaces update` write one workspace with typed flags; the body only carries the fields
 that were passed. `create` answers **201** and is the only workspaces write that does not ask for elevation.
@@ -436,13 +500,14 @@ nouter-platform workspaces members update wrkspc_123 user_123 --workspace-role w
 nouter-platform workspaces members remove wrkspc_123 user_123 --yes
 ```
 
-`list` auto-paginates with `limit=1000` and the `last_id` cursor, and prints `USER ID`, `NAME`, `EMAIL`, `ROLE`,
-`IMPLICIT`, `EXPIRES`, `EXPIRED` and `CREATED`; a null `name`, `email` or `expires_at` prints empty or `-`. `get`
-prints the same fields as labels. `list` and `get` do not elevate. The writes go through the CLI elevation, which for
-the session asks to confirm it's you for fifteen minutes, and are not retried; `remove` revokes the person's API keys
-and CLI sessions, so it needs `--yes`. The CLI has no flag to renew or clear an expiry: remove the
-member and add them again. The SDK exposes the five calls as `client.platform.workspaces.members`
-(`list`, `add`, `retrieve`, `update` and `remove`, plus the `iterate` cursor).
+`list` follows the `last_id` cursor with `limit=1000` up to `--limit` results (default 30; `--limit 0`
+reads every page), and prints `USER ID`, `NAME`, `EMAIL`, `ROLE`, `IMPLICIT`, `EXPIRES`, `EXPIRED` and
+`CREATED`; a null `name`, `email` or `expires_at` prints empty or `-`. `get` prints the same fields as
+labels. `list` and `get` do not elevate. The writes go through the CLI elevation, which for the session
+asks to confirm it's you for fifteen minutes, and are not retried; `remove` revokes the person's API keys
+and CLI sessions, so it needs `--yes`. The CLI has no flag to renew or clear an expiry: remove the member
+and add them again. The SDK exposes the five calls as `client.platform.workspaces.members` (`list`, `add`,
+`retrieve`, `update` and `remove`, plus the `iterate` cursor).
 
 | Method | Path | Scope |
 | --- | --- | --- |
@@ -460,8 +525,9 @@ the organization, or a `workspace_admin` of that workspace, can write.
 The organization is the tenant of the credential. The CLI takes its id from `GET /v1/oma/me` (`tenant`, or the first
 of `tenants`) and never from a saved profile; a credential without an organization exits 64 and asks for
 `nouter-platform login --admin`. The reads take an organization credential: the session of `nouter-platform login
---admin` or an Admin API key. The writes (`users update`, `users remove`, `invites create`, `invites delete` and
-`ip-allowlist update`) go through the CLI elevation and are not retried; an Admin API key writes without a step-up.
+--admin` or an Admin API key. The writes (`users update`, `users remove`, `invites create`, `invites resend`,
+`invites delete` and `ip-allowlist update`) go through the CLI elevation and are not retried; an Admin API key writes
+without a step-up.
 The controls below don't take a tenant: their routes belong to the organization of the credential itself.
 
 ```sh
@@ -472,22 +538,29 @@ nouter-platform organization users remove user_123 --yes
 nouter-platform organization invites list
 nouter-platform organization invites get inv_123
 nouter-platform organization invites create --email ana@acme.test --role developer
+nouter-platform organization invites resend inv_123
 nouter-platform organization invites delete inv_123 --yes
 nouter-platform organization ip-allowlist get
 nouter-platform organization ip-allowlist update --ip-range 203.0.113.0/24 --ip-range 198.51.100.0/24
 nouter-platform organization compliance get
 ```
 
-A member has one of the five roles (`owner`, `admin`, `developer`, `billing` or `user`), a key count and a creation
-date. The server applies the rules: only an owner assigns `owner` or `admin`, and the last owner is protected. Repeating
-the same role answers success without writing. `users remove` revokes the member's personal keys and is not idempotent:
-a retry gives 404, and the CLI says the member may already be removed.
+`users list` and `invites list` read one response each and `--limit` caps their rows locally (default 30;
+`--limit 0` prints all). A member has one of the five roles (`owner`, `admin`, `developer`, `billing` or
+`user`), a key count and a creation date. The server applies the rules: only an owner assigns `owner` or
+`admin`, and the last owner is protected. Repeating the same role answers success without writing.
+`users remove` revokes the member's personal keys and is not idempotent: a retry gives 404, and the CLI
+says the member may already be removed.
 
 An invitation carries a role, an email and an expiration; `invites list` returns the pending and expired ones and never
 the accepted ones, while `invites get` adds `accepted_by` and the real status. `invites create` is additive: every call
 creates another invitation and another link. The link (`url`) is printed on stdout only when the API has a
 `PUBLIC_BASE_URL`; the `token` never leaves the `--json` envelope, and when the email didn't go out the CLI says to
-share the link by hand. More than three creations per hour for the same email answer 429
+share the link by hand. `invites resend` creates a new invitation for the same email and role with a new link (also a
+credential, printed like the one from `create`) and expires the old one in the same transaction; an accepted
+invitation gives 409 `member_invitation_already_accepted`, a non-resendable one 409 `member_invitation_not_resendable`,
+and an admin cannot resend owner or admin invitations.
+More than three creations or resends per hour for the same email (or one hundred per organization) answer 429
 `invitation_rate_limited` with `Retry-After`, which the command prints in seconds without retrying. `invites delete`
 revokes a pending invitation; it is not idempotent, and a 404 means the invitation does not exist, was already
 accepted or cannot be revoked by this credential.
@@ -495,22 +568,24 @@ accepted or cannot be revoked by this credential.
 The IP allowlist is the network control of the organization. `ip-allowlist get` prints `Apply to admins`, `Updated`,
 the `ETag` and the `CIDR | DESCRIPTION` table; without a saved list it prints an empty one with `Updated: -`.
 `ip-allowlist update` replaces the whole list with the `--ip-range` flags repeated: it reads the list first with the
-same credential, keeps the description of every range that stays (unless `--description <cidr>=<text>` overrides it, and
-an empty text removes it), and sends the `ETag` read in `If-Match`; `--if-match` overrides it with one the caller
-already has. The diff goes to stderr: `- <cidr>` for each range that leaves, `+ <cidr>` for each one that enters,
+same credential, keeps the description of every range that stays (unless `--description <cidr>=<text>` overrides it,
+and an empty text removes it), and sends the `ETag` read in `If-Match`; `--if-match` overrides it with one the caller
+already has. The `--ip-range` flags and the key of `--description <cidr>=<text>` are taken to the server's normalized
+form (`203.0.113.7/24` is `203.0.113.0/24`, `203.0.113.5` is `203.0.113.5/32`, IPv6 in lowercase and short) before
+comparing them with the `GET`, so a range written another way keeps its description and does not ask for `--yes`.
+The diff goes to stderr: `- <cidr>` for each range that leaves, `+ <cidr>` for each one that enters,
 `allowlist: off -> on` when the list was empty and the new one is not, and `apply_to_admins: <before> -> <after>` when
 the exemption changes. An empty list leaves every request through in Nouter, so the first entry turns the control on:
 that, a removal or a change of `apply_to_admins` needs `--yes`; without it the command prints the diff, exits 64 and
 makes only the read. Because an empty list turns the control off, the command requires at least one `--ip-range` and
-never sends an empty one by accident. A stale or missing
-`If-Match` answers 412 `ip_allowlist_precondition_failed`: nothing is applied, nothing is retried, and the message says
-to read the list again and retry with the new `ETag`. The same code comes out before the `PUT` when the list changed
-while the session was being elevated, and that case carries no `request_id`. The server saves first and warns after:
-when the new list has ranges, `apply_to_admins` is on and the caller's address is not on the list (or the server could
-not resolve it), the response carries `warnings: ["caller_ip_not_listed"]`. The command prints that warning on stderr,
-with the guide link,
-and still exits 0 because the save is done. With `apply_to_admins` on and the caller's address left out, their next
-request from that address gets 403, including the reads: another owner or admin from an allowed address fixes it.
+never sends an empty one by accident. A stale or missing `If-Match` answers 412 `ip_allowlist_precondition_failed`:
+nothing is applied, nothing is retried, and the message says to read the list again and retry with the new `ETag`.
+The same code comes out before the `PUT` when the list changed while the session was being elevated, and that case
+carries no `request_id`. The server saves first and warns after: when the new list has ranges, `apply_to_admins` is on
+and the caller's address is not on the list (or the server could not resolve it), the response carries
+`warnings: ["caller_ip_not_listed"]`. The command prints that warning on stderr, with the guide link, and still exits 0
+because the save is done. With `apply_to_admins` on and the caller's address left out, their next request from that
+address gets 403, including the reads: another owner or admin from an allowed address fixes it.
 
 The compliance descriptor is read-only and belongs to the organization. `compliance get` prints the workspace and
 inference geos, the default inference geo, the session, message-log and audit retention, the DPA URL, the legal text
@@ -519,8 +594,8 @@ exactly as the server returns it (`signed` or `pending`), without translating or
 write: subprocessors and the DPA are changed by the deployment, not by the API.
 
 The SDK exposes the calls as `client.platform.organization.users` (`list`, `retrieve`, `update` and `remove`) and
-`client.platform.organization.invites` (`list`, `retrieve`, `create` and `delete`), with the contract types. The
-controls are `client.platform.organization.ipAllowlist.retrieve()` and
+`client.platform.organization.invites` (`list`, `retrieve`, `create`, `resend` and `delete`), with the contract
+types. The controls are `client.platform.organization.ipAllowlist.retrieve()` and
 `.replace({ entries, apply_to_admins }, { ifMatch })`, which return `{ data, etag }` because the `ETag` travels in the
 header and not in the body, and `client.platform.organization.compliance.retrieve()`.
 
@@ -533,6 +608,7 @@ header and not in the body, and `client.platform.organization.compliance.retriev
 | `GET` | `/v1/oma/tenants/{tenantId}/invitations` | `members:admin` |
 | `POST` | `/v1/oma/tenants/{tenantId}/invitations` | `members:admin` |
 | `GET` | `/v1/oma/tenants/{tenantId}/invitations/{invitationId}` | `members:admin` |
+| `POST` | `/v1/oma/tenants/{tenantId}/invitations/{invitationId}/resend` | `members:admin` |
 | `DELETE` | `/v1/oma/tenants/{tenantId}/invitations/{invitationId}` | `members:admin` |
 | `GET` | `/v1/oma/ip_allowlist` | `settings:read` |
 | `PUT` | `/v1/oma/ip_allowlist` | `settings:admin` |
@@ -551,8 +627,10 @@ A telemetry destination is an OTLP/HTTP collector of the organization. The flags
 | `delete` | `--yes`, `--json` |
 | `test` | `--json` |
 
-`--workspaces` takes `all`, `include` or `exclude`; `include` and `exclude` take 1 to 100 distinct `--workspace-id`,
-and `all` takes none. `--max-content-bytes` runs from 1,024 to 1,048,576. `--headers-file` reads a JSON object of
+`--workspaces` takes `all`, `include` or `exclude`; `include` and `exclude` take `--workspace-id` values, at most 100
+per request and at most 1,000 on a destination's list, and `all` takes none. A `PATCH` that changes the type or sends
+`--workspace-id` while the stored list has more than 750 workspaces is refused; a large list is edited with the
+workspace routes. `--max-content-bytes` runs from 1,024 to 1,048,576. `--headers-file` reads a JSON object of
 string values from a path or `-`, never inline, with a 64 KiB cap and without printing the values or naming the path
 in an error. `--content-mode` is `metadata_only` or `content`; `--state` is `enabled` or `disabled`.
 
@@ -576,12 +654,18 @@ All of these are in `api/openapi.yaml`.
 | `DELETE` | `/v1/environments/{environmentId}` | `environments:admin` |
 | `POST` | `/v1/trigger_events` | `triggers:write` |
 | `GET` | `/v1/trigger_events/{triggerEventId}` | `triggers:write` |
-| `GET` | `/v1/oma/telemetry_destinations` | `telemetry:admin` |
+| `GET` | `/v1/oma/telemetry_destinations` | `telemetry:read` |
 | `POST` | `/v1/oma/telemetry_destinations` | `telemetry:admin` |
-| `GET` | `/v1/oma/telemetry_destinations/{id}` | `telemetry:admin` |
+| `GET` | `/v1/oma/telemetry_destinations/{id}` | `telemetry:read` |
 | `PATCH` | `/v1/oma/telemetry_destinations/{id}` | `telemetry:admin` |
 | `DELETE` | `/v1/oma/telemetry_destinations/{id}` | `telemetry:admin` |
 | `POST` | `/v1/oma/telemetry_destinations/{id}/test` | `telemetry:admin` |
+| `GET` | `/v1/oma/telemetry_destinations/{id}/workspaces` | `telemetry:read` |
+| `POST` | `/v1/oma/telemetry_destinations/{id}/workspaces/{workspaceId}` | `telemetry:read` (admin or Workspace Admin of the workspace) |
+| `DELETE` | `/v1/oma/telemetry_destinations/{id}/workspaces/{workspaceId}` | `telemetry:read` (admin or Workspace Admin of the workspace) |
+
+The two destination reads return a redacted view to callers that cannot manage destinations: `header_names` is
+omitted and `endpoint_url` is sanitized.
 
 A send with `user_profile_id` or `session_id` also needs `sessions:write`: it writes a session of another person.
 

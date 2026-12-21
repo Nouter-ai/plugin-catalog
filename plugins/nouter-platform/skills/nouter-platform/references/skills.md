@@ -40,11 +40,11 @@ nouter-platform apply -f ./skills/summarize-reports --dry-run
 nouter-platform apply -f ./skills/summarize-reports
 ```
 
-Each `-f` names one path: a directory with `SKILL.md` at its root is one skill, and a directory without it
-contributes its first-level `.yaml`, `.yml` and `.json` documents. Several `-f` in the same invocation can mix both:
-`-f out -f out/skills/a -f out/skills/b` reads the documents of `out` and the two skills. A directory without
-`SKILL.md` is not walked: only its first-level documents are read. The same skill name twice in one run is a usage
-error before any request.
+Each `-f` names one path, or `-f -` reads YAML documents from stdin (once per run): a directory with `SKILL.md` at its
+root is one skill, and a directory without it contributes its first-level `.yaml`, `.yml` and `.json` documents.
+Several `-f` in the same invocation can mix paths and stdin: `-f out -f out/skills/a -f out/skills/b` reads the
+documents of `out` and the two skills. A directory without `SKILL.md` is not walked: only its first-level documents
+are read. The same skill name twice in one run is a usage error before any request.
 
 Before writing, `apply` lists the `custom` skills of the organization, all pages, and compares each `display_name`
 with the `name` of the frontmatter:
@@ -90,11 +90,12 @@ The exclusions are the console's, with no opt-in, so a secret in a skill stays o
 - Folders: `.docker`, `.kube`, `.ssh`, `.aws`, `.gnupg`, `node_modules`, `.venv`, `venv`, `__pycache__` and `.git`.
 - Tool noise: `.DS_Store`; a symlink is skipped too, because following it could upload a file outside the package.
 
-The exclusions run before the limits, over what is actually uploaded: 500 files, 32 MB per file and 100 MB in
-total. Those are the compiler's ceilings, and HTTP never reaches them: every upload is one multipart request and
-the edge accepts at most 25 MiB per request, so a package over 25 MiB fails with a 413 `request_too_large` even when
-each file is under 32 MB. A `node_modules` with many files does not make the run fail; it is excluded. Each excluded
-path and its reason go to `stderr`, and its content is never read or printed.
+The exclusions run before the limits, over what is actually uploaded: 500 files, 32 MB per file and 30 MB in total
+(uncompressed). Those are the compiler's ceilings. Every upload is one multipart request and the edge accepts at most
+30 MiB uncompressed per package; the multipart envelope (up to 1 MiB) does not count against that limit, so a package
+over 30 MiB fails with a 413 `request_too_large` even when each file is under 32 MB. File uploads under `/v1/files`
+keep their own 25 MiB limit. A `node_modules` with many files does not make the run fail; it is excluded. Each
+excluded path and its reason go to `stderr`, and its content is never read or printed.
 
 ## The `display_name` the console sets
 
@@ -104,7 +105,7 @@ from its directory with `apply`, or keep the two names equal.
 
 ## From the SDK
 
-`client.platform.skills` types the eight methods below. No call sends a beta header: the whole surface uses the
+`client.platform.skills` types the nine methods below. No call sends a beta header: the whole surface uses the
 stable form, with `skver_…` version ids, `source` as an object and `latest` resolved by the route. The `POST`s keep
 `maxRetries: 0`, and an error is a `PlatformApiError`.
 
@@ -124,6 +125,7 @@ const created = await client.platform.skills.create({ files });
 const version = await client.platform.skills.versions.create(created.id, { files });
 // The zip comes back as the raw Response: read or cancel its body.
 const zip = await client.platform.skills.versions.content(created.id, version.id);
+await client.platform.skills.versions.delete(created.id, version.id);
 await client.platform.skills.delete(created.id);
 ```
 
@@ -133,6 +135,7 @@ The CLI exposes the same cycle from a directory or a `.zip`:
 nouter-platform skills create ./skills/summarize-reports
 nouter-platform skills versions create <skill-id> ./skills/summarize-reports
 nouter-platform skills versions download <skill-id> latest -o summarize-reports.zip
+nouter-platform skills versions delete <skill-id> <version> --yes
 ```
 
 `skills create` lists the `custom` skills of every page before the upload and compares the same value `apply` does:
@@ -146,6 +149,10 @@ the upload, with the read message, because the check can't tell whether the name
 upload and stops locally when its `name` differs from the local `SKILL.md`; a skill without versions skips the
 comparison and lets the upload decide. `skills versions download` refuses an `-o` destination that is a symlink before
 the request, and the check looks at the destination itself, not the parent directories.
+
+`skills versions delete <skill-id> <version> --yes` deletes one version by its `skver_…` id; `latest` is rejected
+before the request, and the only version of a skill answers 400, so upload a new version or delete the skill instead.
+It needs `skills:admin`, a CLI session asks to confirm it's you, and `--json` prints the deleted object.
 
 `skills delete --yes` lists the agents that use the skill, with `agents list`, before deleting: one line per agent on
 stderr, because a deleted skill leaves them without it and without an error. The walk is one request per page, and
@@ -249,7 +256,7 @@ nouter-platform apply -f ./skills/summarize-reports -f ./agents/reviewer.yaml --
 nouter-platform apply -f ./skills/summarize-reports -f ./agents/reviewer.yaml
 ```
 
-Each `-f` names one path: see [the directory](#the-directory) for what a skill directory is.
+Each `-f` names one path (or `-` for stdin): see [the directory](#the-directory) for what a skill directory is.
 
 ### The five mount modes
 
@@ -308,6 +315,7 @@ and every version.
 | `POST` | `/v1/skills/{skillId}/versions` | `skills:write` |
 | `GET` | `/v1/skills/{skillId}/versions` | `skills:read` |
 | `GET` | `/v1/skills/{skillId}/versions/{version}` | `skills:read` |
+| `DELETE` | `/v1/skills/{skillId}/versions/{version}` | `skills:admin` |
 | `GET` | `/v1/skills/{skillId}/versions/{version}/content` | `skills:read` |
 
 ## Pitfalls
@@ -317,3 +325,5 @@ and every version.
 - A new version replaces the whole file set; send every file again, not just the changed one.
 - The exclusions have no opt-in: rename a file you really need instead of expecting a flag.
 - A symlink is skipped, not followed: copy the file into the package if it belongs there.
+- Deleting the only version of a skill gives 400; upload a new version or delete the skill. `latest` is not accepted
+  when deleting a version.

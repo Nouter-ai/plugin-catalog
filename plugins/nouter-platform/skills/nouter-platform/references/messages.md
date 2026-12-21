@@ -44,10 +44,11 @@ const { input_tokens } = await client.anthropic.messages.countTokens({
 route gets a `404`, and `GET /v1/models` does not depend on the flag.
 
 The `model` in the body is a **Model Card** of the organization: the route looks the value up by the card's `model_id`
-and forwards the card's real model to the gateway. There is no fixed list, and a model without a card is a `404` whose
-body is the same as another organization's model. Cards of the Anthropic protocol (`ant`, `anthropic`, `ant-compatible`)
-serve the route, and so do cards that declare `messages_api`; a card of another protocol without it is a `400`
-`invalid_request_error`.
+and forwards the card's real model to the gateway. A model alias from the catalogue is accepted too: it resolves to
+the canonical `model_id` for the lookup, and the response keeps the exact string sent; usage and cost record the
+canonical model id. There is no fixed list, and a model without a card is a `404` whose body is the same as another
+organization's model. Cards of the Anthropic protocol (`ant`, `anthropic`, `ant-compatible`) serve the route, and so
+do cards that declare `messages_api`; a card of another protocol without it is a `400` `invalid_request_error`.
 
 ## The speed
 
