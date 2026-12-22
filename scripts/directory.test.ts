@@ -38,6 +38,79 @@ test("cada regla de un item suelto falla con su palabra", async () => {
   await falla(await conItems([{ ...item(), type: "blueprint", name: "bp", path: "skills/skill-creator" }]), /blueprint\.json|path/);
 });
 
+const BLUEPRINT = {
+  blueprintId: "order-flow", title: "Order flow", description: "Un pedido de punta a punta.",
+  output: { id: "orders", noun: "order", plural: "orders", icon: "kanban" },
+  author: { type: "user", name: "Nouter", id: "nouter" },
+  revision: 1, created: "2026-01-01T00:00:00Z", lastUpdated: "2026-01-02T00:00:00Z", version: 1, bindings: {},
+};
+const bp = () => ({ type: "blueprint", name: "order-flow", path: "blueprints/order-flow", description: "d", category: "engineering", tags: [],
+  author: "Nouter", license: "Apache-2.0", verified: true });
+
+// Un repo temporal con un blueprint suelto en `blueprints/order-flow`: su `blueprint.json` (mutable por el test),
+// `files/` con un archivo y su licencia.
+async function conBlueprint(row: unknown = bp(), manifest: unknown = BLUEPRINT, extra?: (root: string) => Promise<void>): Promise<string> {
+  const root = await conItems([row]);
+  const dir = join(root, "blueprints/order-flow");
+  await mkdir(join(dir, "files"), { recursive: true });
+  await writeFile(join(dir, "blueprint.json"), typeof manifest === "string" ? manifest : JSON.stringify(manifest));
+  await writeFile(join(dir, "files/order.js"), "export const order = 1;\n");
+  await writeFile(join(dir, "LICENSE"), APACHE);
+  await extra?.(root);
+  return root;
+}
+
+test("un blueprint suelto válido pasa y entra al índice como blueprint:<name>", async () => {
+  const root = await conBlueprint();
+  assert.deepEqual(await validateRepo(root), []);
+  const idx = await buildDirectory(root, "v1", () => "2026-01-01T00:00:00Z");
+  const b = idx.entries.find((e) => e.id === "blueprint:order-flow")!;
+  assert.deepEqual([b.type, b.name, b.path, b.publisher, b.license], ["blueprint", "order-flow", "blueprints/order-flow", "Nouter", "Apache-2.0"]);
+});
+
+test("un blueprint suelto exige su carpeta en blueprints/<name>, blueprint.json y algo en files/", async () => {
+  await falla(await conBlueprint({ ...bp(), name: "otro", path: "blueprints/order-flow" }), /carpeta|name/);
+  await falla(await conBlueprint({ ...bp(), path: "skills/order-flow" }), /blueprints|path/);
+  await falla(await conBlueprint(bp(), BLUEPRINT, (r) => rm(join(r, "blueprints/order-flow/blueprint.json"))), /blueprint\.json/);
+  await falla(await conBlueprint(bp(), BLUEPRINT, (r) => rm(join(r, "blueprints/order-flow/files"), { recursive: true })), /files/);
+  await falla(await conBlueprint(bp(), BLUEPRINT, async (r) => {
+    await rm(join(r, "blueprints/order-flow/files/order.js"));
+    await mkdir(join(r, "blueprints/order-flow/files/vacia"), { recursive: true });
+  }), /files/);
+  await falla(await conBlueprint(bp(), BLUEPRINT, (r) => rm(join(r, "blueprints/order-flow/LICENSE"))), /licencia|license/);
+  await falla(await conBlueprint({ ...bp(), type: "blueprint", path: "blueprints/nada" }), /no existe/);
+});
+
+test("un blueprint.json sigue las reglas del fork: campos obligatorios, claves cerradas y tipos", async () => {
+  const malo = (cambio: Record<string, unknown>) => conBlueprint(bp(), { ...BLUEPRINT, ...cambio });
+  await falla(await conBlueprint(bp(), "{no es json"), /blueprint\.json/);
+  await falla(await conBlueprint(bp(), []), /objeto/);
+  await falla(await malo({ claveDeMas: 1 }), /desconocidas/);
+  await falla(await malo({ blueprintId: "con espacio" }), /blueprintId/);
+  await falla(await malo({ blueprintId: ".featured" }), /reservado/);
+  await falla(await malo({ title: " " }), /title/);
+  await falla(await malo({ description: "" }), /description/);
+  await falla(await malo({ revision: 0 }), /revision/);
+  await falla(await malo({ revision: 1.5 }), /revision/);
+  await falla(await malo({ version: "1.0.0" }), /version/);
+  await falla(await malo({ created: "ayer" }), /created/);
+  await falla(await malo({ lastUpdated: 3 }), /lastUpdated/);
+  await falla(await malo({ bindings: [] }), /bindings/);
+  await falla(await malo({ yuntaRequiresGatekeeper: "Delivery" }), /yuntaRequiresGatekeeper/);
+  await falla(await malo({ yuntaRequiresEnv: "partner" }), /yuntaRequiresEnv/);
+  await falla(await malo({ output: { ...BLUEPRINT.output, icon: "cohete" } }), /output\.icon/);
+  await falla(await malo({ output: { ...BLUEPRINT.output, extra: 1 } }), /output/);
+  await falla(await malo({ output: { ...BLUEPRINT.output, id: "" } }), /output\.id/);
+  await falla(await malo({ author: { ...BLUEPRINT.author, type: "org" } }), /author\.type/);
+  await falla(await malo({ author: { ...BLUEPRINT.author, id: "" } }), /author\.id/);
+  await falla(await malo({ author: { ...BLUEPRINT.author, extra: 1 } }), /author/);
+  await falla(await malo({ output: "x" }), /output/);
+  await falla(await malo({ author: null }), /author/);
+  // Los opcionales de Yunta y $comment se aceptan.
+  const ok = await conBlueprint(bp(), { ...BLUEPRINT, yuntaRequiresGatekeeper: "delivery", yuntaRequiresEnv: "NOUTER_PARTNER", $comment: "x" });
+  assert.deepEqual(await validateRepo(ok), []);
+});
+
 test("el armado: delivery-salesforce con sus categorías, su ruta, su added, sus skills y el banner", async () => {
   const idx = await buildDirectory(realRoot, "v1", () => "2026-01-01T00:00:00Z");
   assert.equal(idx.repo, "plugin-catalog");
