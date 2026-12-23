@@ -51,7 +51,8 @@ write. A `skill` directory does not carry `apiVersion`.
 
 `model.effort.type` is one of `low`, `medium`, `high`, `xhigh` or `max`; `model.speed` is `standard` or `fast`. The
 model id must be one a Model Card of the organization serves, or a model alias from the catalogue; there is no fixed
-list, and an alias is saved as its canonical `model_id`.
+list, and an alias is saved as its canonical `model_id`. Creating an agent with `POST /v1/agents` in a context without a
+workspace project answers 400 `agent_project_required`.
 
 ## Apply, plan and rotate
 
@@ -253,6 +254,13 @@ credential. The secret goes in the file or in stdin and never in `argv`:
 nouter-platform vaults credentials create vlt_123 --auth ./cred.json
 nouter-platform vaults credentials update vlt_123 vcrd_456 --auth - < ./cred.json
 ```
+
+Create refuses a duplicate credential in the same vault (same MCP server URL or same `secret_name`) with 409
+`vault_credential_duplicate` and `details.conflicting_credential_id`, the vault's active credential ceiling with 400
+`vault_credential_limit_reached`, and a `cap_cli` credential whose `cli_id` the catalog does not accept with 400
+`cap_cli_id_not_accepted` (its device flow rejects the same `cli_id` with that code before talking to the provider).
+The update cannot change `auth.mcp_server_url` or `auth.secret_name`: 400 `vault_credential_field_immutable`. In
+`vaults list`, a `created_after` or `created_before` that is not an ISO-8601 timestamp is 400 `invalid_timestamp`.
 
 ## Memory stores
 
@@ -475,10 +483,25 @@ An organization session (`login --admin`) cannot send the residency or the reten
 `organization_session_field_not_allowed`, and the command says to use an Admin API key
 (`login --admin --api-key`) or the console.
 
+The writes refuse with `invalid_workspace_name` (400, a name outside 1 to 255 characters),
+`invalid_workspace_color` (400, not `#RRGGBB`), `invalid_workspace_tag` (400, a key that starts with `anthropic`),
+`workspace_name_taken` (409, also the reserved name `default`, without distinguishing case) and
+`workspace_limit_reached` (409, the organization reached `WORKSPACES_MAX_ACTIVE` active workspaces, 100 by default,
+and the Default counts). A request that cannot create or repair the Default answers 500
+`workspaces.default_missing`, and a deployment without the membership resolver answers 500
+`workspaces.membership_unwired`.
+
 | Method | Path | Scope |
 | --- | --- | --- |
 | `POST` | `/v1/oma/workspaces` | `org_workspaces:admin` |
 | `POST` | `/v1/oma/workspaces/{id}` | `org_workspaces:admin` |
+
+The purge of an archived workspace is requested with `POST /v1/oma/workspaces/{id}/purge`, with `confirm` equal to
+the current workspace name; `GET` on the same path reads its status. It answers 202 while it runs and 200 once it
+finished (completed or failed) and is idempotent. It refuses a workspace that is not archived with 409
+`workspace_not_archived`, one archived for less than `WORKSPACE_PURGE_MIN_AGE_DAYS` (30 by default) with 409
+`workspace_purge_too_soon`, a confirmation that does not match with 409 `confirm_mismatch`, and the Default with 409
+`default_workspace_immutable`; a status read without a purge request is 404 `workspace_purge_request_not_found`.
 
 ## Workspace members
 
@@ -543,6 +566,7 @@ nouter-platform organization invites delete inv_123 --yes
 nouter-platform organization ip-allowlist get
 nouter-platform organization ip-allowlist update --ip-range 203.0.113.0/24 --ip-range 198.51.100.0/24
 nouter-platform organization compliance get
+nouter-platform organization compliance update --state enabled --json
 ```
 
 `users list` and `invites list` read one response each and `--limit` caps their rows locally (default 30;
@@ -590,14 +614,29 @@ address gets 403, including the reads: another owner or admin from an allowed ad
 The compliance descriptor is read-only and belongs to the organization. `compliance get` prints the workspace and
 inference geos, the default inference geo, the session, message-log and audit retention, the DPA URL, the legal text
 version, the certifications and the `NAME | PURPOSE | LOCATION | DPA` table of subprocessors. `dpa_status` prints
-exactly as the server returns it (`signed` or `pending`), without translating or coloring it, and the command has no
+exactly as the server returns it (`signed` or `pending`), without translating or coloring it. The descriptor has no
 write: subprocessors and the DPA are changed by the deployment, not by the API.
+
+`compliance update --state enabled|disabled` is a sibling resource, `POST /v1/oma/compliance_settings`: it turns the
+Compliance API on or off and does not change the descriptor that `get` returns. `--state` is required and takes only
+`enabled` or `disabled`; the CLI always sends the canonical `{"state":{"type":"enabled"}}` or
+`{"state":{"type":"disabled"}}`, and repeating the current state is idempotent. It needs `privacy:write` on an
+organization credential: a CLI session (`npo_`) elevates, while a workspace key or a workspace CLI session gets 403
+`organization_required`. In text it prints `Compliance API: enabled` or `Compliance API: disabled`; `--json` prints
+the raw response. A disabled request the organization cannot take exits 1 with `compliance_api_in_use` and the server
+message, and a sandbox with restricted network exits 1 with `sandbox_egress_restricted`.
+
+Two organization routes have no CLI command: `POST /v1/oma/tenants/{tenantId}/deletion` answers 409
+`organization_not_active` when the organization stopped being `active` while the request was processed, and
+`DELETE /v1/oma/support_access/{id}` answers 404 `support_access_not_found` when the id is not a grant the caller can
+see (nonexistent, expired, revoked, or hidden while its order is in force).
 
 The SDK exposes the calls as `client.platform.organization.users` (`list`, `retrieve`, `update` and `remove`) and
 `client.platform.organization.invites` (`list`, `retrieve`, `create`, `resend` and `delete`), with the contract
 types. The controls are `client.platform.organization.ipAllowlist.retrieve()` and
 `.replace({ entries, apply_to_admins }, { ifMatch })`, which return `{ data, etag }` because the `ETag` travels in the
-header and not in the body, and `client.platform.organization.compliance.retrieve()`.
+header and not in the body, and `client.platform.organization.compliance.retrieve()` with its sibling
+`.update({ state: { type: "enabled" } })` (or `disabled`) for the Compliance API switch.
 
 | Method | Path | Scope |
 | --- | --- | --- |
@@ -613,6 +652,7 @@ header and not in the body, and `client.platform.organization.compliance.retriev
 | `GET` | `/v1/oma/ip_allowlist` | `settings:read` |
 | `PUT` | `/v1/oma/ip_allowlist` | `settings:admin` |
 | `GET` | `/v1/oma/compliance` | `privacy:read` |
+| `POST` | `/v1/oma/compliance_settings` | `privacy:write` (step-up on an organization CLI session) |
 
 ## Telemetry destinations
 

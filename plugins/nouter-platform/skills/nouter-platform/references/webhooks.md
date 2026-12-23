@@ -127,7 +127,8 @@ The CLI reports the status and the stable code of the API, never the message of 
 
 ## Event types
 
-The contract receives `event_types` as a list of strings and the server validates it; the CLI does not keep a copy, so
-a type the server accepts works without a CLI release. Today's examples include `session.status_idled`,
-`session.updated`, `session.deleted`, `workspace.archived`, `user.spend_limit_warning` and `invoice.paid`. They are
-examples, not a closed list, and there is no endpoint that lists them.
+The contract closes `event_types` to the event types the server knows; any other value answers
+`400 webhook_event_type_invalid`. The full list is in the API reference of `POST /v1/oma/webhooks`; there is no
+endpoint that lists them. The CLI does not keep a copy, so a type the server accepts works without a CLI release.
+Examples: `session.status_idled`, `session.updated`, `session.deleted`, `workspace.archived`,
+`user.spend_limit_warning` and `invoice.paid`.

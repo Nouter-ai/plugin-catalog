@@ -84,6 +84,10 @@ resent; the persisted `agent.message` is the authoritative content. A `Last-Even
 session gives `400`, and a `503` with `Retry-After: 1` means the live subscription was not ready; reconnect with the
 same header and backoff. When in doubt, read the history at `GET /v1/sessions/{sessionId}/events`.
 
+The `event_deltas[]` query of the event stream and the thread stream accepts only `agent.message` and `agent.thinking`,
+up to 100 values: more values is 400 `event_deltas_limit_exceeded`, and another value is 400
+`event_deltas_value_invalid`.
+
 ## Outputs, resources and threads
 
 - **Outputs** are the files the agent produced, typed as `client.platform.sessions.outputs` (`list` and `content`).
@@ -156,7 +160,9 @@ status, agent, parent, created time, `CONTEXT` (from `context_size`, between `CR
 it is archived; `CONTEXT` and `Context` print `-` when `context_size` is missing or null. `threads get` prints the
 detail lines of one thread; `threads events` prints its trace, one line per event; `threads stream` follows one
 thread until `session.thread_status_idle` or `session.thread_status_terminated`, and `--json` writes NDJSON.
-`threads archive` asks for `--yes`, can't be undone and leaves the thread `terminated`.
+`threads archive` asks for `--yes`, can't be undone and leaves the thread `terminated`. A thread that is not `idle`
+answers 409 `session_thread_not_idle`, and a thread with an open workflow run answers 400 `workflow_run_open` until the
+run ends.
 
 ```sh
 nouter-platform sessions threads list <session-id>
@@ -206,6 +212,13 @@ sets `conversation_key`. The CLI rejects an unknown enum value, a non-object JSO
 request; the server validates the limits. A 4xx from the create proves the session was not created, so the "run
 `sessions list`" warning only appears when there was no response or a 5xx.
 
+The server's refusals on a session carry their code: `budget_amount_not_positive` (400) when
+`budget.max_list_cost.amount` is not a positive integer, `workflows_not_supported_for_audience` (400) for an `end_user`
+session with an agent whose `multiagent.workflows.type` is `enabled`, `session_runtime_environment_reserved` (400) for
+the internal session-runtime environment of `/openai`, and `model_effort_not_supported` (400) when the model does not
+support the requested effort level. `sessions archive` answers 400 `workflow_run_open` while a workflow run is open,
+before the 409 `session_running`, and so does `sessions update` that changes `agent`.
+
 `sessions send` sends a `user.message` from the positional, `-f <path>` or stdin (one place at a time), or any of
 the seven contract events with `--event '<json>'` (repeatable) or `--events-file <path>` (a JSON array or an object
 with `events`): `user.message`, `user.interrupt` (optionally with `session_thread_id`), `user.tool_confirmation`
@@ -214,7 +227,9 @@ with `events`): `user.message`, `user.interrupt` (optionally with `session_threa
 scriptable path for a session waiting on confirmation. Unknown event types, invalid JSON, non-objects and empty
 values exit 64 before the request; events can't be mixed with a positional or `-f` message and don't read stdin (so
 `--api-key-stdin` works with them), and the server validates the shape and rules of each event. `-f <path|->` is
-always the message (`-` reads it from stdin), even when its text is JSON; `--events-file` is the events document.
+always the message (`-` reads it from stdin), even when its text is JSON; `--events-file` is the events document. A
+`user.tool_confirmation` whose target carries an `evaluated_permission` other than `"ask"` is 400
+`tool_confirmation_not_ask`.
 
 ```sh
 nouter-platform sessions create --agent <agent-id> --environment <environment-id> --title "Order 1234"

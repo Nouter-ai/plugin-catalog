@@ -14,8 +14,9 @@ tour. A model with no card in the organization is a `404`, and the envelopes are
 `messages` resource is the official one: `create`, `stream` and `countTokens`. The key goes in `apiKey`, which the SDK
 sends as `x-api-key` for the platform. The SDK resolves the credential as `apiKey`/`authToken` option > the `profile`
 option > `NOUTER_PLATFORM_API_KEY` > the active CLI profile, so `new NouterPlatform()` takes the credential that
-`nouter-platform login` wrote. For `/v1/messages` use an API key, not a CLI session; an organization inference key
-with `messages:write` also sends `anthropic-workspace-id` with the workspace it picks.
+`nouter-platform login` wrote. For `/v1/messages` use a credential with `messages:write`, not a CLI session; an
+organization inference key with `messages:write` also sends `anthropic-workspace-id` with the workspace it picks, and
+a federation token travels as `Authorization: Bearer` (with `credentials` or `authToken`).
 
 ```ts
 import { NouterPlatform } from "@nouter/platform";
@@ -48,7 +49,9 @@ and forwards the card's real model to the gateway. A model alias from the catalo
 the canonical `model_id` for the lookup, and the response keeps the exact string sent; usage and cost record the
 canonical model id. There is no fixed list, and a model without a card is a `404` whose body is the same as another
 organization's model. Cards of the Anthropic protocol (`ant`, `anthropic`, `ant-compatible`) serve the route, and so
-do cards that declare `messages_api`; a card of another protocol without it is a `400` `invalid_request_error`.
+do cards that declare `messages_api`; a card of another protocol without it is a `400` `invalid_request_error` that
+names the `messages_api` field and carries no `error_code`. On a batch, the worker records that refusal as
+`wrong_protocol`.
 
 ## The speed
 
@@ -61,6 +64,11 @@ Fast belongs to the card and its surfaces. A card without `speeds.fast` answers 
 `messages`. A fast whose policy is not zero retention with a DPA and has no operator acceptance is
 `model_speed_not_external_eligible`. The card, its speeds and its policy are in
 [models and usage](models-usage.md).
+
+A `speed` other than `"standard"` or `"fast"` (and not `null`) answers 400 `invalid_request_error` with
+`error.details.error_code: "invalid_speed"`. `diagnostics`, when present, must be `null` or an object whose
+`previous_message_id` is a string of 1 to 256 characters or `null`; any other value is 400 with
+`error.details.error_code: "invalid_diagnostics"`. `count_tokens` does not validate `diagnostics` and drops the field.
 
 ## Counting tokens
 
@@ -112,12 +120,16 @@ The default output is text: `create` prints the text blocks of `content` on stdo
 stderr (`model=<id> stop_reason=<reason> input_tokens=<n> output_tokens=<n>`, with `-` in what is missing), and
 `count-tokens` prints `Input tokens: <n>`. With `--json`, both print the raw response on stdout and nothing on stderr.
 
-The credential is an **API key** with `messages:write`: a CLI session of `login` fails in the CLI before the request.
-A workspace key uses its own workspace; an organization inference key with `messages:write` picks the workspace with
-the global `--workspace-id` (or `NOUTER_PLATFORM_WORKSPACE_ID`, or the profile's `workspaceId`, which is not applied
-when `NOUTER_PLATFORM_API_KEY` wins), sent as `anthropic-workspace-id`; without a workspace the server answers 400
-`invalid_request_error`. An Admin key or an organization key without `messages:write` gets 403 `workspace_required`.
-The `backend` and `ci` presets do not include
+The credential has to carry `messages:write`: a workspace API key, an organization-scoped API key, a federation token
+(`NOUTER_PLATFORM_FEDERATION_*`), or an API key or token sent as a bearer by `--auth-token-stdin`. A CLI session of
+`login` (`nps_`/`npo_`) exits 1 in the CLI before the request, from a saved profile, `NOUTER_PLATFORM_API_KEY` or
+either stdin flag. A federation token and any credential piped with `--auth-token-stdin` go as Bearer in the
+`Authorization` header, without `x-api-key`. A workspace key uses its own workspace; an organization inference key with
+`messages:write` picks the workspace with the global `--workspace-id` (or `NOUTER_PLATFORM_WORKSPACE_ID`, or the
+profile's `workspaceId`, which is not applied when `NOUTER_PLATFORM_API_KEY` wins), sent as `anthropic-workspace-id`;
+without a workspace the server answers 400 `invalid_request_error`. With a federation token the workspace comes from
+the exchange and the header, if sent, must match it or the server answers 404 `not_found_error`. An Admin key or an
+organization key without `messages:write` gets 403 `workspace_required`. The `backend` and `ci` presets do not include
 `messages:write`. The header is sent only on this family: a profile's `workspaceId` never travels on other commands,
 and `--workspace-id` on a command that does not use it exits 64.
 
@@ -132,12 +144,14 @@ There is no `--stream` in this stage, and a `stream: true` in `--body` is reject
 
 ## Message Batches
 
-`MESSAGE_BATCHES_ENABLED` mounts six routes for sending up to 100,000 Messages requests in one call and reading the
-results as JSONL. A batch belongs to a **workspace**: a workspace key runs it in its own, and an organization inference
-key with `messages:write` chooses it with `anthropic-workspace-id` (without the header, a 400). An Admin key or an
-organization key without `messages:write` gets a `403` `workspace_required` on all six. A batch is `in_progress` until
-it ends; canceling it moves it to `canceling` and then `ended`. It expires 24 hours after `created_at`, and its
-results stay downloadable for 29 days, after which the batch is archived.
+The Message Batches API sends up to 100,000 Messages requests in one call and reads the results as JSONL. It depends
+on the environment: enabled in staging and off in prod, where the six routes answer 404 (the 404 of `create` and
+`list` in the CLI adds `Message Batches may be disabled in this environment.`). A batch belongs to a **workspace**:
+a workspace key runs it in its own, and an organization inference key with `messages:write` chooses it with
+`anthropic-workspace-id` (without the header, a 400). An Admin key or an organization key without `messages:write`
+gets a `403` `workspace_required` on all six. A batch is `in_progress` until it ends; canceling it moves it to
+`canceling` and then `ended`. It expires 24 hours after `created_at`, and its results stay downloadable for 29 days,
+after which the batch is archived.
 
 The body of `POST /v1/messages/batches` is `{ "requests": [{ "custom_id", "params" }] }`, from 1 to 100,000 requests
 and at most 256 MiB. `custom_id` is 1 to 64 characters of `[a-zA-Z0-9_-]`, unique in the batch; `params` is the body
@@ -146,7 +160,9 @@ of `POST /v1/messages` without `stream`. The route parses the body as it arrives
 `processing` until the batch ends, then the real counts.
 
 A request the batch cannot run (`stream: true`, `speed`, `fallbacks`, a missing `max_tokens`) does not reject the
-batch: that request ends `errored` with `invalid_request_error`.
+batch: that request ends `errored` with `invalid_request_error`. A model the policy rejects also ends `errored` with
+`invalid_request_error`, and the worker records its policy code (`model_not_enabled`, `model_pricing_required`, …) or
+`wrong_protocol`; a key it cannot decrypt ends `api_error` without an `error_code`.
 
 | Method | Path | What it does |
 | --- | --- | --- |
@@ -163,8 +179,39 @@ The JSONL is one line per request, `{"custom_id": …, "result": …}`, with `re
 an early download can get a `503` with `Retry-After`: retry then, do not poll faster. `results_url` is set once the
 batch ended and is not archived; it is `null` before that and after the 29-day archive.
 
-There is no `nouter-platform` command for batches yet and no typed client in `@nouter/platform`: call the six routes
-over HTTP. The `message_batch` and the JSONL are in `api/openapi.yaml`.
+### From the CLI
+
+The six commands take the same credential and workspace rules as `messages create` (an API key with
+`messages:write`, not a CLI session; an organization key chooses the workspace with `--workspace-id`):
+
+```sh
+nouter-platform messages batches create --body requests.json
+cat requests.json | nouter-platform messages batches create --body -
+nouter-platform messages batches list --limit 100 --after-id msgbatch_01
+nouter-platform messages batches get msgbatch_01
+nouter-platform messages batches cancel msgbatch_01
+nouter-platform messages batches delete msgbatch_01 --yes
+nouter-platform messages batches results msgbatch_01
+nouter-platform messages batches results msgbatch_01 -o results.jsonl --force
+nouter-platform messages batches results msgbatch_01 --format jsonl --transform custom_id
+```
+
+`create` sends the file or stdin as a stream, without loading it into memory, and exits 1 before the request for a
+file over 256 MiB; `-` does not read a terminal and can't be combined with `--api-key-stdin` or `--auth-token-stdin`.
+A local failure reading the file or stdin is reported as such, not as a network error. It never retries, so a
+network failure says the call may have reached the server and points to `messages batches list`; an unreadable or
+truncated 2xx says the batch may have been created and points there too. `list` follows the cursor up to `--limit`
+results (default 30; `--limit 0` for every page), newest first: `--before-id` starts with the batches before that id
+in the list (more recent) and `--after-id` with the ones after it (older).
+`cancel` is idempotent while `canceling` and takes no `--yes`; `delete` needs `--yes` and only deletes an `ended`
+batch. `results` streams the JSONL one result per line, prints errors such as `batch_not_finished` (400) or an
+archived batch (404) as they come without waiting, always calls the effective `--base-url` (never the `results_url` of
+the batch) and with `-o` writes to a temporary file in the same directory, renames it in 0600, refuses an existing
+file without `--force` and rejects a symlink; `-o` can't be combined with `--json`, `--format`, `--transform` or `-r`.
+
+The typed client `client.anthropic.messages.batches` covers `create`, `retrieve`, `list`, `cancel`, `delete` and
+`results`; `results` follows the absolute `results_url` of the batch, so only use it when `results_url` is on the
+same host. The `message_batch` and the JSONL are in `api/openapi.yaml`.
 
 ## Point Claude Code at the platform
 
@@ -193,15 +240,18 @@ claude -p "hello"
 | Status | `error.type` | When |
 | --- | --- | --- |
 | 400 | `invalid_request_error` | a missing `anthropic-workspace-id` on an organization key; a card that is neither Anthropic protocol nor `messages_api`; a model the policy rejects or a speed it does not support (with `error.details.error_code`) |
-| 401 | `authentication_error` | a console cookie; two different credentials in one request |
+| 401 | `authentication_error` | a console cookie; a CLI session of `login`; two different credentials in one request |
 | 403 | `permission_error` | a credential that is not an API key |
-| 404 | `not_found_error` | a `model` with no card in the organization, or a `count_tokens` the provider does not support |
+| 404 | `not_found_error` | a `model` with no card in the organization, a `count_tokens` the provider does not support, or an `anthropic-workspace-id` that does not match the workspace of the credential |
 | 413 | `request_too_large` | a body above 32 MiB |
 | 429 | `rate_limit_error` | the organization limit is spent; it carries `Retry-After` in seconds |
-| 5xx | `api_error` | the card key could not be decrypted or the gateway call failed |
+| 503 | `api_error` | a workspace rate limit with a ceiling could not be read; `Retry-After: 5` and `error.details.error_code: "rate_limit_unavailable"` |
+| 5xx | `api_error` | the card key could not be decrypted (502, no `error_code` here; the sandbox inference proxy answers `{ error, error_code: "key_unavailable" }`) or the gateway call failed |
 
-The model-policy codes come in `error.details.error_code`: `model_pricing_required` when the policy needs a price and
-the card has none, and `model_not_external_eligible` when the model is not eligible. The whole set is in the
+The model-policy codes come in `error.details.error_code`: `model_not_enabled` when the organization disabled the
+model, `model_pricing_required` when the policy needs a price and the card has none, `model_not_external_eligible`
+when the model is not eligible, and `model_speed_not_supported` or `model_speed_not_external_eligible` for a `fast`
+the card or its policy does not allow. The whole set is in the
 [errors section](https://github.com/Nouter-ai/platform/blob/main/docs/integration/messages-api.md#los-errores) of the
 integration guide.
 
@@ -216,7 +266,8 @@ Both are in `api/openapi.yaml` and need `messages:write`; a console cookie is no
 
 ## Pitfalls
 
-- The route needs an API key, not a console cookie; two different credentials in one request are a `401`.
+- The route needs a credential with `messages:write`, not a console cookie or a CLI session of `login` (`nps_`/`npo_`);
+  two different credentials in one request are a `401`.
 - An organization inference key needs `anthropic-workspace-id`; without it the server answers 400, not 403.
 - `ANTHROPIC_BASE_URL` has no trailing slash, and the other `ANTHROPIC_*` variables of an old gateway are cleared.
 - `count_tokens` can be a `404`; do not assume every model supports it.

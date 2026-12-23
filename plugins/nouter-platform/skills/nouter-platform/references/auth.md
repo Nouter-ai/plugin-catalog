@@ -96,8 +96,8 @@ echoing it.
 `--workspace-id wrkspc_123` selects the workspace of `messages create` and `messages count-tokens` as
 `anthropic-workspace-id`; precedence is `--workspace-id` > `NOUTER_PLATFORM_WORKSPACE_ID` > the profile's `workspaceId`
 (not applied when `NOUTER_PLATFORM_API_KEY` wins). The variable still feeds the federation exchange and the profile does
-not. A command with its own `--workspace-id` keeps it; any other command with the global exits 64. The header is sent
-only on the messages family.
+not. A command with its own `--workspace-id` keeps it (in `service-accounts list` it filters the list and doesn't
+choose the workspace); any other command with the global exits 64. The header is sent only on the messages family.
 
 `auth status` says which credential the CLI would use without printing it, names its kind from the prefix
 (`Credential: CLI session (organization)`, `admin key`, `API key` or `federation (rule …)`, and `(none)` without a
@@ -167,6 +167,27 @@ Login errors in `--json` carry `code`: the server's code, `LOGIN_FAILED` when it
 3xx or a non-API answer in the code flow and `--api-key`. The login error text does not add the URL, like `ant`; the
 host is in `--debug`.
 
+On the `/v1/oma/cli` routes the refusals carry their code: `loopback_required` (400) when an organization login or the
+elevation of an `npo_` session asks for `mode: "device"` (only loopback or paste; paste requires `state`);
+`invalid_code` (400) for a wrong `pairing_code` or step-up code, with `details.attempts_left` while the attempt stays
+approvable; `approve` with a `pairing_code` and `POST /v1/oma/cli/device/verify` with a `user_code` answer `429` with
+`error.type: "rate_limit_error"`, `retryable: true` and `Retry-After`, without `error_code`, when the attempts run out
+(respect `Retry-After` and start over); `request_locked` (410) once `POST /v1/oma/cli/authorize/reauth/verify` runs out
+of attempts, and the CLI starts over; `too_many_sends` (429, `Retry-After: 300`) when `POST …/authorize/reauth` passed
+the attempt's send cap; `step_up_unavailable` (409 `permission_error`) without a mail sender or an email for the
+account; `account_changed` (409) when `approve` or `deny` carries an `expected_user_id` that is not the cookie's user;
+`scopes_changed` (409) when the `scopes_digest` of `approve` no longer matches what it would grant; `request_used`
+(410 on `GET /v1/oma/cli/authorize/{request_id}` and its `/scopes`, 400 on `approve`/`deny` of a used or denied
+attempt) and `request_expired` (400 on `approve`/`deny` of an expired attempt; a GET of an unused expired attempt is
+404); and `organization_admin_required` (403) when the approval or its `/scopes` preview is asked without an owner or
+admin of the organization. Listing or revoking sessions needs the browser or a CLI session: `session_required` (403)
+on `GET /v1/oma/cli/sessions` and `DELETE /v1/oma/cli/sessions/{id}`, while `DELETE /v1/oma/cli/sessions/current` and
+`DELETE /v1/oma/cli/sessions` need a CLI session (`cli_session_required`, 403). After `CLI_LEGACY_LOGIN_UNTIL`, the
+old `cli-tokens` route of `/v1/oma/me` answers 410 `cli_update_required`, with
+`{ "error": "Update the CLI to 0.4.0", "error_code": "cli_update_required" }`. A workspace CLI session (`nps_`) gets
+403 `cli_session_not_allowed` on the whole members and invitations router, where an organization session (`npo_`)
+enters.
+
 `doctor` treats an answer as the API's only when it is not a 3xx or HTML and carries a server mark
 (`nouter-api-version`, `request-id`/`x-request-id`, or `request_id` in the JSON body). It prints `<url> (from
 <source>)` on its `server` line, also for `unreachable` and `version not reported`, and reports a non-API answer,
@@ -191,13 +212,14 @@ not printed.
 
 ## Create, rotate and revoke a key
 
-From the SDK, the `client.platform.apiKeys` resource wraps the `/v1/oma/api_keys` routes. The `key` travels only in the
-create and rotate responses. The credential that calls `create` or `rotate` needs `keys:write` (and `keys:admin` for a
-key of someone else); neither the `backend` nor the `ci` preset carries it, so these calls run with the console session
-or with a key minted with `keys:write`.
+From the SDK, the `client.platform.apiKeys` resource wraps the `/v1/oma/api_keys` routes, including `retrieve(id)` for
+`keys get`. The `key` travels only in the create and rotate responses. The credential that calls `create` or `rotate`
+needs `keys:write` (and `keys:admin` for a key of someone else); neither the `backend` nor the `ci` preset carries it,
+so these calls run with the console session or with a key minted with `keys:write`.
 
 ```sh
 nouter-platform keys list --json
+nouter-platform keys get ak_0123456789abcdef --json
 nouter-platform keys create --name acme-backend --preset backend
 nouter-platform keys create --scopes agents:read,usage:read --expires-at 2027-05-30T14:05:27.000Z
 nouter-platform keys create --name acme-sa --service-account-id svac_… --workspace-id wrkspc_…
@@ -212,6 +234,12 @@ and both the table and `--json` print it as RFC 3339 UTC. `--status` (`active`, 
 `--workspace-id`, `--service-account-id` and `--scope` (`workspace` or `organization`) filter in the API query; an
 invalid value exits 64 before the request. `--limit` caps the rows locally (default 30; `--limit 0` prints all).
 
+`keys get <key-id>` reads `GET /v1/oma/api_keys/{id}` (`client.platform.apiKeys.retrieve(id)`) and prints one key,
+without the key value: `ID`, `Name`, `Prefix`, `Type`, `Principal`, `Status`, `Scopes`, `Expires` and `Last used`, one
+per line, with `-` when a value is absent. It needs `keys:read`, like the list. `--json` prints the raw key with the
+dates in RFC 3339. An empty id exits 64 and `.` or `..` exits 1, both before any request; an unknown key or one from
+another workspace gives 404.
+
 `keys create` posts to `POST /v1/oma/api_keys`. `--preset backend|ci` expands `KEY_PRESETS` and cannot be combined with
 `--scopes`; `--expires-at` takes an ISO 8601 instant and `--agent-id` binds the key to one agent.
 `--service-account-id svac_…` mints a key for a service account, and `--workspace-id wrkspc_…` picks the workspace
@@ -220,6 +248,9 @@ API. The new key is printed once on `stdout`, one line, so it can be redirected 
 metadata (id, name, scopes, expiry) goes to `stderr`. With `--json`, `stdout` carries the whole response, `key`
 included. The key never appears in an error message, not even when the server repeats it in the body of a failed
 request.
+
+Organization-scoped keys are created in the Nouter console, not with `keys create`; `keys list --scope organization`
+shows them, and `keys get`, `keys update` and `keys revoke` work on them once they exist.
 
 ```ts
 import { NouterPlatform, KEY_PRESETS } from "@nouter/platform";
@@ -284,7 +315,10 @@ nouter-platform service-accounts archive <service-account-id>
 `update` changes the name, the organization role or both, and `workspaces list|add|remove` manage the membership with
 its three routes (see [resources](resources.md#service-accounts-and-their-workspaces)). `service-accounts list`,
 `federation issuers list` and `federation rules list` follow `next_page` up to `--limit` results (default 30;
-`--limit 0` reads every page). The writes need a person's credential with `service_accounts:admin`.
+`--limit 0` reads every page). In `service-accounts list`, `--workspace-id` filters the list to the accounts that
+are members of that workspace and doesn't choose the workspace; `NOUTER_PLATFORM_WORKSPACE_ID` and the profile's
+`workspaceId` don't filter it. The value goes to the API unchecked and its 404 `workspace_not_found` is shown as
+an error. The writes need a person's credential with `service_accounts:admin`.
 
 `name` matches `^[a-z0-9-]+$` and is unique in the organization; `organization_role` is `developer` or `admin`.
 Archiving is an idempotent soft delete that revokes the keys and federated tokens of the account in the same
@@ -324,6 +358,20 @@ the JWT's remaining life, never under 60 seconds, capped by the issuer and by `F
 denial is always the same `401 authentication_error` with `Authentication failed`; the reason stays in the federation
 auth history, never in the response.
 
+`@nouter/platform` exchanges the same assertion from the same `NOUTER_PLATFORM_*` variables (the value wins over
+the file; an empty variable is unset) and sends the token as `Authorization: Bearer`, without `X-Api-Key`. The
+precedence is constructor options (`apiKey`, `authToken`, `credentials`, `profile`), then `NOUTER_PLATFORM_API_KEY`,
+then `NOUTER_PLATFORM_PROFILE`, then federation, then the active profile and `default`; no `ANTHROPIC_*` variable is
+read. With the rule set and the organization or assertion missing, the constructor throws `WorkloadIdentityError`
+naming the missing variable instead of falling back to the active profile; that is a behavior change for a workload
+that already had the rule set. The official `TokenCache` refreshes at 120/30 seconds and concurrent calls share one
+exchange; the assertion file is reread at each exchange, and a single-use `jti` is cached per process, so two
+processes with the same JWT get `jti_reused`. Exchange failures are `WorkloadIdentityError` (`statusCode`, `body`,
+`requestId`), with the assertion and tokens redacted and fixed messages for network and identity-file errors. Pass an
+explicit `credentials` provider to bring your own token source: it is mutually exclusive with `apiKey`, `authToken`
+and `profile`, and its exchange is the integrator's code, while the SDK sends the resulting Bearer only to the
+client's `baseURL`.
+
 `federation issuers update` and `federation rules update` write with `federation:admin`, and
 `federation rules workspaces list|add|remove` read and write the membership of a rule. The three writes are
 `personOnly` and need elevation from a CLI session; editing an issuer or a rule that backs an admin target from a CLI
@@ -339,6 +387,7 @@ All of these are in `api/openapi.yaml`; the scope is the one the route asks for.
 | Method | Path | Scope |
 | --- | --- | --- |
 | `GET` | `/v1/oma/api_keys` | `keys:read` |
+| `GET` | `/v1/oma/api_keys/{id}` | `keys:read` |
 | `POST` | `/v1/oma/api_keys` | `keys:write` |
 | `PATCH` | `/v1/oma/api_keys/{id}` | `keys:write` (`keys:admin` for a key of someone else) |
 | `DELETE` | `/v1/oma/api_keys/{id}` | `keys:write` (`keys:admin` for a key of someone else) |

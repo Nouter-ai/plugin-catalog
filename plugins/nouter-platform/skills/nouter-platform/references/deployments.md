@@ -71,6 +71,12 @@ that schema, so a change in the contract does not need a CLI release.
 `update` takes a partial document. The fields it sends are replaced and the rest stay as they are; `null` clears
 `budget`, `description`, `metadata`, `resources`, `schedule` and `vault_ids`.
 
+Three refusals belong to the document. A `create` when the organization already has 1000 non-archived deployments
+answers `400 deployment_limit_reached`: existing deployments keep working, and archiving one frees a slot. A `create`
+or `update` that leaves a `schedule` on an agent with `requiresUserProfile: true` answers
+`400 scheduled_deployment_requires_user_profile`. The internal environment the `/openai` runtime creates per session
+answers `400 session_runtime_environment_reserved` on `create` and `update`.
+
 ```sh
 nouter-platform deployments create -f deployment.yaml
 nouter-platform deployments update <deployment-id> -f patch.yaml
@@ -98,8 +104,9 @@ GITHUB_TOKEN=... nouter-platform deployments create -f deployment.yaml
 
 ## Lifecycle
 
-`pause` and `unpause` are reversible and ask no confirmation; a paused deployment does not fire. `archive` asks
-`--yes`, cannot be undone, and leaves the deployment paused for good. `run` fires it now and returns the run it
+`pause` and `unpause` are reversible and ask no confirmation; a paused deployment suppresses autonomous triggers
+(scheduled and event runs), while manual runs remain allowed. `archive` asks `--yes`, cannot be undone, and leaves
+the deployment paused for good; an archived deployment does not run. `run` fires it now and returns the run it
 created; `-f` overrides the run with the document's `initial_events`, `metadata` and `user_profile_id`.
 
 The CLI prints the state the console shows, not the raw `status` (which is only `active` or `paused`): `archived` when
