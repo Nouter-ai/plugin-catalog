@@ -14,9 +14,9 @@ calls to run work on the user's behalf. It is not the Anthropic API. If the requ
 
 - This is Nouter, not Anthropic. If the repo already talks to `@anthropic-ai/sdk` directly, or to
   `api.anthropic.com`, stop and ask: moving a client to Nouter is a decision, not a translation.
-- This guide documents `@nouter/platform-cli` `>=0.21.0 <0.22.0`, in lockstep with `@nouter/platform`. Before you use a
+- This guide documents `@nouter/platform-cli` `>=0.22.0 <0.23.0`, in lockstep with `@nouter/platform`. Before you use a
   command, run `nouter-platform --version`: if the version is outside that range, install the matching one
-  (`npm i -g @nouter/platform-cli@0.21.0`, or the same version as a devDependency of the repo) and check again. The
+  (`npm i -g @nouter/platform-cli@0.22.0`, or the same version as a devDependency of the repo) and check again. The
   paths and flags in this guide are the ones of that range.
 - The code calls Nouter through the SDK `@nouter/platform` (sessions, messages, usage) or the CLI `nouter-platform`
   (agents, environments, keys). Raw HTTP only when the user explicitly asks. `client.platform.request` is the raw
@@ -126,6 +126,7 @@ cursor. `feedback list`, `profile list` and `auth sessions list` take no `--limi
 | `nouter-platform login --api-key` | Read the key from stdin and store it for this API URL |
 | `nouter-platform login --browser` | Log in through the console; a loopback server receives the code, the short console link says when it expires, and the CLI prints the pairing code to compare with the page |
 | `nouter-platform login --paste` | Log in by pasting the `code#state` of a remote session; the short console link says when it expires and the CLI prints the pairing code to compare with the page |
+| `nouter-platform login --workspace-id <workspace-id>` | Sign in to that workspace from the browser or a pasted code; the console preselects it in its workspace picker and the person can change it (if they pick another one, stderr warns with both ids and exit is 0); without the flag, an interactive login sends the workspace saved in the profile in effect and retries once without `workspace_id` if workspaces are disabled; not available with `--device`, `--admin` or `--api-key` |
 | `nouter-platform login --device` | Show a URL and a short code; approve them from any browser, and the CLI waits; not every installation offers it, and `login --paste` is the fallback |
 | `nouter-platform login --admin` | Open the console, or paste a `code#state` with `--paste`, and wait for an organization sign-in; the CLI stores an `admin_session` of 24 hours (1 hour idle) in the profile `admin`, which it does not activate |
 | `nouter-platform login --admin --api-key` | Store an Admin API key from stdin in the profile `admin` without activating it; only `--profile` changes which profile it is and `NOUTER_PLATFORM_PROFILE` does not |
@@ -196,7 +197,7 @@ cursor. `feedback list`, `profile list` and `auth sessions list` take no `--limi
 | `nouter-platform dreams create --memory-store-id <memory-store-id> --session-id <session-id> --model <model-id>` | Start a dream; `--session-id` repeats and takes 1 to 100, and `--output-behavior update_existing` needs `--output-memory-store-id` (`POST /v1/dreams`, `memory:write`) |
 | `nouter-platform dreams archive <dream-id> --yes` | Archive one; it can't be undone, needs `memory:write`, and a CLI session asks to confirm it's you (`POST /v1/dreams/{dreamId}/archive`) |
 | `nouter-platform dreams cancel <dream-id>` | Stop a pending or running dream; it doesn't retry (`POST /v1/dreams/{dreamId}/cancel`, `memory:write`) |
-| `nouter-platform service-accounts list` | List the service accounts |
+| `nouter-platform service-accounts list --workspace-id wrkspc_123` | List the service accounts; `--workspace-id` filters the list to one workspace and doesn't choose the workspace (`GET /v1/oma/service_accounts`, `service_accounts:read`) |
 | `nouter-platform service-accounts create --name ci-runner --organization-role developer` | Create one |
 | `nouter-platform service-accounts archive <service-account-id>` | Archive one |
 | `nouter-platform service-accounts get <service-account-id>` | Show one with its role and status (`GET /v1/oma/service_accounts/{id}`, `service_accounts:read`, an organization credential) |
@@ -230,6 +231,7 @@ cursor. `feedback list`, `profile list` and `auth sessions list` take no `--limi
 | `nouter-platform workspaces members add <workspace-id> --user-id <user-id> --workspace-role <role>` | Add a person to the workspace; an organization CLI session or an Admin API key with `org_workspaces:admin`, and a CLI session asks for elevation (`POST /v1/oma/workspaces/{id}/members`) |
 | `nouter-platform workspaces members update <workspace-id> <user-id> --workspace-role <role>` | Change the role of one member; an organization CLI session or an Admin API key with `org_workspaces:admin`, and a CLI session asks for elevation (`POST /v1/oma/workspaces/{id}/members/{userId}`) |
 | `nouter-platform workspaces members remove <workspace-id> <user-id> --yes` | Remove one member and revoke their keys and sessions; an organization CLI session or an Admin API key with `org_workspaces:admin`, and a CLI session asks for elevation (`DELETE /v1/oma/workspaces/{id}/members/{userId}`) |
+| `nouter-platform workspaces service-accounts list <workspace-id>` | List the service accounts that are explicit members of one workspace; an organization CLI session or personal API key with `service_accounts:read` (`GET /v1/oma/workspaces/{id}/service_accounts`) |
 | `nouter-platform organization users list` | List the members of the organization with their role and key count (`GET /v1/oma/tenants/{tenantId}/members`, `members:read`, an organization credential) |
 | `nouter-platform organization users get <user-id>` | Show one member with their role, key count and creation date (`GET /v1/oma/tenants/{tenantId}/members/{userId}`, `members:read`, an organization credential) |
 | `nouter-platform organization users update <user-id> --role <role> --yes` | Change one member's role; the server applies the rules (an admin can't touch owner or admin, and the last owner is protected) (`PATCH /v1/oma/tenants/{tenantId}/members/{userId}`, `members:admin`, an elevated organization credential) |
@@ -242,6 +244,7 @@ cursor. `feedback list`, `profile list` and `auth sessions list` take no `--limi
 | `nouter-platform organization ip-allowlist get` | Show the IP allowlist of the organization with its ETag; `--json` adds `etag` (`null` without the header) and the value feeds `--if-match`; without a saved list it prints an empty one (`GET /v1/oma/ip_allowlist`, `settings:read`, an organization credential) |
 | `nouter-platform organization ip-allowlist update --ip-range <cidr>` | Replace the whole list; repeat `--ip-range` and set `--description <cidr>=<text>`, `--apply-to-admins` or `--no-apply-to-admins`; it reads the ETag and sends `If-Match` (`--json` returns the new `etag` for `--if-match`), and turning the control on (an empty list becoming non-empty), a removal or a change of `apply_to_admins` needs `--yes` (`PUT /v1/oma/ip_allowlist`, `settings:admin`, an elevated organization credential) |
 | `nouter-platform organization compliance get` | Show the descriptor of the deployment: workspace and inference geos, the default geo, the retention, the subprocessors with their DPA status, the DPA URL, the legal text version and the certifications (`GET /v1/oma/compliance`, `privacy:read`, an organization credential) |
+| `nouter-platform organization compliance update --state enabled` | Turn the Compliance API on or off; it changes the API state, not the descriptor that `get` returns, is idempotent, and asks for `privacy:write` with step-up on an organization session; a disabled request can fail with `compliance_api_in_use` (`POST /v1/oma/compliance_settings`, an elevated organization credential) |
 | `nouter-platform privacy export-requests get <export-request-id> --workspace <workspace-id>` | Show one person's data export request; the route asks for its workspace (`GET /v1/oma/privacy/export_requests/{exportRequestId}`) |
 | `nouter-platform webhooks list` | List the organization webhook endpoints |
 | `nouter-platform webhooks create --url <https-url> --event session.status_idled` | Create an endpoint and print its signing secret once |
@@ -259,7 +262,7 @@ cursor. `feedback list`, `profile list` and `auth sessions list` take no `--limi
 | `nouter-platform telemetry-destinations workspaces list <destination-id>` | List the workspaces on a destination's list, newest first, up to `--limit` (default 30; 0 for all) (`GET /v1/oma/telemetry_destinations/{id}/workspaces`, `telemetry:read`, an organization credential) |
 | `nouter-platform telemetry-destinations workspaces add <destination-id> --workspace-id <workspace-id>` | Add one workspace to the list; it is idempotent, elevates and a destination with type `all` has no list (`POST /v1/oma/telemetry_destinations/{id}/workspaces/{workspaceId}`, `telemetry:read`, an elevated organization credential) |
 | `nouter-platform telemetry-destinations workspaces remove <destination-id> <workspace-id>` | Remove one workspace from the list without asking; a workspace that isn't on the list gives 404 (`DELETE /v1/oma/telemetry_destinations/{id}/workspaces/{workspaceId}`, `telemetry:read`, an elevated organization credential) |
-| `nouter-platform apply -f ./acme --dry-run` | Plan the files and a skill directory; drop `--dry-run` to apply them; `-f -` reads YAML documents from stdin once and can combine with files. The five kinds are `agent`, `environment`, `skill`, `vault` and `memory_store` (`deployment` is not one); a vault matches by `name` (sent as `display_name`; a `display_name` field in the document is ignored with a warning on stderr) and its plan and errors never print credential values. Text values starting with `@` read a local file (`@path`, `@file://`, `@data://`) relative to the document and inside the project tree, at most 1 MiB per file and 4 MiB per run; only pass documents from stdin that you trust. An agent accepts up to 20 `mcp_servers`, each with a `name` of 1 to 255 characters and a `url` of up to 2048 characters; the server rejects anything over these limits |
+| `nouter-platform apply -f ./acme --dry-run` | Plan the files and a skill directory; drop `--dry-run` to apply them; `-f -` reads YAML documents from stdin once and can combine with files. The five kinds are `agent`, `environment`, `skill`, `vault` and `memory_store` (`deployment` is not one); a vault matches by `name` (sent as `display_name`; a `display_name` field in the document is ignored with a warning on stderr) and its plan and errors never print credential values. Text values starting with `@` read a local file (`@path`, `@file://`, `@data://`) relative to the document and inside the project tree, at most 1 MiB per file and 4 MiB per run; only pass documents from stdin that you trust. An agent accepts up to 20 `mcp_servers`, each with a `name` of 1 to 255 characters and a `url` of up to 2048 characters; the server rejects anything over these limits; a skill directory over 30 MiB (31,457,280 bytes) uncompressed is rejected locally before any request, as in `skills create`; `--dry-run` only warns |
 | `nouter-platform skills list` | List the skills of the workspace, with the source and the latest version (`GET /v1/skills`, `skills:read`) |
 | `nouter-platform skills get <skill-id>` | Show one skill with its source, latest version and dates (`GET /v1/skills/{skillId}`, `skills:read`) |
 | `nouter-platform skills create <path>` | Upload a skill directory or a `.zip` and print its id and display name; `--display-name` sets the label, a repeated one stops the upload unless `--allow-duplicate-name`; needs `skills:write` (`POST /v1/skills`) |
@@ -296,10 +299,10 @@ cursor. `feedback list`, `profile list` and `auth sessions list` take no `--limi
 | `nouter-platform deployments get <deployment-id>` | Show one deployment with its state, schedule, last run and next runs (`GET /v1/deployments/{deploymentId}`) |
 | `nouter-platform deployments create -f <path\|->` | Create one from a YAML or JSON document; `-` reads it from stdin, and a `${VAR}` token comes from the environment (`POST /v1/deployments`) |
 | `nouter-platform deployments update <deployment-id> -f <path\|->` | Update it with a partial document; `-` reads it from stdin (`POST /v1/deployments/{deploymentId}`) |
-| `nouter-platform deployments pause <deployment-id>` | Pause it; a paused deployment does not run (`POST /v1/deployments/{deploymentId}/pause`) |
+| `nouter-platform deployments pause <deployment-id>` | Pause it; autonomous triggers (scheduled and event runs) are suppressed, while manual runs remain allowed (`POST /v1/deployments/{deploymentId}/pause`) |
 | `nouter-platform deployments unpause <deployment-id>` | Unpause it (`POST /v1/deployments/{deploymentId}/unpause`) |
 | `nouter-platform deployments archive <deployment-id> --yes` | Archive it; it can't be undone and stays paused (`POST /v1/deployments/{deploymentId}/archive`) |
-| `nouter-platform deployments run <deployment-id> -f <path\|->` | Run it now; `-f` sends the YAML or JSON document as the body (`initial_events`, `metadata`, `user_profile_id`), `-` reads it from stdin, and without it the deployment's own values are used; a paused or archived one does not run (`POST /v1/deployments/{deploymentId}/run`) |
+| `nouter-platform deployments run <deployment-id> -f <path\|->` | Run it now; `-f` sends the YAML or JSON document as the body (`initial_events`, `metadata`, `user_profile_id`), `-` reads it from stdin, and without it the deployment's own values are used; an active or paused one runs, an archived one does not (`POST /v1/deployments/{deploymentId}/run`) |
 | `nouter-platform deployment-runs list --trigger event` | List the runs, filtered by deployment, agent, trigger and outcome (`GET /v1/deployment_runs`) |
 | `nouter-platform deployment-runs get <run-id>` | Show one run with its trigger, session or error (`GET /v1/deployment_runs/{deploymentRunId}`) |
 | `nouter-platform trigger-events send -f <path\|->` | Send an event that runs a deployment, from a YAML or JSON document with one object (`-` reads it from stdin) (`POST /v1/trigger_events`, `triggers:write`); the idempotency key goes in the body, and the CLI prints it on stderr |
@@ -311,15 +314,22 @@ cursor. `feedback list`, `profile list` and `auth sessions list` take no `--limi
 | `nouter-platform files upload <path>` | Upload one file of less than 25 MiB (26,214,400 bytes); a file you upload can't be downloaded again (`POST /v1/files`, needs `files:write`) |
 | `nouter-platform files download <file-id>` | Write one file to `-o` or `./<filename>`, in 0600, never overwriting without `--force` (`GET /v1/files/{fileId}/content`, needs `files:read`) |
 | `nouter-platform files delete <file-id> --yes` | Delete one file for good (`DELETE /v1/files/{fileId}`, needs `files:admin`) |
-| `nouter-platform messages create --model <model-id> --message <json> --max-tokens <n>` | Send messages and print the text; `--model` takes an id or an alias and the response keeps the string sent; an API key with `messages:write`, and an organization key chooses the workspace with `--workspace-id` (`POST /v1/messages`) |
-| `nouter-platform messages count-tokens --model <model-id> --message <json>` | Count the tokens of a message without creating it, with the same key and `messages:write` (`POST /v1/messages/count_tokens`) |
+| `nouter-platform messages create --model <model-id> --message <json> --max-tokens <n>` | Send messages and print the text; `--model` takes an id or an alias and the response keeps the string sent; a credential with `messages:write`: a workspace API key, an organization key with `--workspace-id`, a federation token, or a bearer by `--auth-token-stdin`; a CLI session fails locally (`POST /v1/messages`) |
+| `nouter-platform messages count-tokens --model <model-id> --message <json>` | Count the tokens of a message without creating it, with the same credential and `messages:write` (`POST /v1/messages/count_tokens`) |
+| `nouter-platform messages batches create --body <path\|->` | Create a Message Batch from a JSON `{"requests":[...]}` of up to 100,000 requests and 256 MiB, sent as a stream and never retried; needs `messages:write` and depends on the environment (`POST /v1/messages/batches`) |
+| `nouter-platform messages batches list` | List the workspace's batches newest first, up to `--limit` results (default 30; `--limit 0` for every page), with `--before-id` (more recent) or `--after-id` (older) as the cursor (`GET /v1/messages/batches`) |
+| `nouter-platform messages batches get <batch-id>` | Show one batch and poll it; another workspace's batch is a 404 (`GET /v1/messages/batches/{batchId}`) |
+| `nouter-platform messages batches cancel <batch-id>` | Cancel a batch before it ends; idempotent while `canceling`, a 400 once `ended` (`POST /v1/messages/batches/{batchId}/cancel`) |
+| `nouter-platform messages batches delete <batch-id> --yes` | Delete an `ended` batch for good; an in-progress one is a 400 and `--yes` is required (`DELETE /v1/messages/batches/{batchId}`) |
+| `nouter-platform messages batches results <batch-id>` | Stream the JSONL one result per line; `-o` writes in 0600 and never overwrites without `--force` (`GET /v1/messages/batches/{batchId}/results`) |
 | `nouter-platform usage --days 7 --group-by day,model` | Read the usage and the cost, one page at a time; `--bucket 1m\|1h\|1d`, `--order-by total_tokens\|output_tokens\|uncached_input_tokens\|requests\|time`, `--order asc\|desc`, and the contract's filters: `--api-key-id`, `--model`, `--actor-id`, `--actor-type`, `--environment-id`, `--deployment-id`, `--inference-geo`, `--speed`, `--context-window`, `--agent-id`, `--service-tier`, `--user-profile` and `--workspace-id` (`GET /v1/oma/usage`) |
 | `nouter-platform usage cost --since 2026-11-01 --until 2026-11-30 --group-by model` | Read the organization's cost report up to `--limit` rows (default 30; `--limit 0` for every page; `--page-size` 1 to 1000, default 1000, sets the page), in cents with six decimals; filters `--workspace-id`, `--model`, `--agent-id`, `--session-id`, `--actor-id`, `--actor-type`, `--user-profile`, `--service-tier`, `--token-type`, `--environment-id`, `--deployment-id`, `--inference-geo`, `--speed`, `--api-key-id` and `--cost-type` (`GET /v1/oma/cost`, `usage:read`) |
 | `nouter-platform usage limits --agent-id <agent-id>` | Read the effective usage limits of the organization, or of an agent |
 | `nouter-platform usage limits set --org-month 200 --yes` | Set or clear the spend limits in dollars; the elevated session of an owner or an admin, or an Admin API key with `settings:admin` (`POST /v1/oma/usage_limits`) |
 | `nouter-platform usage rate-limits` | Read the deployment's request limits per minute and per day, and one entry per API key |
 | `nouter-platform keys list` | List the organization API keys with their type (`workspace` or `environment`) and principal, without the key value; `LAST USED` is updated at most every 5 minutes; `--status`, `--workspace-id`, `--service-account-id` and `--scope` filter in the API query (`GET /v1/oma/api_keys`) |
-| `nouter-platform keys create --name acme --preset backend` | Create a key and print it once |
+| `nouter-platform keys get <key-id>` | Show one API key by id without the key value: `ID`, `Name`, `Prefix`, `Type`, `Principal`, `Status`, `Scopes`, `Expires` and `Last used` (`-` when absent); `--json` prints the raw key with dates in RFC 3339 (`GET /v1/oma/api_keys/{id}`, `keys:read`) |
+| `nouter-platform keys create --name acme --preset backend` | Create a workspace key and print it once; organization-scoped keys are created in the Nouter console, and the CLI lists them with `keys list --scope organization` |
 | `nouter-platform keys rotate <key-id> --grace-period-seconds 3600 --yes` | Rotate a key with a grace period and print the new one once |
 | `nouter-platform keys revoke <key-id> --yes` | Revoke a key; warns when it is the key this process uses |
 | `nouter-platform keys update <key-id> --status disabled` | Rename a key or enable/disable it; the scopes are not edited, they are rotated (`PATCH /v1/oma/api_keys/{id}`, `keys:write`, an elevated CLI session) |
@@ -512,10 +522,12 @@ a pending or running dream and does not retry. Archiving or canceling a dream th
   `organization invites list` and `feedback list` print an object, so there the path runs on the whole object
   (`--transform 'data.#.email'`), not per item.
 - Global flags work on every command: `--base-url <url>` picks the API host for the run, and `--workspace-id
-  <wrkspc_...>` picks the workspace of `messages create` and `messages count-tokens` as `anthropic-workspace-id`
+  <wrkspc_...>` picks the workspace of `messages create`, `messages count-tokens` and `messages batches` as
+  `anthropic-workspace-id`
   (`--workspace-id` > `NOUTER_PLATFORM_WORKSPACE_ID` > the profile's `workspaceId`, which is not applied when
   `NOUTER_PLATFORM_API_KEY` wins; the variable also feeds the federation exchange). A command with its own
-  `--workspace-id` keeps it; any other command with the global exits 64.
+  `--workspace-id` keeps it (in `service-accounts list` it filters the list and doesn't choose the workspace);
+  any other command with the global exits 64.
 - `--format-error auto|json|jsonl|pretty|yaml` and `--transform-error <path>` format the error envelope on stderr in
   any command, with or without `--json`; `--format-error` wins over `--json` and `--format` for errors. `pretty` is
   the same view for people as `auto`, and with `--transform` or `-r` both turn into `json`. `--transform-error` runs
@@ -531,9 +543,11 @@ a pending or running dream and does not retry. Archiving or canceling a dream th
 - The `organization` commands take an organization credential: `login --admin` or an Admin API key. The writes
   elevate and don't retry. `invites create` and `invites resend` print the link, which carries the token: treat it as
   a credential; the bare token only comes out with `--json`.
-- The six batch routes are in the contract but mount only with `MESSAGE_BATCHES_ENABLED`, which is not on in the
-  environments yet: they wait for their own stage. Do not call one from memory; [pending](references/pending.md) has
-  the owner and the plan.
+- `messages batches` depends on the environment: enabled in staging and off in prod, where the routes answer 404 and
+  the 404 of `create` and `list` adds `Message Batches may be disabled in this environment.`. A batch takes from 1 to
+  100,000 requests, at most 256 MiB, expires 24 hours after creation, bills at half the list price and keeps its
+  results for 29 days. `create` sends the body as a stream and never retries; `results` streams JSONL and never
+  follows the `results_url` of the batch.
 - `sessions` reads agent sessions, not the login sessions of `auth sessions`, and it needs a **workspace** credential:
   an organization key gets a 403 `workspace_required`.
 - `files upload` takes one regular file (a FIFO or a device is refused) of less than 25 MiB (26,214,400 bytes),
@@ -608,11 +622,15 @@ a pending or running dream and does not retry. Archiving or canceling a dream th
 - `models list` reads with a login session; a workspace key needs `models:read` (the `backend` preset does not include
   it, and `GET /v1/models` also accepts `messages:write`). An Admin API key does not work: it has no `models:read` and
   the catalogue route is workspace-scoped.
-- `messages create` and `messages count-tokens` need an API key with `messages:write`, not a CLI session of `login`,
-  and the `backend` and `ci` presets do not include that scope. A workspace key uses its workspace; an organization
-  inference key with `messages:write` picks it with `--workspace-id wrkspc_123` (`anthropic-workspace-id`), or with
-  `NOUTER_PLATFORM_WORKSPACE_ID` / the profile's `workspaceId` (not applied when `NOUTER_PLATFORM_API_KEY` wins);
-  without a workspace the server answers 400. `--max-tokens 0` pre-warms the prompt cache without generating a
+- `messages create`, `messages count-tokens` and the six `messages batches` commands need a credential with
+  `messages:write`; a CLI session of `login`
+  (`nps_`/`npo_`) fails in the CLI before the request, and the `backend` and `ci` presets do not include that scope.
+  A workspace key uses its workspace; an organization inference key with `messages:write` picks it with
+  `--workspace-id wrkspc_123` (`anthropic-workspace-id`), or with `NOUTER_PLATFORM_WORKSPACE_ID` / the profile's
+  `workspaceId` (not applied when `NOUTER_PLATFORM_API_KEY` wins); without a workspace the server answers 400. A
+  federation token (`NOUTER_PLATFORM_FEDERATION_*`) is sent as `Authorization: Bearer`; its workspace comes from the
+  exchange and the header, if sent, must match or the server answers 404. An API key or token piped with
+  `--auth-token-stdin` also goes as Bearer. `--max-tokens 0` pre-warms the prompt cache without generating a
   response: the answer has `content: []`, `stop_reason: "max_tokens"` and the `usage`; put `cache_control` on the
   last block shared with the follow-up request (the `system` array or the tools, not the placeholder message) and
   keep the same thinking and `output_config.effort` as the follow-up. A pre-warm bills the cache write when the
@@ -622,6 +640,9 @@ a pending or running dream and does not retry. Archiving or canceling a dream th
 - The two `messages` commands take the core flags plus `--body`: the fields without a flag (`tools`, `thinking`,
   `output_config`, `cache_control`, `metadata`, `inference_geo`) travel in the `--body` JSON, and `stream` is not part
   of this stage.
+- `messages batches create` takes its body only from `--body <path|->`, a JSON `{"requests":[...]}`; `list` takes
+  `--limit`, `--before-id` and `--after-id`; `delete` needs `--yes`; and `results` takes `-o <path>` and `--force`,
+  not `--json`, `--format`, `--transform` or `-r` together with `-o`, and streams one result per line with them.
 - `privacy export-requests get` reads with an **Admin API key** with `privacy:read` or `privacy:write`, which an
   owner or an admin creates. A CLI session or a workspace key gets a 403 `organization_required`, and the route also
   asks for `--workspace`.
@@ -705,7 +726,9 @@ a pending or running dream and does not retry. Archiving or canceling a dream th
   `name` and optional `metadata`; credentials are created with `vaults credentials`, not in the document, and the plan
   and errors never print their values. The memories of a store are files under `/`; their content goes by
   `--content-file` when it is long, and it is measured in UTF-8 bytes against 102,400 before the request, so the limit
-  is not the character count. `-f -` reads YAML documents from stdin once and can combine with files.
+  is not the character count. `-f -` reads YAML documents from stdin once and can combine with files. A skill package
+  over 30 MiB (31,457,280 bytes) uncompressed is rejected locally before any request, as in `skills create`;
+  `--dry-run` only warns.
 - Text values of the four `apply` documents starting with `@` read a local file: `@path` sends text when it is UTF-8
   without NUL and base64 otherwise, `@file://` forces text, `@data://` forces base64, and `\@` keeps a literal `@`.
   Paths resolve from the real directory of the document (the current directory for `-f -`) inside its project tree

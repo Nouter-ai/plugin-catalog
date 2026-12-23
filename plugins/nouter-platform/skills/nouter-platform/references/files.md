@@ -38,7 +38,10 @@ a FIFO, a device, an unreadable path and a file of 26,214,400 bytes or more are 
 `--mime-type` must be a
 `type/subtype` with the token characters of RFC 9110: a value with a CRLF, a `;`, a space or no subtype is a usage
 error. The server compares the `content-length` of the whole multipart, so a file just below the limit can still
-get a 413; it comes out as `request_too_large`.
+get a 413; it comes out as `request_too_large`. From the part's filename the server keeps the last component, and an
+absent or empty name becomes `unnamed` (plus the extension of a known MIME type); the stored name must be 1 to 500
+code points without control characters, or the upload answers 400 `invalid_request_error` with
+`error.details.error_code: "invalid_filename"`.
 
 **A file you upload stays `downloadable: false`**, like the reference: `files download` reads it in
 `retrieveMetadata` and refuses it before asking for the content. Only files a tool created can be downloaded.

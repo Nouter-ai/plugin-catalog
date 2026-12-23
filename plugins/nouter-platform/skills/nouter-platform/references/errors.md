@@ -39,8 +39,9 @@ The `text` family of `/v1/oma` —the API keys, the model cards, `me`…— uses
   `529`, and `false` for the rest, with two exceptions that also send `x-should-retry: false`: a `504` from the timeout
   of a write, and a `503` that left an `Idempotency-Key` in "might have applied".
 - `details.error_code` is the stable code of the cause (`scope_insufficient`, `admin_required`, `quota_exhausted`,
-  `spend_limit_reached`, `api_key_rate_limited`, `skill_not_found`, `agent_archived_error`…). A client shows an
-  `error.type` or a code it does not know as it comes instead of breaking: the list can grow.
+  `spend_limit_reached`, `api_key_rate_limited`, `skill_not_found`, `agent_archived_error`, `internal_error` on a 500
+  `api_error` when the feedback intake cannot compute the person's pseudonyms…). A client shows an `error.type` or a
+  code it does not know as it comes instead of breaking: the list can grow.
 
 ## `PlatformApiError`
 

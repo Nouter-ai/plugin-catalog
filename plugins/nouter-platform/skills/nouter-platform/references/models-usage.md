@@ -48,6 +48,16 @@ only an `api_key_preview`. The cards are configured by an owner or an admin, and
 default card (`is_default: true`) is resolved when the agent is saved, not on every turn, so changing the default does
 not touch agents already created.
 
+Saving a card with `POST /v1/oma/model_cards` or `POST /v1/oma/model_cards/{id}` answers 400
+`{ "error": ..., "error_code": "invalid_provider" }` when `provider` is not a non-empty string; the list answers 400
+`{ error: { type: "invalid_request_error", code: "invalid_timestamp", message } }` for a `created_after` or
+`created_before` that is not an ISO-8601 timestamp. Saving an agent or starting a session whose model the policy
+rejects answers 400 `invalid_request_error` with `error.details.error_code` set to one of `model_not_enabled`,
+`model_not_external_eligible`, `model_pricing_required`, `model_speed_not_supported`,
+`model_speed_not_external_eligible`, `model_effort_not_supported`, `model_card_credential_missing` (an Anthropic card
+with no key of its own and no auth header) or `model_card_api_not_allowed` (a card whose API is outside the egress
+guard).
+
 ## The usage
 
 `GET /v1/oma/usage` reads the ledger. Send `days=7|30|90` or an explicit `starting_at`/`ending_at` (at most 366 days),
@@ -182,6 +192,13 @@ not.
 `GET /v1/oma/usage_limits/notices` lists the 80 % and 100 % notices already sent, newest first, with the level, the
 subject, the period, the threshold, the limit that was crossed and `sent_at` in RFC 3339. `kind`, `subject_id`,
 `threshold`, `period` and `since` filter it. It does not carry the spend: read it in `/usage_limits/consumption`.
+`PUT /v1/oma/usage_limits/user_month` writes up to 500 member overrides at once, atomically (`limits[]` with `user_id`
+and `max_cost_micros` in micro-USD or `null`). More than 500 rows answers 400 `too_many_limits`; one bad row rejects
+the whole request with 400 `invalid_limit_row` and its `details.errors[]` carries `invalid_user_id`,
+`invalid_limit_amount`, `duplicate_user_id` or `unknown_member`. `GET /v1/oma/usage_limits/user_month?user_id=<id>`
+and `DELETE /v1/oma/usage_limits/user_month/{userId}` answer 404 `unknown_member` for a person who is not a member of
+the organization. The notices filters answer 400 `unknown_limit_kind`, `invalid_subject_id`, `invalid_threshold` (80
+or 100), `invalid_period` (`YYYY-MM` or `YYYY-MM-DD`) or `invalid_since` (RFC 3339).
 
 ```ts
 const limits = await client.platform.usageLimits.get({ agent_id: "agent_01assistant" });
@@ -211,12 +228,34 @@ for (const entry of rateLimits.data) {
 
 The organization's ceiling is `GET /v1/oma/rate_limits/organization`: the effective value per model and limiter and
 the deployment default it inherits (`source: "deployment"`), with the override a workspace sets in
-`GET /v1/oma/workspaces/{id}/rate_limits`. The organization's rate limit groups are
-`GET /v1/oma/rate_limits/organization/groups`: one entry per group (`type: "rate_limit"`, `group`, `models` with the
-visible model ids and aliases, `null` for `batch` and `web_search`, and `limits` with the active ceilings).
-`group_type` filters by group type, `model` returns the single entry that contains a model id or alias (404
-`model_not_found`), and `limit` (1 to 1000) and `page` page the list. Reading either needs `org_workspaces:read`;
-with a session cookie only an owner or an admin, and a workspace key gets 403 `organization_required`.
+`GET /v1/oma/workspaces/{id}/rate_limits`. `effective_value` and `org_limit` are the deployment ceiling, so they are
+positive and `null` when the limiter is off. The ceiling and workspace routes publish the legacy limiter names,
+including `input_tokens_per_minute` for the cache-aware input limiter;
+`POST /v1/oma/workspaces/{id}/rate_limits` also accepts `input_tokens_per_minute_cache_aware` as an alias of the same
+limiter and still publishes `input_tokens_per_minute`.
+
+`POST /v1/oma/workspaces/{id}/rate_limits` takes a partial `limits[]`: `model` is a workspace model id, alias or `*`,
+and `value` is `null` (clear the override and inherit) or an integer `0` or greater. A `0` is a real ceiling that
+blocks every model of the group in that workspace; `value` and `effective_value` may be `0`, while `org_limit` is the
+deployment ceiling and is `null` when the limiter is off. A value above the organization ceiling is stored and the
+lower of the two is enforced. A value set for a model is stored for its `model_group`, so every model of the group
+shares it and the responses expand one line per model id. A known limiter that Nouter does not measure yet returns 400
+`unsupported_limiter`; a `batch` or `web_search` group returns 400 `unsupported_group_type`; a model without a rate
+limit group returns 400 `invalid_model`. A `value` that is negative, decimal, text or above the limiter's maximum
+answers 400 `invalid_rate_limit`.
+
+The organization's rate limit groups are `GET /v1/oma/rate_limits/organization/groups`: one entry per group
+(`type: "rate_limit"`, `group`, `models` with the visible model ids and aliases, `null` for `batch` and `web_search`,
+and `limits` with the active ceilings), with the reference limiter names: `input_tokens_per_minute_cache_aware` in
+place of the legacy `input_tokens_per_minute`. `batch` and `web_search` have `limits: []` because Nouter has no
+configurable limiter for them yet; a `model_group` whose deployment ceilings are all `0` also has `limits: []`. An
+empty `limits: []` does not mean "no limit": a `model_group` with `limits: []` (including one whose deployment ceilings
+are all `0` or off) can still have a workspace override set, while `batch` and `web_search` reject workspace overrides
+with 400 `unsupported_group_type`. Batch requests are governed by the organization's concurrency
+(`maxInFlightPerOrg`). `group_type` filters by group type, `model` returns the single entry that contains a model id
+or alias (404 `model_not_found`), and `limit` (1 to 1000) and `page` page the list. An unknown `group_type` is 400
+`invalid_group_type`. Reading these routes needs `org_workspaces:read`; with a session cookie only an owner or an
+admin, and a workspace key gets 403 `organization_required`.
 
 ```ts
 const groups = await client.platform.rateLimits.listOrganizationGroups({ group_type: "model_group" });
@@ -230,12 +269,15 @@ whole object.
 
 A `429` is `rate_limit_error` and carries `Retry-After` in seconds. Wait that long instead of retrying in a loop; the
 spend limits are soft, so several requests already in flight can cross the limit. The codes depend on what tripped:
-`quota_exhausted`, `spend_limit_reached`, `daily_session_quota`, `rate_limited`, `stream_limit_reached` or
-`api_key_rate_limited`. The envelopes and the retry policy are in [errors](errors.md).
+`quota_exhausted`, `spend_limit_reached`, `daily_session_quota`, `rate_limited`, `stream_limit_reached`,
+`workspace_rate_limited` or `api_key_rate_limited`. When `/v1/messages` cannot read a workspace rate limit that has a
+ceiling, it fails closed with 503 `api_error`, `Retry-After: 5` and
+`error.details.error_code: "rate_limit_unavailable"`. The envelopes and the retry policy are in [errors](errors.md).
 
 ## API routes
 
-All of these are in `api/openapi.yaml`. Writing the limits needs `settings:admin`; reading them is `usage:read`.
+All of these are in `api/openapi.yaml`; each route requires the scope in the table. Writing `/v1/oma/usage_limits`
+needs `settings:admin` (see above).
 
 | Method | Path | Scope |
 | --- | --- | --- |
@@ -250,6 +292,8 @@ All of these are in `api/openapi.yaml`. Writing the limits needs `settings:admin
 | `GET` | `/v1/oma/rate_limits` | `usage:read` |
 | `GET` | `/v1/oma/rate_limits/organization` | `org_workspaces:read` |
 | `GET` | `/v1/oma/rate_limits/organization/groups` | `org_workspaces:read` |
+| `GET` | `/v1/oma/workspaces/{id}/rate_limits` | `org_workspaces:read` |
+| `POST` | `/v1/oma/workspaces/{id}/rate_limits` | `org_workspaces:admin` |
 
 ## Pitfalls
 
@@ -258,3 +302,8 @@ All of these are in `api/openapi.yaml`. Writing the limits needs `settings:admin
 - A `max_cost_micros: null` is not zero: it inherits from the next level up, and `null` on the organization inherits the
   deployment default.
 - A `429` carries `Retry-After`; the spend limits are soft, so the limit can be crossed by requests already in flight.
+- A workspace override of `0` blocks the group (`429 workspace_rate_limited`); it is not "off" or "inherit". `null`
+  clears the override. `batch` and `web_search` list `limits: []` because Nouter has no configurable limiter yet; that
+  does not mean unlimited, and those groups reject workspace overrides with 400 `unsupported_group_type`. A
+  `model_group` with `limits: []` (including one whose deployment ceilings are `0`) is also not unlimited and can still
+  take a workspace override.
