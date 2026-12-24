@@ -14,9 +14,9 @@ calls to run work on the user's behalf. It is not the Anthropic API. If the requ
 
 - This is Nouter, not Anthropic. If the repo already talks to `@anthropic-ai/sdk` directly, or to
   `api.anthropic.com`, stop and ask: moving a client to Nouter is a decision, not a translation.
-- This guide documents `@nouter/platform-cli` `>=0.22.0 <0.23.0`, in lockstep with `@nouter/platform`. Before you use a
+- This guide documents `@nouter/platform-cli` `>=0.23.0 <0.24.0`, in lockstep with `@nouter/platform`. Before you use a
   command, run `nouter-platform --version`: if the version is outside that range, install the matching one
-  (`npm i -g @nouter/platform-cli@0.22.0`, or the same version as a devDependency of the repo) and check again. The
+  (`npm i -g @nouter/platform-cli@0.23.0`, or the same version as a devDependency of the repo) and check again. The
   paths and flags in this guide are the ones of that range.
 - The code calls Nouter through the SDK `@nouter/platform` (sessions, messages, usage) or the CLI `nouter-platform`
   (agents, environments, keys). Raw HTTP only when the user explicitly asks. `client.platform.request` is the raw
@@ -61,9 +61,8 @@ export NOUTER_PLATFORM_BASE_URL=https://platform.nouter.ai
 printf '%s' "$NOUTER_PLATFORM_API_KEY" | nouter-platform login --api-key
 ```
 
-The global install takes the promoted `latest` tag: a release goes to `next` first and is promoted to `latest`
-separately, after a 48-hour minimum and only when production serves the API version it needs.
-`npm i -g @nouter/platform-cli@next` opts into the newer train.
+The global install takes the recommended `latest` tag; `next` carries the next version while it is verified.
+`npm i -g @nouter/platform-cli@next` opts into it.
 
 `login --browser` is the other way in. `whoami` says who the key is, and `auth status` says which credential the CLI
 would use, without printing it.
@@ -126,8 +125,8 @@ cursor. `feedback list`, `profile list` and `auth sessions list` take no `--limi
 | `nouter-platform login --api-key` | Read the key from stdin and store it for this API URL |
 | `nouter-platform login --browser` | Log in through the console; a loopback server receives the code, the short console link says when it expires, and the CLI prints the pairing code to compare with the page |
 | `nouter-platform login --paste` | Log in by pasting the `code#state` of a remote session; the short console link says when it expires and the CLI prints the pairing code to compare with the page |
-| `nouter-platform login --workspace-id <workspace-id>` | Sign in to that workspace from the browser or a pasted code; the console preselects it in its workspace picker and the person can change it (if they pick another one, stderr warns with both ids and exit is 0); without the flag, an interactive login sends the workspace saved in the profile in effect and retries once without `workspace_id` if workspaces are disabled; not available with `--device`, `--admin` or `--api-key` |
-| `nouter-platform login --device` | Show a URL and a short code; approve them from any browser, and the CLI waits; not every installation offers it, and `login --paste` is the fallback |
+| `nouter-platform login --workspace-id <workspace-id>` | Sign in to that workspace from the browser or a pasted code; the sign-in is bound to that workspace (the console shows it without a picker and rejects any other with 400 `workspace_mismatch`); without the flag, an interactive login sends the workspace saved in the profile in effect, which is also bound, and retries once without `workspace_id` if workspaces are disabled; to use another workspace sign in under a new profile, change the profile's workspace or pass another `--workspace-id`; not available with `--device`, `--admin` or `--api-key` |
+| `nouter-platform login --device` | Show a URL, a short code and how long it lasts, and wait for the approval from any browser; a remote session without a mode flag uses it (on Linux without a display and without a TTY, `CI` fails fast and points to workload identity federation or an API key, and without `CI` it uses the device flow); `--paste` is the alternative; not every installation offers it, and an interactive terminal without `--json` falls back to paste while `--json` or no TTY exits 75 |
 | `nouter-platform login --admin` | Open the console, or paste a `code#state` with `--paste`, and wait for an organization sign-in; the CLI stores an `admin_session` of 24 hours (1 hour idle) in the profile `admin`, which it does not activate |
 | `nouter-platform login --admin --api-key` | Store an Admin API key from stdin in the profile `admin` without activating it; only `--profile` changes which profile it is and `NOUTER_PLATFORM_PROFILE` does not |
 | `nouter-platform logout` | Revoke the CLI session of the profile in effect and remove its credential |
@@ -150,6 +149,8 @@ cursor. `feedback list`, `profile list` and `auth sessions list` take no `--limi
 | `nouter-platform doctor` | Compare the API version this CLI embeds with the `nouter-api-version` the server serves and show the skew; exits 0 within one minor, 1 incompatible and 2 unreachable, and `--json` prints `{cli, server, skew}` with `server.base_url_source` |
 | `nouter-platform agents list [--include-archived]` | List the agents; with `--include-archived` the table adds an `ARCHIVED` column (`yes` or `-`) |
 | `nouter-platform agents get <agent-id>` | Show one agent |
+| `nouter-platform agents create --name <name> --model <model>` | Create one (`POST /v1/agents`, `agents:write`); a model is required, via `--model` or the `--body` document; `--system`, `--description`, `--tool`, `--mcp-server`, `--skill`, `--metadata`, `--multiagent` and `--body` carry the body |
+| `nouter-platform agents update <agent-id>` | Update one and replace only what you pass (`POST /v1/agents/{agentId}`, `agents:write`); `--body`, the same flags, and `--version` to guard against concurrent overwrites |
 | `nouter-platform agents archive <agent-id> --yes` | Archive one; needs `agents:admin` or an elevated session |
 | `nouter-platform agents versions <agent-id>` | List up to `--limit` versions (default 30; `--limit 0` for every page) with their date and model (`GET /v1/agents/{agentId}/versions`, `agents:read`) |
 | `nouter-platform environments list [--include-archived]` | List the environments; with `--include-archived` the table adds an `ARCHIVED` column (`yes` or `-`) |
@@ -238,7 +239,7 @@ cursor. `feedback list`, `profile list` and `auth sessions list` take no `--limi
 | `nouter-platform organization users remove <user-id> --yes` | Remove one member and revoke their keys; it is not idempotent, so a retry gives 404 (`DELETE /v1/oma/tenants/{tenantId}/members/{userId}`, `members:admin`, an elevated organization credential) |
 | `nouter-platform organization invites list` | List the pending and expired invitations with their role and expiration; accepted ones are not in the list (`GET /v1/oma/tenants/{tenantId}/invitations`, `members:admin`, an organization credential) |
 | `nouter-platform organization invites get <invite-id>` | Show one invitation with its real status and who accepted it; a revoked one gives 404 (`GET /v1/oma/tenants/{tenantId}/invitations/{invitationId}`, `members:admin`, an organization credential) |
-| `nouter-platform organization invites create --email <email> --role <role>` | Create an invitation and print its link; it is additive, so each call creates another invitation and another link (`POST /v1/oma/tenants/{tenantId}/invitations`, `members:admin`, an elevated organization credential) |
+| `nouter-platform organization invites create --email <email> [--email <email>]... --role <role>` | Create one invitation or an atomic batch of up to 50 emails with the same role; a batch prints a table per email with whether its email was sent and its link, `--json` returns `{ data }`, and the notes (no link or unsent email) go to stderr; it is additive, so each call creates new invitations and links (`POST /v1/oma/tenants/{tenantId}/invitations`, `members:admin`, an elevated organization credential) |
 | `nouter-platform organization invites resend <invite-id>` | Resend an invitation: creates a new invitation with a new link and expires the previous one; an accepted or non-resendable invitation gives 409, and an admin cannot resend owner or admin invitations (`POST /v1/oma/tenants/{tenantId}/invitations/{invitationId}/resend`, `members:admin`, an elevated organization credential) |
 | `nouter-platform organization invites delete <invite-id> --yes` | Revoke one pending invitation; it is not idempotent and a 404 can mean it was accepted or cannot be revoked (`DELETE /v1/oma/tenants/{tenantId}/invitations/{invitationId}`, `members:admin`, an elevated organization credential) |
 | `nouter-platform organization ip-allowlist get` | Show the IP allowlist of the organization with its ETag; `--json` adds `etag` (`null` without the header) and the value feeds `--if-match`; without a saved list it prints an empty one (`GET /v1/oma/ip_allowlist`, `settings:read`, an organization credential) |
@@ -464,21 +465,27 @@ a pending or running dream and does not retry. Archiving or canceling a dream th
 
 ## Logging in from an agent
 
-- An agent must not run `login --paste` or ask the user to paste the code in the chat; tell the user to run
-  `nouter-platform login` in their own terminal. The `code#state` is a credential: never ask for it, echo it or
-  store it. The paste asks again with the same URL while the request is valid and explains what was pasted wrong —
-  six digits, a URL or a code from another attempt — without repeating the value; an expired request exits 75, and
-  without an interactive stdin it reads once and exits 64.
-- On a machine without a browser, the person can run `nouter-platform login --device`: the CLI prints a URL and a
-  short code and waits while they approve them from any browser. The device code is never shown. Not every
-  installation offers it (platform.nouter.ai answers 401 today), and `login --paste` is the fallback. Until the server
-  supports it, a remote session without a flag still pastes a code; `--device` forces the new flow and falls back to
-  paste on a server that does not have it.
+- An agent must not run `login --paste` or ask the user to paste the code in the chat. On a machine without a
+  browser (SSH, Codespaces, a VM or a Linux box without a display), the agent can run `nouter-platform login`
+  (or `nouter-platform login --device`): the CLI prints a URL, a short code and how long it lasts, and the agent
+  shows them to the person and waits for the approval from any browser, never asking the person to paste a code or
+  a URL. The device code is never shown. Because the login stays open until the person approves it and many tools
+  show output only when a command ends, run `nouter-platform login` in the background or send its output to a file,
+  read the URL and the code from that output, show them to the person, and then wait for the command to finish.
+- If the server does not offer the device flow, an interactive terminal without `--json` falls back to `--paste`;
+  with `--json` or without a TTY it exits 75 with `LOGIN_START_FAILED` and says to run `login --paste`. In CI
+  (`CI` set to a value other than empty or `false`) on Linux without a display and without a TTY, `login` fails fast
+  with exit 64 and says to use workload identity federation or an API key. The `code#state` is a credential: never
+  ask for it, echo it or store it. The paste asks again with the same URL while the request is valid and explains
+  what was pasted wrong — six digits, a URL or a code from another attempt — without repeating the value; an
+  expired request exits 75, and without an interactive stdin it reads once and exits 64.
 - An organization sign-in (`login --admin`) pastes too: on a remote host (SSH, Codespaces, a VM)
   `login --admin --paste` prints the URL and reads `<code>#<state>`, and the elevation of an `npo_` does the same
   (`elevate --paste`, or a remote `elevate` without a flag, which picks paste). Without a flag, `login --admin` cuts
   with exit 64 before any request and offers `--browser` or `--paste`: run it on the local machine, add `--browser`
   when the editor forwards this machine's localhost ports, or add `--paste` to approve it from this terminal.
+  `--device` is not available for `login --admin` or `elevate`; `elevate` asks for a pasted code from a remote
+  machine.
 - The same applies to `elevate`: the person approves it in their own terminal, and the agent never asks for the code
   or pastes it on their behalf.
 
@@ -541,8 +548,9 @@ a pending or running dream and does not retry. Archiving or canceling a dream th
   `<REDACTED>`, but message content does not: read the log before pasting it anywhere. Control bytes, bidi controls,
   invisible characters, U+2028/U+2029, variation selectors and tags come out escaped as `\uXXXX`.
 - The `organization` commands take an organization credential: `login --admin` or an Admin API key. The writes
-  elevate and don't retry. `invites create` and `invites resend` print the link, which carries the token: treat it as
-  a credential; the bare token only comes out with `--json`.
+  elevate and don't retry. `invites create` (repeat `--email` up to 50 with the same role for one atomic batch) and
+  `invites resend` print the link, which carries the token: treat it as a credential; the bare token only comes out
+  with `--json`. Their notes (no link or unsent email) go to stderr, so stdout carries only the result.
 - `messages batches` depends on the environment: enabled in staging and off in prod, where the routes answer 404 and
   the 404 of `create` and `list` adds `Message Batches may be disabled in this environment.`. A batch takes from 1 to
   100,000 requests, at most 256 MiB, expires 24 hours after creation, bills at half the list price and keeps its
@@ -689,8 +697,8 @@ a pending or running dream and does not retry. Archiving or canceling a dream th
   `vaults credentials get` before retrying.
 - An ephemeral vault is deleted by archiving its session, not with `vaults delete`; see
   [end to end](references/end-to-end.md#3-the-per-session-credential-in-a-vault).
-- Archiving a vault does not cascade to its credentials; deleting it does. A credential keeps working only while its
-  vault exists.
+- Archiving a vault cascades to all its credentials and purges their secrets; deleting it does too. A credential
+  keeps working only while its vault exists.
 - `cap_cli` is an extension of Nouter: the reference API does not have that credential type. It is accepted by
   `vaults credentials create` and `vaults credentials update`, but `vaults credentials mcp-oauth-validate` rejects it
   with 400 because it is not an MCP credential.

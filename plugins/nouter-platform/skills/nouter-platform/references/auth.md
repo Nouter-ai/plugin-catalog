@@ -77,9 +77,13 @@ nouter-platform profile activate work
 `login --api-key` is the non-interactive path for CI and for terminals without a browser. `login --browser` opens the
 console at `/cli/login` and waits for the approval on a loopback server; the code never shows in the terminal.
 `login --paste` prints the console URL and reads the `code#state` from stdin without echo, for a remote session (SSH,
-Codespaces or a Linux machine without a display); with no flag the CLI detects a remote session and picks paste mode,
-saying which signal it saw. `--browser` and `--paste` win over the detection. A login that names a profile with
-`--profile` or `NOUTER_PLATFORM_PROFILE` leaves it active and says which profile it is.
+Codespaces or a Linux machine without a display). With no flag the CLI detects a remote session, says which signal
+it saw and uses the device flow: it prints a URL, a short code and how long the code lasts, and the person approves
+from any browser. `--browser` and `--paste` win over the detection. On Linux without a display and without a TTY,
+`CI` set (not empty or `false`) fails fast with exit 64 and says to use workload identity federation or an API key;
+without `CI` (or with it empty or `false`) the remote
+login uses the device flow. A login that names a profile with `--profile` or `NOUTER_PLATFORM_PROFILE` leaves it
+active and says which profile it is.
 
 The profile of a run is `--profile`, then `NOUTER_PLATFORM_PROFILE`, then `active_config`, then `default`. The
 credential that wins is `NOUTER_PLATFORM_API_KEY`, then the named profile, then federation, then the active profile,
@@ -161,7 +165,9 @@ resource of the console.
 
 `login --device` falls back to `--paste` only on an interactive terminal and without `--json`; with `--json` or no TTY
 it fails with exit 75 and `LOGIN_START_FAILED` and says to run `login --paste`. Not every installation offers the
-device flow: platform.nouter.ai answers 401 today, and `login --paste` is the fallback.
+device flow, and `login --paste` is the fallback. The device flow prints the URL, the code and how long the code
+lasts; when the code expires it exits 75 with `LOGIN_TIMEOUT` and an error that says the code expired. `login
+--admin` and `elevate` do not admit device; `elevate` asks for a pasted code from a remote machine.
 
 Login errors in `--json` carry `code`: the server's code, `LOGIN_FAILED` when it sends none, or `NOT_THE_API` for a
 3xx or a non-API answer in the code flow and `--api-key`. The login error text does not add the URL, like `ant`; the
@@ -195,10 +201,15 @@ including a 3xx or a 5xx without marks, as `answered <status> (<media>, not the 
 `skew    unknown: the host did not answer as the API`; `--json` adds `not_the_api: true` with `reachable: false`.
 Boolean flags accept `=true` and `=false` (the last one wins; any other value exits 64 naming the flag).
 
-An agent must not run `login --paste` or ask the user to paste the code in the chat; tell the user to run
-`nouter-platform login` in their own terminal. The same applies to `elevate`: the person approves it in their own
-terminal, and the agent never asks for the code. The `code#state` is a credential: never ask for it, echo it or
-store it.
+An agent must not run `login --paste` or ask the user to paste the code in the chat. On a machine without a browser
+(SSH, Codespaces, a VM or a Linux box without a display) the agent can run `nouter-platform login` (or
+`nouter-platform login --device`): the CLI prints a URL, a short code and how long it lasts, and the agent shows
+them to the person and waits for the approval from any browser, never asking the person to paste a code or a URL.
+Because the login stays open until the person approves it and many tools show output only when a command ends, run
+`nouter-platform login` in the background or send its output to a file, read the URL and the code from that output,
+show them to the person, and then wait for the command to finish. The `code#state` is a credential: never ask for
+it, echo it or store it. The same applies to `elevate`: the person approves it in their own terminal, and the agent
+never asks for the code or pastes it on their behalf.
 
 The CLI refuses to send a stored key whose URL differs from the effective base URL (`--base-url`,
 `NOUTER_PLATFORM_BASE_URL` or the profile); run `login` again against that URL. A key from the variable is accepted
