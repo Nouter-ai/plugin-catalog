@@ -192,6 +192,7 @@ mcp_servers:
       - name: search
         class: read
 tools:
+  - type: agent_toolset_20260401
   - type: mcp_toolset
     mcp_server_name: docs
 _oma:                    # an extension of Nouter
@@ -208,6 +209,10 @@ under `metadata`, which is string to string: `metadata._oma` is not a form the A
 tool that `deny` does not name passes. `metadata.skill_mount` is another extension of Nouter: the reference API does
 not have it either, and it is the plain string `metadata.skill_mount`, not `metadata._oma.skill_mount`. `skill` is a
 read tool; in the `tool` and `tool_result` modes, the agent only reaches the skills when the policy offers it.
+
+An agent with `skills` must include `agent_toolset_20260401` in its `tools`, or the skills do not load: built-in
+tools, including the `skill` and `read` tools that serve a skill body, turn on only with that explicit toolset. The
+create succeeds without it (no 400); the session just runs without the skills.
 
 Each server in `mcp_servers` needs its `mcp_toolset` in `tools`; without it, the create gives 400. The name in
 `allow` is the runtime's full name, `mcp__<server>__<tool>`, with the server's `name` as written in `mcp_servers`:

@@ -120,8 +120,9 @@ nouter-platform deployments archive <deployment-id> --yes
 ```
 
 `pause` and `unpause` return `409` when the deployment is already in that state, and `unpause` also when it is not
-ready (for example, an archived agent). `archive` returns `409` on a second archive. The CLI does not turn those into
-successes: it describes the status and the code.
+ready (for example, an archived agent). `archive` is idempotent: a second archive returns `200` with the same
+deployment and the first `archived_at`, without emitting another event. The CLI does not turn the `pause`/`unpause`
+409 into successes: it describes the status and the code.
 
 A `run` with an `error` in the response did not start a session. The CLI prints `Run <id> failed to start: <message>
 (<type>).` and exits 1, also with `--json`; a run that started prints the session id. The request carries an

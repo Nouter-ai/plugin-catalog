@@ -179,7 +179,9 @@ nouter-platform sessions threads archive <session-id> <thread-id> --yes
 be running). It prints the session detail, or the raw response with `--json`, and a failed request warns that the
 change may have been applied anyway. The server enforces the limits: `--title` takes 1 to 500 characters and
 `--metadata` holds at most 16 pairs, keys of 1 to 64 and values up to 512 characters; the 16-pair cap is the server
-refinement of the contract.
+refinement of the contract. `tools: []` or `tools: null` clears the session's tools (`null` and `[]` are the same for
+list fields); with skills in effect it returns 400 `agent_tools_required_for_skills` and the message names the `skill`
+tool for an `end_user` agent in a `none` environment (unless `skill_mount` is `inline`), otherwise `read`.
 
 ```sh
 nouter-platform sessions update <session-id> --title "Order 1234"
@@ -259,7 +261,8 @@ earlier turn does not end the command. A session that is already `terminated` or
 is nothing to stream and exits 0, without opening the stream.
 
 `sessions archive` asks for `--yes` and can't be undone. A CLI session asks to confirm it's you before archiving, and
-a `running` session gets a 409 `session_running`: wait until it goes idle. The command does not retry that 409.
+a `running` session gets a 409 `session_running`: wait until it goes idle. A second archive returns 200 with the same
+session and archived timestamp. The command does not retry that 409.
 
 ## Attach the terminal and delete
 

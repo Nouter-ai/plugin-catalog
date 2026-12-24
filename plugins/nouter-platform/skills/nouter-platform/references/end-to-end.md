@@ -45,7 +45,8 @@ _oma:
 
 An agent that talks to the site's people has the effective audience `end_user`, which fixes both files: the environment
 is `none` (any other type fails the session with 400 `environment_not_allowed`), MCP tools are `read` or `draft` only,
-and the `agent_toolset_20260401` must be off (otherwise 400 `tool_class_not_allowed`). `requires_user_profile` makes a
+and the agent must not enable built-in tools: omit `agent_toolset_20260401` or leave it off (an enabled one gives 400
+`tool_class_not_allowed`). `requires_user_profile` makes a
 session without a profile fail with 400 `user_profile_required`. The model's card needs `pricing`
 (`model_pricing_required`). `_oma.retention` is administration: an `admin` or `owner` applies it, not the `ci` key.
 

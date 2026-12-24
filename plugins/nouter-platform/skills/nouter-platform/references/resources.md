@@ -1,9 +1,9 @@
 # Resources as files
 
 `apply` takes five kinds: `agent`, `environment`, `vault` and `memory_store` as YAML or JSON documents, and `skill` as
-a directory with `SKILL.md`. It matches the documents by `name` inside the organization of the key and never deletes a
-resource the file does not name. Start with `--dry-run`, read the plan and then apply. Vault credentials are not
-declared in a document: create them with `vaults credentials create`.
+a directory with `SKILL.md`. It matches the documents by `name` inside the workspace of the credential and never
+deletes a resource the file does not name. Start with `--dry-run`, read the plan and then apply. Vault credentials are
+not declared in a document: create them with `vaults credentials create`.
 
 ## Agent and environment documents
 
@@ -41,6 +41,7 @@ mcp_servers:
     env:
       ORDERS_API_TOKEN: "${ORDERS_API_TOKEN}"
 tools:
+  - type: agent_toolset_20260401
   - type: mcp_toolset
     mcp_server_name: orders
 ```
@@ -51,8 +52,10 @@ write. A `skill` directory does not carry `apiVersion`.
 
 `model.effort.type` is one of `low`, `medium`, `high`, `xhigh` or `max`; `model.speed` is `standard` or `fast`. The
 model id must be one a Model Card of the organization serves, or a model alias from the catalogue; there is no fixed
-list, and an alias is saved as its canonical `model_id`. Creating an agent with `POST /v1/agents` in a context without a
-workspace project answers 400 `agent_project_required`.
+list, and an alias is saved as its canonical `model_id`. `model` is required when creating an agent (`POST /v1/agents`
+without it returns 400 `model_required`), and an agent or update with a model that has no active Model Card returns 400
+`model_card_not_configured` in both create and update, with no default model fallback. Creating an agent
+with `POST /v1/agents` in a context without a workspace project answers 400 `agent_project_required`.
 
 ## Apply, plan and rotate
 
@@ -80,6 +83,10 @@ finish: it is idempotent by name.
 
 - `mcp_servers`, `tools` and `skills` of an agent, its `model`, and the `config` of an environment are **replaced
   whole**: what the file sends is the whole value. A list the file omits is cleared, so send the full list.
+- Built-in tools turn on only with an explicit `agent_toolset_20260401` entry; `tools: []` (or omitting the list on a
+  new agent) means no built-in tools, and a toolset's `default_config` and `configs` decide which built-ins stay on.
+  With `skills`, include `agent_toolset_20260401` or the skills do not load: the `skill` and `read` tools that serve
+  a skill body are built-in tools.
 - An agent accepts up to 20 `mcp_servers`, each with a `name` of 1 to 255 characters and a `url` of up to 2048
   characters; the CLI does not duplicate those limits, and the server rejects anything over them with a 400 it prints
   as it comes.
@@ -182,6 +189,40 @@ replaces the name with the id and the version. The permission of the tool `skill
 `_oma.policy.tools.allow`, at the top level of the document and never under `metadata` (which is string to string),
 and the mount mode goes in `metadata.skill_mount`; both are extensions of Nouter. Use one `-f` per skill folder. See
 [skills](skills.md#use-a-skill-from-an-agent) for the full section.
+
+## Delegate to other agents
+
+An agent delegates to agents that already exist by naming them in its `multiagent` block. With
+`multiagent_20261001`, the roster goes in `subagents.predefined_agents` and workflows are off:
+
+```yaml
+multiagent:
+  type: multiagent_20261001
+  subagents:
+    type: enabled
+    inline_agents: { type: disabled }
+    predefined_agents:
+      - { type: agent, id: agent_01J9F3K2M8 }
+  workflows: { type: disabled }
+```
+
+`coordinator` declares the whole roster in one `agents` list (1 to 20 entries; at most one `self` and one `advisor`):
+
+```yaml
+multiagent:
+  type: coordinator
+  agents:
+    - { type: agent, id: agent_01J9F3K2M8, version: 2 }
+    - { type: self }
+    - { type: advisor, model: claude-opus-5-5 }
+```
+
+A `coordinator` replaces the whole block on `POST /v1/agents/{agentId}`, stores `inline_agents` and `workflows`
+disabled (and `subagents` disabled when the roster has only an advisor), and the agent response returns
+`{type: "coordinator", agents: [...]}` with resolved references and the advisor last. A referenced member must exist,
+not be archived and have no `multiagent` of its own. The full section is in
+[the multiagent guide](https://github.com/Nouter-ai/platform/blob/main/docs/integration/multiagent.md). See
+[skills](skills.md#use-a-skill-from-an-agent) for the skills list.
 
 ## Read them from the SDK
 
@@ -561,6 +602,7 @@ nouter-platform organization users remove user_123 --yes
 nouter-platform organization invites list
 nouter-platform organization invites get inv_123
 nouter-platform organization invites create --email ana@acme.test --role developer
+nouter-platform organization invites create --email ana@acme.test --email luis@acme.test --role developer
 nouter-platform organization invites resend inv_123
 nouter-platform organization invites delete inv_123 --yes
 nouter-platform organization ip-allowlist get
@@ -576,14 +618,18 @@ nouter-platform organization compliance update --state enabled --json
 `users remove` revokes the member's personal keys and is not idempotent: a retry gives 404, and the CLI
 says the member may already be removed.
 
-An invitation carries a role, an email and an expiration; `invites list` returns the pending and expired ones and never
-the accepted ones, while `invites get` adds `accepted_by` and the real status. `invites create` is additive: every call
-creates another invitation and another link. The link (`url`) is printed on stdout only when the API has a
-`PUBLIC_BASE_URL`; the `token` never leaves the `--json` envelope, and when the email didn't go out the CLI says to
-share the link by hand. `invites resend` creates a new invitation for the same email and role with a new link (also a
-credential, printed like the one from `create`) and expires the old one in the same transaction; an accepted
-invitation gives 409 `member_invitation_already_accepted`, a non-resendable one 409 `member_invitation_not_resendable`,
-and an admin cannot resend owner or admin invitations.
+An invitation carries a role, an email and a 21-day expiration; `invites list` returns the pending and expired ones and
+never the accepted ones, while `invites get` adds `accepted_by` and the real status. `invites create` is additive: every
+call creates new invitations and links. Repeat `--email` from 1 to 50 addresses with the same `--role`: one address
+sends `{ email, role }` and keeps its single result, while two or more send one atomic `{ emails, role }` request and
+print a table with `EMAIL`, `EMAIL SENT`, `LINK` and `INVITE ID`; `--json` returns the `{ data }` envelope for a batch.
+The CLI rejects over 50 addresses or normalized duplicates locally. The link (`url`) is printed on stdout only when the
+API has a `PUBLIC_BASE_URL`; the `token` never leaves the `--json` envelope, and when an email didn't go out the CLI
+says on stderr to share the link by hand. The notes (no link or unsent email) go to stderr for `invites create` and
+`invites resend`, so stdout carries only the result. `invites resend` creates a new invitation for the same email and
+role with a new link (also a credential, printed like the one from `create`) and expires the old one in the same
+transaction; an accepted invitation gives 409 `member_invitation_already_accepted`, a non-resendable one 409
+`member_invitation_not_resendable`, and an admin cannot resend owner or admin invitations.
 More than three creations or resends per hour for the same email (or one hundred per organization) answer 429
 `invitation_rate_limited` with `Retry-After`, which the command prints in seconds without retrying. `invites delete`
 revokes a pending invitation; it is not idempotent, and a 404 means the invitation does not exist, was already
@@ -733,3 +779,5 @@ The vault routes, with their scope:
 - A list the file omits is replaced whole; send `mcp_servers`, `tools` and `skills` in full.
 - `_oma.retention` is `agents:admin`; a `ci` key cannot apply it.
 - Rotating a secret is explicit: set the new value and run `apply --rotate-secrets`.
+- Archiving an agent, environment, session, vault or deployment is idempotent: a second archive returns 200 with the
+  same resource and `archived_at` and emits no new event. Workspaces still answer 409 `workspace_archived`.

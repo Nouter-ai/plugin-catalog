@@ -135,12 +135,17 @@ and `--workspace-id` on a command that does not use it exits 64.
 
 With `--max-tokens 0` the request pre-warms the prompt cache without generating a response: `stdout` stays empty, the
 metadata line shows `stop_reason=max_tokens`, and `--json` prints the raw response with
-`usage.cache_creation_input_tokens`. `cache_control` and a `system` array travel in `--body` because there is no
-`--cache-control` flag. `messages count-tokens` has no `--max-tokens` and its request does not carry that field.
+`usage.cache_creation_input_tokens`. `messages count-tokens` has no `--max-tokens` and its request does not carry
+that field.
+
+`--tool` (repeatable), `--tool-choice`, `--thinking`, `--stop-sequence` (repeatable), `--output-config` and
+`--cache-control` travel as top-level flags and win over `--body`. `--stream` streams the answer: text deltas go to
+stdout (one newline per text block, like without streaming), the metadata line to stderr, and `--json` prints one
+event per line; a stream that ends without `message_stop` exits 1 because the response is incomplete. A `stream: true`
+in `--body` needs `--stream`.
 
 Two divergences from the reference: `--message` takes strict JSON, not the unquoted example; and `--body <path|->`
-carries the fields without a flag (`tools`, `thinking`, `metadata`…) mixed into the body, with the flags winning.
-There is no `--stream` in this stage, and a `stream: true` in `--body` is rejected.
+carries the fields without a flag (`metadata`…) mixed into the body, with the flags winning.
 
 ## Message Batches
 

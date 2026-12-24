@@ -118,7 +118,7 @@ Every outcome has a stable exit code; with `--json`, an error also carries `erro
 |---|---|
 | 0 | The command succeeded. |
 | 1 | The command failed: an API error, a 404, a refused request. |
-| 2 | The command was canceled: `logout` could not reach the server. |
+| 2 | The outcome is unknown: `logout` could not reach the server, or `doctor` and `auth status` could not verify it. |
 | 64 | The command was used incorrectly: a missing `--yes`, an invalid option, an unknown command or profile. |
 | 75 | The login or the elevation could not start, or the request to start it failed. |
 | 77 | Authentication or permission: a session limit, an installation mismatch, or elevation required. |
