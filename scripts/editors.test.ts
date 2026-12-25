@@ -9,6 +9,7 @@ import { validateRepo } from "./validate.ts";
 const N = { editorId: "nouter", kind: "nouter", name: "Nouter", verified: true };
 const A = { editorId: "anthropic", kind: "anthropic", name: "Anthropic", verified: true };
 const partner = (name: string, verified = true) => ({ editorId: name.toLowerCase(), kind: "partner", name, verified });
+const organization = (name: string, verified = false) => ({ editorId: name.toLowerCase(), kind: "organization", name, verified });
 const item = (author: unknown, verified: unknown) => ({ type: "skill", name: "acme-skill", path: "skills/acme-skill", description: "d",
   category: "engineering", tags: [], author, license: "Apache-2.0", verified });
 
@@ -39,6 +40,16 @@ test("el verified de una entrada tiene que coincidir con el de su editor, en las
   await falla(await con([N, { ...A, verified: false }], [item("Anthropic", true)]), /skill:acme-skill.*verified.*no coincide/);
 });
 
+test("un editor organization sin verificar lista sin el sello: no se le exige verified true", async () => {
+  assert.deepEqual(await editorsErrors(await con([N, A, organization("Acme")], [item("Acme", false)])), []);
+});
+
+test("un editor organization verificado lista con el sello y su entrada tiene que coincidir en las dos direcciones", async () => {
+  assert.deepEqual(await editorsErrors(await con([N, A, organization("Acme", true)], [item("Acme", true)])), []);
+  await falla(await con([N, A, organization("Acme", true)], [item("Acme", false)]), /skill:acme-skill.*verified.*no coincide/);
+  await falla(await con([N, A, organization("Acme")], [item("Acme", true)]), /skill:acme-skill.*verified.*no coincide/);
+});
+
 test("un partner sin verificar no puede tener entradas; uno verificado con una entrada que verifica pasa", async () => {
   await falla(await con([N, A, partner("Acme", false)], [item("Acme", false)]), /skill:acme-skill.*Acme.*partner sin verificar/);
   assert.deepEqual(await editorsErrors(await con([N, A, partner("Acme")], [item("Acme", true)])), []);
@@ -51,7 +62,7 @@ test("un editor sin entradas no es error: un partner puede estar registrado y no
 test("cada regla del archivo falla con su palabra", async () => {
   await falla(await con([N, { ...A, editorId: "nouter" }], []), /editorId repetido/);
   await falla(await con([N, { ...A, name: "Nouter" }], []), /name Nouter repetido/);
-  await falla(await con([N, { ...A, kind: "otro" }], []), /kind.*nouter, anthropic o partner/);
+  await falla(await con([N, { ...A, kind: "otro" }], []), /kind.*nouter, anthropic, partner u organization/);
   await falla(await con([N, { ...A, editorId: "Anthropic" }], []), /editorId.*slug/);
   await falla(await con([N, { ...A, name: "" }], []), /name.*obligatorio/);
   await falla(await con([N, { ...A, verified: "sí" }], []), /verified.*true o false/);

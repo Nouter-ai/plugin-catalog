@@ -7,11 +7,11 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isObj } from "./marketplace.ts";
 
-export type EditorKind = "nouter" | "anthropic" | "partner";
+export type EditorKind = "nouter" | "anthropic" | "partner" | "organization";
 /** Lo que va en `schema/editors.json`: solo lo que el CI necesita para validar. */
 export interface PublicEditor { editorId: string; kind: EditorKind; name: string; verified: boolean }
 
-const KINDS: readonly EditorKind[] = ["nouter", "anthropic", "partner"];
+const KINDS: readonly EditorKind[] = ["nouter", "anthropic", "partner", "organization"];
 const KEYS = ["editorId", "kind", "name", "verified"];
 const FILE = "schema/editors.json";
 // El mismo SLUG que el `name` de un item (directory.ts): el id del editor es un slug estable en minúsculas.
@@ -70,7 +70,7 @@ export async function editorsErrors(root: string): Promise<string[]> {
     if (typeof e.editorId !== "string" || !SLUG.test(e.editorId)) errors.push(`${at}.editorId: slug en minúsculas, letras, números y guiones`);
     if (typeof e.editorId === "string" && ids.has(e.editorId)) errors.push(`${at}: editorId repetido`);
     if (typeof e.editorId === "string") ids.add(e.editorId);
-    if (!KINDS.includes(e.kind as EditorKind)) errors.push(`${at}.kind: nouter, anthropic o partner (tipo)`);
+    if (!KINDS.includes(e.kind as EditorKind)) errors.push(`${at}.kind: nouter, anthropic, partner u organization (tipo)`);
     const validName = typeof e.name === "string" && e.name.trim().length > 0;
     if (!validName) errors.push(`${at}.name: obligatorio (es el publisher del índice)`);
     else if (names.has(e.name as string)) errors.push(`${at}: el name ${String(e.name)} repetido (el publisher es único)`);
