@@ -5,33 +5,6 @@
   },
   "plugins": [
     {
-      "name": "delivery-salesforce",
-      "source": "./plugins/delivery-salesforce",
-      "description": "Delivery for Salesforce, Nouter's delivery line: the Delivery order process template and the skills the agent uses at each stage (understand, propose, build and verify).",
-      "version": "1.0.1",
-      "license": "Apache-2.0",
-      "keywords": [
-        "salesforce",
-        "delivery",
-        "apex",
-        "process"
-      ],
-      "category": "sales",
-      "author": {
-        "name": "Nouter"
-      },
-      "treeHash": "5c7d43a0ef4d45e7957e8b83d43ecc7e95a86f5c95ac863661eb4ca421df4925",
-      "tags": [
-        "engineering",
-        "automation-workflows"
-      ],
-      "x-nouter": {
-        "verified": true,
-        "flag": "salesforce-delivery",
-        "tagline": "Nouter's delivery line for Salesforce, from understanding to verified work"
-      }
-    },
-    {
       "name": "sor-implementer",
       "source": "./plugins/sor-implementer",
       "description": "The guide for a partner who implements a company on the Nouter SOR: sign in with the nouter-sor CLI, read and promote environments, configure the CRM and the LMS through the MCP, extend the company's model in its repo and declare a site.",

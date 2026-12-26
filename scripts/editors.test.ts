@@ -12,7 +12,7 @@ const partner = (name: string, verified = true) => ({ editorId: name.toLowerCase
 const item = (author: unknown, verified: unknown) => ({ type: "skill", name: "acme-skill", path: "skills/acme-skill", description: "d",
   category: "engineering", tags: [], author, license: "Apache-2.0", verified });
 
-// Un repo temporal con los editores y las skills sueltas que se le pasen; el marketplace de base es delivery-salesforce (Nouter).
+// Un repo temporal con los editores y las skills sueltas que se le pasen; el marketplace de base es nouter-platform (Nouter).
 async function con(editors: unknown, items: unknown[] = [], extra?: (root: string) => Promise<void>): Promise<string> {
   const root = await baseRepo();
   await writeFile(join(root, "schema/editors.json"), JSON.stringify({ editors }));
@@ -31,7 +31,7 @@ test("el repo real vale: los editores de hoy y cada entrada del índice con el s
 
 test("un publisher sin editor falla; el archivo se nombra junto con la entrada", async () => {
   await falla(await con([N, A], [item("Inventado", true)]), /skill:acme-skill.*publisher Inventado.*no es un editor/);
-  await falla(await con([], []), /plugin:delivery-salesforce.*publisher Nouter.*no es un editor/);
+  await falla(await con([], []), /plugin:nouter-platform.*publisher Nouter.*no es un editor/);
 });
 
 test("el verified de una entrada tiene que coincidir con el de su editor, en las dos direcciones", async () => {

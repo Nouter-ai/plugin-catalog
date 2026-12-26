@@ -136,13 +136,13 @@ test("importAnthropic copia lo libre, completa la licencia, omite lo que no la t
   assert.ok((await stat(join(out, "skills/alpha/LICENSE.txt"))).isFile());
   // El marketplace: lo propio sigue y cada entrada lleva su origen y sus datos.
   const m = await json(join(out, ".claude-plugin/marketplace.json"));
-  assert.deepEqual(m.plugins.map((p: any) => p.name), ["delivery-salesforce", "sales", "engineering"], "local (solo stdio) no entra");
+  assert.deepEqual(m.plugins.map((p: any) => p.name), ["nouter-platform", "sales", "engineering"], "local (solo stdio) no entra");
   await assert.rejects(stat(join(out, "plugins/local")));
   const sales = m.plugins.find((p: any) => p.name === "sales");
   assert.deepEqual([sales.version, sales.description, sales.license, sales.category, sales.tags, sales.author, sales.displayName],
     ["2.1.0", "Sell more. Close faster.", "Apache-2.0", "sales", ["marketing"], { name: "Anthropic" }, "Sales"]);
   assert.deepEqual(sales["x-nouter"], { verified: true, source: { repo: "anthropics/knowledge-work-plugins", commit: COMMITS.kwp } });
-  assert.equal(m.plugins[0]["x-nouter"].flag, "salesforce-delivery");
+  assert.equal(m.plugins[0]["x-nouter"].flag, "nouter-platform-skill");
   // La skill suelta, con su origen.
   const d = await json(join(out, ".nouter/directory.json"));
   assert.deepEqual(d.items, [{ type: "skill", name: "alpha", path: "skills/alpha", description: "Alpha does a thing. It does it well.", category: "engineering",
@@ -210,12 +210,12 @@ test("un plugin de la tabla que el repo de origen no tiene corta la importación
     tables: { plugins: [{ name: "nada", category: "sales", tags: [] }], skills: [] } }), /nada/);
 });
 
-test("el repo sembrado: 18 plugins (15, delivery-salesforce, sor-implementer y nouter-platform) y 17 skills sueltas, cada uno con su origen fijado", async () => {
+test("el repo sembrado: 17 plugins (15, sor-implementer y nouter-platform) y 17 skills sueltas, cada uno con su origen fijado", async () => {
   const { buildDirectory } = await import("./directory.ts");
   const { realRoot } = await import("./test-util.ts");
   const idx = await buildDirectory(realRoot, "v1", () => "2026-01-01T00:00:00Z");
-  assert.equal(idx.entries.length, 35);
-  assert.equal(idx.entries.filter((e) => e.type === "plugin").length, 18);
+  assert.equal(idx.entries.length, 34);
+  assert.equal(idx.entries.filter((e) => e.type === "plugin").length, 17);
   assert.equal(idx.entries.filter((e) => e.type === "skill").length, 17);
   const sembradas = idx.entries.filter((e) => e.source && !e.source.repo.startsWith("Nouter-ai/"));
   assert.equal(sembradas.length, 32);
@@ -247,7 +247,7 @@ test("el tagline curado va a la entrada y se conserva si la tabla no lo trae; lo
   assert.equal((await json(join(out, ".nouter/directory.json"))).items[0].tagline, "Does a thing, well");
   // Lo excluido se borra: carpeta y fila.
   await importAnthropic({ ...base, tables: { plugins: [], skills: [] }, excluded: [{ type: "plugin", name: "sales", reason: "x" }, { type: "skill", name: "alpha", reason: "x" }] });
-  assert.deepEqual((await json(join(out, ".claude-plugin/marketplace.json"))).plugins.map((p: any) => p.name), ["delivery-salesforce"]);
+  assert.deepEqual((await json(join(out, ".claude-plugin/marketplace.json"))).plugins.map((p: any) => p.name), ["nouter-platform"]);
   assert.deepEqual((await json(join(out, ".nouter/directory.json"))).items, []);
   await assert.rejects(stat(join(out, "plugins/sales")));
   await assert.rejects(stat(join(out, "skills/alpha")));
