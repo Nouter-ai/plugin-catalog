@@ -88,6 +88,19 @@ espacio y acepta a cualquier Owner, no solo al Primary. Al aceptar:
   region_mismatch`. El `nouter_tenant` del cliente es obligatorio, y uno que ya tiene otra empresa viva es
   `DUPLICATE_SUSPECTED` sin escribir nada.
 
+La transferencia termina en **la entrega de la demo**, no en la plataforma de la demo: con `model_only`, el `prod` nuevo
+corre la plataforma que sirve el SOR y, como último paso, se promueve a la entrega que la demo corría, con la
+verificación de siempre (el piso y la marca). Si la aceptación se corta, `nouter-sor environment resume <empresa> prod
+--reason "…"` la termina; si esa promoción falla es **terminal** —no se re-registra— y se corrige con un `promote` normal
+a la entrega que corresponda.
+
+Lo que la aceptación puede contestar, con su `details.reason`: **`release_not_served`** si el `prod` nuevo no correría
+la entrega de la demo (piso, marca de CI o el SHA de la plataforma que sirve el proceso; la oferta queda abierta, y el
+partner recompone la entrega contra esa plataforma y la promueve); **`CONFLICT_IN_FLIGHT` con `prod_changed`** si la
+demo cambió entre los chequeos y el candado —no escribió nada, se reintenta con la misma clave—; y, al reanudar,
+**`transfer_promotion_blocked`** si la promoción pendiente no puede correr, con `blocked_reason`: el `prod` queda activo
+en la plataforma servida y se corrige con un `promote` normal a la entrega que corresponda.
+
 Mientras Nouter no llame a la aceptación como su servicio, el **operador** la corre como puente, con la evidencia del
 pedido del cliente. Ese comando no es del delegado y no aparece en tu tabla.
 
