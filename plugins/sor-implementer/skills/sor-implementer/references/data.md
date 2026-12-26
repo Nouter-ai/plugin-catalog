@@ -41,11 +41,12 @@ nouter-sor data import importaciones/clientes.csv --mapping importaciones/client
 `data login` abre **la sesión de la persona contra el ambiente**, no la del control:
 
 ```sh
-nouter-sor data login --env-url <url-del-ambiente> [--browser]
+nouter-sor data login --env-url <url-del-ambiente> [--browser] [--issuer <url>]
 ```
 
-- Lee el PRM del ambiente (`/.well-known/oauth-protected-resource`), descubre el emisor OAuth que anuncia, abre la página
-  de ingreso y espera la vuelta en `127.0.0.1` con PKCE S256. Guarda la sesión del ambiente en
+- Lee el PRM del ambiente (`/.well-known/oauth-protected-resource`), descubre el emisor OAuth que anuncia (o usa el
+  exacto de `--issuer <url>`, uno de `authorization_servers`), abre la página de ingreso y espera la vuelta en
+  `127.0.0.1` con PKCE S256. Guarda la sesión del ambiente en
   `<config>/environments/<sha256(env-url)>/credentials.json` (archivo `0600` en carpeta `0700`), separada de la del
   control; los comandos `data` la leen solos sin `SOR_ENV_TOKEN`. No imprime tokens.
 - La sesión dura **7 días desde el login o 24 h sin uso**, lo primero que pase. Si el emisor concede un refresh token
@@ -330,7 +331,7 @@ archivo ya entró. No hay `--reason`: la corrida no registra un motivo y `reques
 | `data approve` | `<corrida>`, `--env-url <url>` |
 | `data cancel` | `<corrida>`, `--env-url <url>` |
 | `data export` | `<módulo>.<Entidad>`, `--out <archivo>` (obligatoria), `--no-bom`, `--env-url <url>` |
-| `data login` | `--env-url <url>`, `--browser` |
+| `data login` | `--env-url <url>`, `--browser`, `--issuer <url>` |
 | `data logout` | `--env-url <url>`, `--all` |
 
 Las globales que sí valen: `--json`, `--idempotency-key <clave>` y `--timeout <s>` (el `PUT` nunca pide menos que el

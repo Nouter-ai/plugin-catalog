@@ -143,7 +143,50 @@ entidades de `party` y `core.Notice`: el aprendiz entra con una invitación y le
 y su nivel. La lista entera, con sus campos y sus verbos, está en [el LMS](lms.md#qué-ve-el-alumno). Lo que la plataforma
 no trae es la aplicación: la armás vos con `site build` y la das de alta con `site provision` y publicás con
 `site publish`. En un sandbox, `site publish` dispara el despliegue del runtime (lo corre control); en producción, el alta
-y el despliegue siguen siendo de tu contacto.
+y el despliegue son de tu contacto (ver [un sitio en producción](#un-sitio-en-producción)).
+
+## La clave de Platform del ambiente
+
+El agente de cada sitio habla con Platform con dos claves por empresa y ambiente: la de **sesiones** (`sessions`) y la de
+**uso** (`usage`). **Las acuñás y las cargás vos**, en tu máquina, en la consola de Platform de la organización de la
+empresa: una clave de service account del ambiente (rol de organización `developer`, miembro del workspace del ambiente,
+alcance el workspace del ambiente y vencimiento a no más de seis meses). Nouter no carga ni te entrega la clave.
+
+```sh
+nouter-sor site platform-key status <empresa> <ambiente>
+nouter-sor site platform-key set <empresa> <ambiente> --kind sessions --workspace wrkspc_… --service-account svac_… --default-workspace wrkspc_… --reason "…"
+nouter-sor site platform-key rollback <empresa> <ambiente> --kind sessions --to-version <N> --reason "…"
+nouter-sor site platform-key retire-previous <empresa> <ambiente> --kind sessions --reason "…"
+nouter-sor site platform-key binding-change <empresa> <ambiente> --kind sessions --workspace wrkspc_… --service-account svac_… --reason "…"
+```
+
+- **La clave entra por la entrada estándar o por el pedido sin eco de tu terminal, nunca en una bandera, un archivo ni un
+  chat**: no la guardes en el repo, en un archivo ni la pegues en un mensaje o en un issue. La CLI no la imprime, ni en
+  un error ni con `--json`, ni queda en el evento; con un pipe lee hasta EOF, quita un salto de línea final y rechaza
+  una clave vacía, con espacios internos o de más de 512 bytes (`64`, sin llamar al servidor).
+- **`set` la prueba contra el ancla antes de fijarla**: la organización de la empresa, el workspace y la service account
+  del ambiente y el Default que se registra en la primera carga (`--default-workspace` es obligatorio mientras no haya
+  Default; después es opcional). Si la clave es de otra organización, workspace o cuenta, o no alcanza, rechaza sin
+  escribir. Pide sesión de los últimos 10 minutos y una **elevación**; `status` es una lectura sin `--reason` y muestra
+  el ancla y las versiones fijadas de `sessions` y `usage` con su último cambio, nunca el valor.
+- **`--kind sessions` o `usage`**: `sessions` es la clave de las sesiones del agente y `usage`, la de uso de Platform.
+  Cada una fija su propia versión.
+- **Después de cargarla, redesplegá los sitios del ambiente:** la clave es un binding del runtime. `set`, `rollback` y
+  `binding-change` devuelven los sitios con **redeploy pendiente** y no encolan nada. **Un sitio desplegado sigue usando
+  la clave vieja hasta que lo redesplegues; si la revocás en Platform antes del redeploy, deja de funcionar.** Revocá la
+  clave vieja en la consola de Platform recién cuando el redeploy de cada sitio terminó. En `production`, `sandbox_full` o
+  un ambiente protegido la lista de redeploy sale vacía aunque la clave se escriba: ahí el redespliegue lo coordina tu
+  contacto de Nouter.
+- **Vuelta atrás y retiro.** `rollback --kind … --to-version <N> --reason "…"` fija de nuevo una versión anterior
+  habilitada y no retirada, después de probarla contra el ancla; pide sesión de los últimos 10 minutos y una elevación.
+  Una versión retirada contesta `key_retired`. `retire-previous --kind … --reason "…"` deshabilita las versiones
+  anteriores a la fijada y guarda su huella **solo si** todos los sitios con agente del ambiente se desplegaron después
+  de fijarla (si no, `redeploy_pending` con la lista); nunca deshabilita la fijada y no pide elevación.
+- **Cambiar el ancla.** `binding-change --kind … --workspace wrkspc_… --service-account svac_… --reason "…"` cambia el
+  workspace y la service account anclados de un sandbox activo sin protección, con una clave nueva por entrada estándar
+  o pedido sin eco; pide sesión de los últimos 10 minutos y una elevación. En `production` o un ambiente protegido hoy
+  queda `binding_locked`. El operador de Nouter es el único que puede cortar la clave (`disable`) y habilitarla
+  (`enable`) en el SOR.
 
 ## El camino de la primera publicación
 
@@ -171,9 +214,10 @@ De la declaración a la primera visita, en orden. Lo que cada paso pide está en
 El agente del sitio se prueba en un `sandbox_empty` de dev. El **vínculo del agente** del sitio lleva el workspace y el
 agente de Platform con su versión, el ambiente, el presupuesto, el modo de login y si exige la misma sesión del
 navegador. En un `sandbox_empty` activo y sin proteger de dev, de una empresa que no sea demo ni `control`, lo leés, lo
-ponés y lo borrás vos; en el resto, te lo da tu contacto de Nouter. La clave de workspace del runtime —la que usa el
-worker del agente para hablar con Platform— **nunca se te entrega**: es de la organización y la carga Nouter. Hay dos
-maneras de probar el agente; las dos empiezan por tener el vínculo.
+ponés y lo borrás vos; en el resto, te lo da tu contacto de Nouter. La clave de Platform del runtime —la que usa el
+worker del agente para hablar con Platform— **la cargás vos** en tu máquina con `nouter-sor site platform-key set`
+([la clave de Platform del ambiente](#la-clave-de-platform-del-ambiente)). Hay dos maneras de probar el agente; las
+dos empiezan por tener el vínculo y la clave.
 
 ```sh
 nouter-sor site agent-link show <empresa> <ambiente> <sitio>
@@ -260,12 +304,22 @@ vault `static_bearer`:
 pedile a tu contacto que lo despliegue. Un 403 `agent_not_available` dice que la persona no tiene acceso al agente; avisá a
 tu contacto.
 
+## Un sitio en producción
+
+En producción, y en un `sandbox_full` o un `sandbox_partial`, el reparto de un sitio es este:
+
+- **Quién pide.** Vos publicás, promovés o volvés atrás una versión (`site publish`, `site promote`, `site rollback`). En producción queda pendiente de aprobación.
+- **Quién aprueba.** Un miembro de la empresa con `site.admin` en el ambiente de la empresa (`site.release.approve`), nunca quien publicó ni un delegado. Hasta que la apruebe no se sirve: si el sitio ya tenía una versión vigente, esa sigue servida. Si la empresa tiene una sola persona con `site.admin`, esa persona puede aprobar lo que pidió un delegado o el operador.
+- **Quién sirve.** Después de la aprobación, la versión la sirve el despliegue del sitio, que hoy hace el operador de Nouter.
+- **Qué ve el partner.** En `production`, `sandbox_full` y `sandbox_partial` el alta (`site provision`), la lectura del estado y de los dominios (`site status`, `site domain status`) y el manejo de dominios (`site domain add`, `rm`, `canonical`) los hace el operador de Nouter (tu contacto). A vos el servidor te contesta `FORBIDDEN` en las escrituras y `NOT_FOUND` en las lecturas; el alta solo la hacés en un `sandbox_empty` activo y no protegido. El dominio propio hoy da `FORBIDDEN` con `prod_installation` en la instalación de producción.
+
 ## Lo que hacés vos y lo que hace tu contacto
 
 | El paso | Quién |
 | --- | --- |
 | La declaración (`site()` y `agent()`) en el `module.ts`, con su historial regenerado y publicada | vos |
-| El vínculo del agente del sitio (el workspace, el agente y su versión, el ambiente y el presupuesto de Platform) | vos, con `site agent-link show`, `set` y `clear`, solo en un `sandbox_empty` activo de dev de una empresa que no sea demo ni `control`; en el resto, tu contacto de Nouter; la clave de workspace del runtime nunca se te entrega |
+| El vínculo del agente del sitio (el workspace, el agente y su versión, el ambiente y el presupuesto de Platform) | vos, con `site agent-link show`, `set` y `clear`, solo en un `sandbox_empty` activo de dev de una empresa que no sea demo ni `control`; en el resto, tu contacto de Nouter |
+| La clave de Platform del ambiente (`sessions` y `usage`) para el runtime del agente | vos, en tu máquina, con `site platform-key set`, `status`, `rollback`, `binding-change` y `retire-previous`, en cualquier ambiente activo de una empresa con tu delegación `operate`; la clave entra por la entrada estándar o el pedido sin eco, nunca en una bandera, un archivo ni un chat; el corte y la habilitación son del operador de Nouter |
 | El armado de los archivos del sitio en tu máquina | vos, con `nouter-sor site build` |
 | La prueba del front en tu máquina contra el sitio de un sandbox, antes de publicar | vos, con `nouter-sor site dev` |
 | El alta del sitio en un `sandbox_empty`, con sus redirecciones | vos, con `nouter-sor site provision` (el origen se deriva de la terna) |
@@ -277,7 +331,7 @@ tu contacto.
 | El estado del sitio, su URL, la versión que sirve y su configuración pública | vos, con `nouter-sor site status` |
 | El alta del dominio propio, su retiro y su host canónico | vos, con `nouter-sor site domain add`, `rm` y `canonical` (en un sandbox de dev; en producción, tu contacto) |
 | Los registros DNS del dominio propio | vos en el DNS de la empresa, con lo que devuelve `nouter-sor site domain status` |
-| El alta y el despliegue en producción | tu contacto de Nouter |
+| El alta y el despliegue en producción | tu contacto de Nouter ([un sitio en producción](#un-sitio-en-producción)) |
 
 ```sh
 nouter-sor site build <dir> --entry <archivo> [--trusted-types <política>]… --out <dir> [--source-ref <commit|ref>]
@@ -399,9 +453,7 @@ del sitio— que tu aplicación llame: sin ese reconocimiento, la publicación l
 elevación: da de alta el sitio en un sandbox con las
 redirecciones que cuelgan del origen derivado, y no recibe los secretos de los clientes (los deja entregados). `site status`
 es una lectura sin `--reason`: muestra el estado, la URL, los hosts, la versión que sirve y la **configuración pública**, que
-es exactamente el `/config.json` del sitio. En producción, el alta y el despliegue siguen siendo de tu contacto: mientras el
-sitio esté `declared` (sin provisionar), publicar se rechaza con `site_not_provisioned`; ya provisionado, tu publicación
-queda pendiente de la aprobación de un miembro de la empresa con `site.admin` y no se sirve hasta que la apruebe.
+es exactamente el `/config.json` del sitio. En producción, `sandbox_full` y `sandbox_partial`, el alta, las lecturas y los dominios son del operador de Nouter. Solo en producción, la publicación, la promoción y el rollback esperan la aprobación de la empresa y después los sirve el despliegue del sitio: [un sitio en producción](#un-sitio-en-producción). Mientras el sitio esté `declared` (sin provisionar), publicar se rechaza con `site_not_provisioned`.
 
 ## Previews de una rama en un sandbox
 
@@ -637,8 +689,7 @@ sitio ya tiene, y **el contenido sale del servidor, no de un directorio**. El `-
 publicación anterior; el historial lo lee el equipo con `sor site bundles` y te pasa el hash. El rollback es una publicación
 nueva: **pide la misma elevación** que `site publish` y el ack de los verbos que hoy son escritura o no están declarados.
 En un ambiente `production` el rollback vuelve como **versión pendiente** —solo hacia una versión que la empresa ya aprobó
-alguna vez—, y la aprueba una persona de la empresa con `site.admin`; quien la pidió no aprueba la suya, pero quien la
-pide sos vos (delegado) o Nouter (operador), así que una empresa con una sola persona con `site.admin` sí puede aprobarlo.
+alguna vez—, con [el mismo reparto que una publicación](#un-sitio-en-producción).
 Un hash que la empresa nunca aprobó —uno que solo publicó directo el operador— contesta `FORBIDDEN` con
 `bundle_never_approved`; si la versión vigente se publicó directo y no hay ninguna aprobada a la que volver, volvé a
 publicar el artefacto: pasa por la pendiente y la aprobación, y desde ahí ya se puede volver a él. Lo que todavía no se
@@ -723,8 +774,7 @@ seguridad: el SOR autoriza cada llamada con la sesión de la persona.
 **Si el sitio publicado no se ve.** Un `dist/` incompleto no da 404: la vuelta de la SPA devuelve `index.html` con `200`, así
 que un chunk que falta, o un `base` que no es `/`, llega como `text/html` y el navegador marca un error de MIME (`nosniff`).
 Mirá la consola y el panel de red antes de volver a publicar. Además, un bundle que pasa los 5 MiB se rechaza en el publish, y
-una versión **publicada** no es lo mismo que una **servida**: en producción espera la aprobación, y hasta que tu contacto
-despliegue el runtime la URL no la sirve.
+una versión **publicada** no es lo mismo que una **servida**: en producción espera la aprobación de la empresa y después la sirve el despliegue del sitio ([un sitio en producción](#un-sitio-en-producción)); hasta entonces la URL no la sirve.
 
 Cada cambio de superficie externa —un sitio, un rol suyo, un agente, un `frame_src`— aparece como una fila en el informe de
 permisos del PR, y desde la declaración hasta la ejecución lo impone el servidor.

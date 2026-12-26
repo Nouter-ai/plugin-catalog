@@ -2,7 +2,7 @@
 name: sor-implementer
 description: Implementar, configurar o extender una empresa del SOR desde un partner delegado: entrar con `nouter-sor`, leer y promover ambientes, configurar el CRM y el LMS con el MCP, extender el modelo de la empresa en su repo y declarar un sitio. Usar cuando alguien de un partner delegado implementa una empresa de Nouter —su CRM, su LMS, su modelo y su sitio— desde su propia terminal.
 metadata:
-  nouter-sor-cli-min: "0.4.25"
+  nouter-sor-cli-min: "0.4.27"
 ---
 
 # Implementar una empresa del SOR
@@ -60,7 +60,7 @@ Los módulos se miran en tres capas: el **compuesto** es todo lo que la platafor
 
 ## 1. Instalar la CLI
 
-Esta guía supone `nouter-sor` **0.4.25** o posterior (`metadata.nouter-sor-cli-min`). Corré `nouter-sor --version`: si
+Esta guía supone `nouter-sor` **0.4.27** o posterior (`metadata.nouter-sor-cli-min`). Corré `nouter-sor --version`: si
 la versión es menor, actualizala a la última publicada (`references/commands.md`, «Instalar») antes de seguir; un
 comando o una bandera de la guía puede no existir en la vieja.
 
@@ -350,7 +350,7 @@ primero, el `--file-id` para no volver a subir, el `--apply` con su unidad y la 
 `site()` y `agent()` en el `module.ts`, dentro de lo que el techo `external.<audiencia>` deja exponer; los archivos se arman
 y se publican con la CLI. **En un sandbox sin datos reales (`sandbox_empty`), el alta del sitio la hacés vos**, con
 `site provision`, que pide una elevación (en un `sandbox_full`, un `sandbox_partial` o un ambiente protegido, la hace tu
-contacto); en producción, el alta y el despliegue son de tu contacto de Nouter. La invitación y las páginas de error las
+contacto); en producción, el alta, la aprobación y el despliegue están en [un sitio en producción](references/sites.md#un-sitio-en-producción). La invitación y las páginas de error las
 sirve el runtime con el marco de Nouter, en un solo idioma; cómo se ven y qué hacer si fallan está en [el sitio](references/sites.md#las-páginas-de-la-invitación-y-de-error). La declaración, el
 techo, el `config.json` y lo que se provisiona están en [el sitio](references/sites.md).
 
@@ -454,7 +454,7 @@ prueba. Varios de esos pasos piden `elevate`; la lista de [los comandos](referen
 | Lo que | Quién |
 | --- | --- |
 | El alta del partner, el `tenant onboard` y la delegación; tu persona como miembro y tu usuario en el AuthKit; el sub-grant del directorio | tu contacto de Nouter |
-| Activar la empresa de tu delegación pendiente (`tenant activate`) y operar el directorio con tu sub-grant (`directory upsert-person`, `upsert-group`, `set-group-members`, `assign-role`, `remove-person`) | vos, con el permiso que te dio tu contacto |
+| Activar la empresa de tu delegación pendiente (`tenant activate`) y operar el directorio con tu sub-grant (`directory upsert-person`, `upsert-group`, `set-group-members`, `assign-role`, `unassign-role`, `remove-group`, `remove-person`) | vos, con el permiso que te dio tu contacto |
 | Asignarte `sor.reference_admin` y la membresía de la raíz, para cargar las opciones de un catálogo de referencia (como `learning_competency`) | tu contacto de Nouter; las opciones las cargás vos con `core.reference_option.create` (`references/lms.md`) |
 | El rol de negocio `learning_coordination` y sus coordinadores, para que la coordinación alcance las sesiones que dicta | tu contacto de Nouter |
 | La membresía en una unidad, si `core.unit.query` te devuelve la lista vacía (la unidad de tus altas se lee con ese verbo) | tu contacto de Nouter |
@@ -468,15 +468,16 @@ prueba. Varios de esos pasos piden `elevate`; la lista de [los comandos](referen
 | Los ambientes del paquete por defecto (`sbx-1`, `sbx-2`, `sbx-3`): no se extienden, no se abandonan y no se borran desde tu CLI | tu contacto de Nouter: el alta los crea, repetir el alta con la misma `--idempotency-key` retoma los faltantes y un lugar borrado lo recrea el alta |
 | Reconciliar la celda o el directorio (el `reconcile` del operador: no está en tu CLI ni es un comando del delegado) | tu contacto de Nouter |
 | Restaurar la producción de un ambiente (`environment restore`, `cancel-restore`) | un sandbox no se restaura, se refresca con `environment refresh`; hoy la producción de una empresa cliente la corre el operador de Nouter ([la salida a producción](references/go-live.md#quién-promueve-la-producción)); en la producción de una demo, tu contacto |
-| Las aprobaciones de la producción de una empresa cliente (`environment request-approval` y `revoke-approval`) | vos las pedís y las retirás; decide la empresa (para un sitio, un miembro con `site.admin`) |
-| El alta del sitio en producción, en un `sandbox_full`, un `sandbox_partial` o en un ambiente protegido, y el despliegue de su runtime | tu contacto de Nouter |
+| Las aprobaciones de la producción de una empresa cliente (`environment request-approval` y `revoke-approval`) | vos las pedís y las retirás; decide la empresa (para un sitio, un miembro con `site.admin`: [un sitio en producción](references/sites.md#un-sitio-en-producción)) |
+| El alta del sitio en producción, en un `sandbox_full`, un `sandbox_partial` o en un ambiente protegido, y el despliegue de su runtime | tu contacto de Nouter ([un sitio en producción](references/sites.md#un-sitio-en-producción)) |
 | Declarar el sitio (`site()`, `agent()`), armarlo y probarlo local (`site build`, `site dev`, `site types`), y publicarlo en un sandbox | vos; el despliegue en producción es de tu contacto |
-| El vínculo del agente del sitio (`site agent-link set`, `show`, `clear`): workspace, agente y su versión, ambiente y presupuesto de Platform; la clave de workspace del runtime nunca se te entrega | vos, con `site agent-link show`, `set` y `clear`, solo en un `sandbox_empty` activo de dev de una empresa que no sea demo ni `control`, hasta el tope de presupuesto de la instalación; en el resto, tu contacto de Nouter |
+| El vínculo del agente del sitio (`site agent-link set`, `show`, `clear`): workspace, agente y su versión, ambiente y presupuesto de Platform | vos, con `site agent-link show`, `set` y `clear`, solo en un `sandbox_empty` activo de dev de una empresa que no sea demo ni `control`, hasta el tope de presupuesto de la instalación; en el resto, tu contacto de Nouter |
+| La clave de Platform del ambiente (`sessions` y `usage`): el runtime del agente la usa para hablar con Platform | vos, en tu máquina, con `site platform-key set`, `status`, `rollback`, `binding-change` y `retire-previous` ([la clave de Platform del ambiente](references/sites.md#la-clave-de-platform-del-ambiente)); la clave entra por la entrada estándar o el pedido sin eco, nunca en una bandera, un archivo ni un chat; un sitio desplegado sigue usando la clave vieja hasta redesplegar; el corte y la habilitación son del operador de Nouter |
 | Las personas de prueba del sitio (`site test-person create`, `list`, `revoke`) | vos, en un `sandbox_empty` de dev; la credencial de la persona de prueba (`site test-person credential`) sale cuando el sitio tiene su cliente `eval` |
-| El dominio propio del sitio en un sandbox de dev (`site domain add`, `rm`, `canonical`, `status`) | vos; los registros DNS, en el DNS de la empresa; en producción, tu contacto |
+| El dominio propio del sitio en un sandbox de dev (`site domain add`, `rm`, `canonical`, `status`) | vos; los registros DNS, en el DNS de la empresa; en producción, `sandbox_full` o `sandbox_partial`, tu contacto |
 | El kill switch de la plataforma, y retomar con `environment resume` un promote, un rollback o un restore cortado sobre la producción de una empresa cliente (contesta `production_requires_operator`) | tu contacto de Nouter |
 | Ver el archivo de la plataforma: el repo del SOR y su plano de control | nunca: el ensayo lo corre el servidor |
-| Una credencial de nube, una clave de servicio, un token de Nouter | nunca: se usa tu login |
+| Una credencial de nube, un token de Nouter o una clave de otro servicio de Nouter | nunca: se usa tu login (la clave de Platform del agente del sitio la acuñás y la cargás vos: [el sitio](references/sites.md#la-clave-de-platform-del-ambiente)) |
 
 Un comando que no es del delegado no existe para la CLI: sale `64` con «no es un comando» y la lista de los que sí. Si la
 guía te manda a uno, es un error de la guía: reportalo en el canal de feedback (abajo).
