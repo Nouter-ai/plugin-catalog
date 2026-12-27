@@ -90,7 +90,8 @@ Hoy la firma queda como constancia: la producción de una empresa cliente la cor
 El estado del pedido se mira con
 `nouter-sor environment approvals <empresa> [--status <estado>] [--action <acción>] [--env <ambiente>]… [--cursor <cursor>]`.
 La versión del sitio tiene su propia firma: después del `site promote`, en producción no se sirve hasta que la aprueba un
-miembro de la empresa con `site.admin` ([un sitio en producción](sites.md#un-sitio-en-producción)).
+miembro de la empresa con `site.admin` cuando la empresa prendió `release_approval` (apagado por omisión, el promote
+publica directo; [un sitio en producción](sites.md#un-sitio-en-producción)).
 
 ## 3. La lista del día
 
@@ -132,7 +133,7 @@ miembro de la empresa con `site.admin` ([un sitio en producción](sites.md#un-si
 - [ ] A quién le falta un rol:
   `nouter-sor environment events <empresa> prod --decision deny --limit 50`.
 - [ ] El sitio: `nouter-sor site promote <empresa> <sitio> --from-env <sbx-N> --to-env prod --bundle-hash <sha256> --reason "…"`,
-  y la aprobación de `site.admin` ([un sitio en producción](sites.md#un-sitio-en-producción)).
+  y, si la empresa prendió `release_approval`, la aprobación de `site.admin` ([un sitio en producción](sites.md#un-sitio-en-producción)).
 
 ## 4. La primera semana
 
