@@ -23,6 +23,7 @@ Esto es lo que se puede modelar y configurar; el resto está diseñado y todaví
 | La asistencia | `learning.AttendancePolicy` y `learning.Attendance`, con el conjunto cerrado de estados y la corrección con motivo |
 | El avance y el resumen de la clase | `learning.LessonProgress`, el avance por lección del alumno, y el resumen de la sesión, que se escribe y se publica (la skill `learning_attendance`) |
 | La inscripción | `learning.Enrollment`, hija de la oferta, con el cupo por rollup y el retiro |
+| El estado del alumno | `learning.LearnerStatus` (el estado vigente por persona: `active`, `paused` o `withdrawn`) y `learning.LearnerStatusChange` (su historial fechado): la pausa con vuelta esperada, la baja y el reingreso, con motivo y nota del personal |
 | La recuperación y la tutoría | `learning.MakeupRequest` (la skill `learning_makeup`) y `learning.TutoringRequest` con `learning.TutoringSlot`; los dos perfiles se encienden por ambiente |
 
 ## Lo que tiene que existir antes
@@ -140,7 +141,7 @@ entidades del catálogo declaran `import` y su mapeo es:
 
 El bloque `external.learner` de cada entidad es la superficie del alumno: un sitio de audiencia `learner` la expone, la
 invitación lo identifica y el `read` —`ext_self(...)` sobre la persona del acceso, o `ext_published(...)` sobre la
-agenda viva del acceso— acota cada fila a lo suyo. Son las quince entidades de la tabla, de `core`, `party` y `learning`,
+agenda viva del acceso— acota cada fila a lo suyo. Son las diecisiete entidades de la tabla, de `core`, `party` y `learning`,
 con su `read`, sus verbos y sus escrituras: **no es una superficie nueva ni una tool aparte**, y lo que el alumno no
 puede ver no se declara.
 
@@ -153,6 +154,8 @@ puede ver no se declara.
 | `learning.LearnerCoursework` | `id`, `coursework`, `enrollment`, `session`, `title`, `instructions`, `due_at`, `accepts`, `max_points`, `state`, `published_at` | `ext_self("learner")` | sí | `query` | — |
 | `learning.LearnerLevel` | `id`, `competency`, `scale`, `level`, `effective_from`, `source` | `ext_self("learner")` | sí | `query` | — |
 | `learning.LearnerSession` | `id`, `session`, `enrollment`, `starts_at`, `ends_at`, `timezone`, `location_label`, `join_url`, `kind`, `status`, `summary` | `ext_self("learner")` | sí | `query` | — |
+| `learning.LearnerStatus` | `id`, `status`, `since`, `return_on`, `reason`, `source`, `created_at` | `ext_self("learner")` | sí | `query` | — |
+| `learning.LearnerStatusChange` | `id`, `status`, `effective_on`, `return_on`, `reason`, `source`, `created_at` | `ext_self("learner")` | sí | `query` | — |
 | `learning.MakeupRequest` | `id`, `enrollment`, `missed_session`, `target_session`, `reason`, `state`, `requested_at`, `decided_at`, `decision_code` | `ext_self("learner")` | sí | `query` | — |
 | `learning.Submission` | `id`, `coursework`, `enrollment`, `body`, `url`, `state`, `turned_in_at`, `created_at` | `ext_self("learner")` | sí | `query`, `create` | `turn_in` (self), `reclaim` (self) |
 | `learning.SubmissionReturn` | `id`, `submission`, `feedback`, `points`, `returned_at` | `ext_self("learner")` | sí | `query` | — |
@@ -167,7 +170,7 @@ transición del propio sujeto (`writes: { mark_read: { scope: "self" } }`); `lea
 `reclaim`, las dos del propio sujeto, y su `create` (entregar es crear la entrega); fuera de eso, este corte no abre
 otra escritura. Los `pii` del techo son los del propio sujeto —los nombres de `party.Person`, el `value` de `party.ContactPoint`,
 el `subject` y el `body` del aviso, el `reason` del pedido de recuperación y el `topic` y la `description` del pedido de
-tutoría—: el `read` es la persona del acceso, ningún
+tutoría—: el `read` es la persona del acceso; el estado y su historial no publican la `note` ni `changed_by`, y ningún
 bloque declara `third_party_pii`, y la
 tabla no publica ningún campo fuera de los que declara el bloque. El `join_url` del aula virtual está en el bloque de
 `LearnerSession` y, desde C3579, también en su superficie interna: el sitio solo expone lo que esa superficie publica, y
@@ -179,12 +182,12 @@ suma o pierde su bloque `learner`, o cambia sus campos o sus verbos, esta tabla 
 
 Está diseñado y no implementado; si el negocio lo pide, se dice que no se puede, con nombre y apellido:
 
-- **Un portal armado por la plataforma**: no lo hay. El bloque externo `learner` **sí existe** sobre las quince entidades de
-  la tabla de arriba —las once de `learning` (las cuatro de L2-1, el pedido de recuperación de LRN6, la tarea, la agenda de
-  tareas, la entrega y la devolución de LRN5 y el pedido de tutoría con sus franjas de LRN7), las de `party` desde X1a1 (T4) y
-  `core.Notice` desde P5—: sus avisos, su
-  agenda, su inscripción, su asistencia, su nivel, sus pedidos de recuperación, sus tareas con su entrega y su devolución,
-  su perfil y sus datos de contacto; la aplicación del sitio la armás vos ([el sitio](sites.md)).
+- **Un portal armado por la plataforma**: no lo hay. El bloque externo `learner` **sí existe** sobre las diecisiete entidades de
+  la tabla de arriba —las trece de `learning` (las cuatro de L2-1, el pedido de recuperación de LRN6, la tarea, la agenda de
+  tareas, la entrega y la devolución de LRN5, el pedido de tutoría con sus franjas de LRN7 y el estado del alumno con su
+  historial de FB84), las de `party` desde X1a1 (T4) y `core.Notice` desde P5—: sus avisos, su
+  agenda, su inscripción, su asistencia, su nivel, su estado como alumno y su historial, sus pedidos de recuperación, sus tareas
+  con su entrega y su devolución, su perfil y sus datos de contacto; la aplicación del sitio la armás vos ([el sitio](sites.md)).
 - **La lista de espera, la promoción y el traslado** entre ofertas o grupos, y **el cupo por cuenta** patrocinante.
 - **El examen y el banco de preguntas**: la tarea sobre la oferta (`learning.Coursework`), la entrega y su devolución con
   puntos y feedback sí existen (arriba); el examen con banco de preguntas e intentos llega en una versión próxima.
@@ -207,7 +210,7 @@ tabla y su migración `xNNNN`, y con `rule`, `formula` y `rollup` (`transactiona
 `ext.<rol>` que ajuste quién ve qué.
 
 **Para colgar de una de `learning`, la `ref` solo vale si esa entidad no publica `archive`** (`Session`, `Course`, `Program`,
-`Series`, `Enrollment`, `Attendance`, `GroupMembership`, `LearnerLevel`); en las que se archivan (`Lesson`,
+`Series`, `Enrollment`, `Attendance`, `GroupMembership`, `LearnerLevel`, `LearnerStatus`, `LearnerStatusChange`); en las que se archivan (`Lesson`,
 `CourseVersion`, `Group`, `Offering`, `Content`, `Level`, `LevelScale`, `CourseSection`, `ProgramVersion`, `ProgramItem`,
 `AttendancePolicy`, `Listing`) la `ref` deja el `archive` del destino en `INTERNAL` y la build la rechaza, y `nullify` tampoco
 vale (L20-R7) — C3789. `LearnerSession` tampoco: es una proyección y la build rechaza una `restrict` hacia ella. Ahí va un
@@ -223,8 +226,8 @@ la build: «Usá un campo string con el id (sin FK) hasta (A); ver C3789».
 
 Un `ext_` admite escalares, `enum`, `ref`, `money`, `pii`/`sensitive` con su `pii_shape` y `searchable`, pero la `ref` solo
 si el destino no publica `archive` (si lo publica, queda el `string` con el id de arriba, C3789), y un `pii` o
-`sensitive` solo va donde la entidad tenga sujeto —`Enrollment`, `Attendance`, `GroupMembership`, `LearnerLevel` y
-`LearnerSession` declaran su `data_subject_ref`—; en `Lesson`, `Course`, `Session`, `Series` y las demás, solo `public` o
+`sensitive` solo va donde la entidad tenga sujeto —`Enrollment`, `Attendance`, `GroupMembership`, `LearnerLevel` y `LearnerSession`,
+`LearnerStatus` y `LearnerStatusChange` declaran su `data_subject_ref`—; en `Lesson`, `Course`, `Session`, `Series` y las demás, solo `public` o
 `internal` ([el modelo](model.md) tiene la regla entera).
 
 ## Cómo se corre
