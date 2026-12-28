@@ -59,6 +59,7 @@ printf '%s' "$NOUTER_PLATFORM_API_KEY" | nouter-platform login --api-key
 nouter-platform login --browser
 nouter-platform login --paste
 nouter-platform login --profile work --api-key
+nouter-platform profile set organization_id tn_123 --profile work
 nouter-platform whoami --json
 nouter-platform auth status
 nouter-platform auth print-credentials --profile admin --access-token
@@ -79,8 +80,18 @@ console at `/cli/login` and waits for the approval on a loopback server; the cod
 `login --paste` prints the console URL and reads the `code#state` from stdin without echo, for a remote session (SSH,
 Codespaces or a Linux machine without a display). With no flag the CLI detects a remote session, says which signal
 it saw and uses the device flow: it prints a URL, a short code and how long the code lasts, and the person approves
-from any browser. `--browser` and `--paste` win over the detection. On Linux without a display and without a TTY,
-`CI` set (not empty or `false`) fails fast with exit 64 and says to use workload identity federation or an API key;
+from any browser. `--browser` and `--paste` win over the detection.
+
+The approval page names the organization first. On the first sign-in under a profile, with one organization it is
+shown and with more than one the person chooses it before continuing; the profile stores the organization and later
+logins are bound to it. The page does not change the organization active in the console: to use another organization,
+sign in under another profile or run `profile set organization_id <organization-id>` (and `workspace_id` if needed)
+and log in again. The device flow sends the profile's organization in `x-nouter-organization-id`, adds
+`organization_id` to the URL it prints, and the page shows it fixed; with no organization in the profile, the person
+chooses it before the code. A profile organization with a shape other than `tn_…` exits 64 before the network and
+names `profile set organization_id`. `login --admin` follows the same rule in its `admin` profile. On Linux without a
+display and without a TTY, `CI` set (not empty or `false`) fails fast with exit 64 and says to use workload identity
+federation or an API key;
 without `CI` (or with it empty or `false`) the remote
 login uses the device flow. A login that names a profile with `--profile` or `NOUTER_PLATFORM_PROFILE` leaves it
 active and says which profile it is.
@@ -123,9 +134,11 @@ if it expired, the command fails with the log-in-again text and prints nothing.
 
 `nouter-platform login --admin` opens the console and waits for an owner or an admin to approve the organization
 sign-in; the code comes back on a loopback server, or with `--paste` from a remote machine, and `--device` is rejected
-for this purpose. The CLI
-stores an `admin_session` in the profile `admin` (or the one `--profile` names) and does not activate it, so the active
-profile does not change; use it with `--profile admin` or `NOUTER_PLATFORM_PROFILE=admin`. The session lives 24 hours
+for this purpose. It follows the same organization rule: the first time, the person chooses (or the page names) the
+organization where they are owner or admin, and later sign-ins are bound to the organization saved in the profile. The
+CLI stores an `admin_session` in the profile `admin` (or the one `--profile` names) and does not activate it, so the
+active profile does not change; use it with `--profile admin` or `NOUTER_PLATFORM_PROFILE=admin`. `elevate` does not
+change: it stays fixed to the organization of the session it elevates. The session lives 24 hours
 with a 1-hour idle cutoff, manages members, invitations and workspaces, and asks for a step-up of fifteen minutes that
 `elevate` confirms; `nouter-platform logout --profile admin` revokes it.
 
