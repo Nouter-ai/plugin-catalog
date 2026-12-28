@@ -44,6 +44,7 @@ deja entrar. **No necesitás cuenta ni credencial de una nube, ni el repo de la 
 | cargar datos de una vez: el archivo, el mapeo versionado y la corrida; y rehacer un reporte de Salesforce como consulta del agente | [los datos](references/data.md) |
 | declarar y publicar un sitio | [el sitio](references/sites.md) |
 | montar una demo sintética y transferírsela a un cliente | [las demos](references/demos.md) |
+| armar los grupos y los roles de tu empresa | [el directorio](references/directory.md) |
 | salir a producción con la empresa: la aceptación, la firma, la lista del día y el traspaso | [la salida a producción](references/go-live.md) |
 | entender un error y su próximo paso | [los errores](references/errors.md) |
 | trabajar con lo común de `core` (los archivos de un registro y su política, y lo que tu ambiente sume) | las skills que sirve el ambiente: `search` con `kind: "skill"` (por ejemplo, `core_files`) y `search { ref }` para el cuerpo entero (§7); cada ambiente sirve las de su plataforma |
@@ -329,6 +330,8 @@ cambian con cada release y cada promoción.
 
 **El CRM** tiene su corte, su orden y lo que todavía no puede en [el CRM](references/crm.md).
 
+**Los grupos y los roles de la empresa** se arman en el directorio, con `directory upsert-person`, `upsert-group`, `set-group-members`, `assign-role` y `remove-person`: está en [el directorio](references/directory.md). `set-group-members` reemplaza la lista entera: pasá todos los miembros, incluidos los que ya estaban.
+
 **El LMS** tiene su corte, su orden y lo que todavía no puede en [el LMS](references/lms.md).
 
 **Lo que el negocio pide y no está** —un campo, un rol, una regla— se anota en el mapeo y es el paso 6: la configuración
@@ -454,8 +457,8 @@ prueba. Varios de esos pasos piden `elevate`; la lista de [los comandos](referen
 | Lo que | Quién |
 | --- | --- |
 | El alta del partner, el `tenant onboard` y la delegación; tu persona como miembro y tu usuario en el AuthKit; el sub-grant del directorio | tu contacto de Nouter |
-| Activar la empresa de tu delegación pendiente (`tenant activate`) y operar el directorio con tu sub-grant (`directory upsert-person`, `upsert-group`, `set-group-members`, `assign-role`, `unassign-role`, `remove-group`, `remove-person`) | vos, con el permiso que te dio tu contacto |
-| Asignarte `sor.reference_admin` y la membresía de la raíz, para cargar las opciones de un catálogo de referencia (como `learning_competency`) | tu contacto de Nouter; las opciones las cargás vos con `core.reference_option.create` (`references/lms.md`) |
+| Activar la empresa de tu delegación pendiente (`tenant activate`) y operar el directorio (`directory upsert-person`, `upsert-group`, `set-group-members`, `assign-role`, `unassign-role`, `remove-group`, `remove-person`) | vos, con el grant del directorio que te dio tu contacto; en una demo, solo con los miembros del grupo de operadores de tu partner; las personas del partner y las operadoras de la empresa no se tocan (`references/directory.md`) |
+| Asignarte `sor.reference_admin` y la membresía de la raíz, para cargar las opciones de un catálogo de referencia (como `learning_competency`) | en una demo, el rol lo asignás vos con `directory assign-role` y la membresía de la raíz te la da tu contacto; fuera de una demo, las dos te las da tu contacto; las opciones las cargás vos con `core.reference_option.create` (`references/lms.md`) |
 | El rol de negocio `learning_coordination` y sus coordinadores, para que la coordinación alcance las sesiones que dicta | tu contacto de Nouter |
 | La membresía en una unidad, si `core.unit.query` te devuelve la lista vacía (la unidad de tus altas se lee con ese verbo) | tu contacto de Nouter |
 | La política de clientes del ambiente (los `client_id` y sus scopes) | vos, con `environment set-client-policy`, en un sandbox; la producción, de una demo o de una empresa cliente, tu contacto de Nouter (en la de una empresa cliente, hoy la corre el operador: [la salida a producción](references/go-live.md#quién-promueve-la-producción)) |

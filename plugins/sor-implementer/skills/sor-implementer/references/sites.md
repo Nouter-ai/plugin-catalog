@@ -308,9 +308,9 @@ tu contacto.
 
 En producción, y en un `sandbox_full` o un `sandbox_partial`, el reparto de un sitio es este:
 
-- **Quién pide y cuándo espera aprobación.** Vos publicás, promovés o volvés atrás una versión (`site publish`, `site promote`, `site rollback`). La aprobación de producción es un interruptor de la empresa, `site.Site.release_approval`, apagado por omisión: solo un miembro de la empresa con `site.admin` lo prende o apaga con `site.site.set_release_approval` (`enabled`), nunca el delegado. Apagado, tus publicaciones, promociones y rollbacks en producción se publican directo y reemplazan la versión vigente, como en un sandbox; el publish directo del operador en producción siempre publica directo. Prendido, quedan `pending_approval` (también una promoción del operador) y esperan la aprobación. Un rollback en producción vuelve a cualquier versión que el sitio sirvió y la retención conserva, aprobada antes o no; una versión `revoked` se rechaza.
-- **Quién aprueba.** Un miembro de la empresa con `site.admin` en el ambiente de la empresa (`site.release.approve`), nunca quien publicó ni un delegado. Hasta que la apruebe no se sirve: si el sitio ya tenía una versión vigente, esa sigue servida. Si la empresa tiene una sola persona con `site.admin`, esa persona puede aprobar lo que pidió un delegado o el operador. Apagar el interruptor no publica lo pendiente: una pendiente necesita su aprobación o una publicación nueva.
-- **Quién sirve.** Después de la aprobación o de una publicación directa, la versión la sirve el despliegue del sitio, que hoy hace el operador de Nouter.
+- **Quién pide.** Vos publicás, promovés o volvés atrás una versión (`site publish`, `site promote`, `site rollback`). En producción queda pendiente de aprobación.
+- **Quién aprueba.** Un miembro de la empresa con `site.admin` en el ambiente de la empresa (`site.release.approve`), nunca quien publicó ni un delegado. Hasta que la apruebe no se sirve: si el sitio ya tenía una versión vigente, esa sigue servida. Si la empresa tiene una sola persona con `site.admin`, esa persona puede aprobar lo que pidió un delegado o el operador.
+- **Quién sirve.** Después de la aprobación, la versión la sirve el despliegue del sitio, que hoy hace el operador de Nouter.
 - **Qué ve el partner.** En `production`, `sandbox_full` y `sandbox_partial` el alta (`site provision`), la lectura del estado y de los dominios (`site status`, `site domain status`) y el manejo de dominios (`site domain add`, `rm`, `canonical`) los hace el operador de Nouter (tu contacto). A vos el servidor te contesta `FORBIDDEN` en las escrituras y `NOT_FOUND` en las lecturas; el alta solo la hacés en un `sandbox_empty` activo y no protegido. El dominio propio hoy da `FORBIDDEN` con `prod_installation` en la instalación de producción.
 
 ## Lo que hacés vos y lo que hace tu contacto
@@ -327,7 +327,7 @@ En producción, y en un `sandbox_full` o un `sandbox_partial`, el reparto de un 
 | El alta en un ambiente protegido o que no está activo (borrándose, congelado, por vencer o desincronizado) | tu contacto de Nouter: a vos, `FORBIDDEN` con `reason: protected_environment` o `environment_not_live` |
 | La publicación de esos archivos en el ambiente | vos, con `nouter-sor site publish` |
 | La vista previa de una rama o un PR en un sandbox, sin tocar la versión publicada | vos, con `nouter-sor site preview open` y `site preview close` |
-| La promoción de una versión ya publicada a otro ambiente | vos, con `site promote`; en producción, con el interruptor `release_approval` prendido, la aprueba un miembro de la empresa con `site.admin` |
+| La promoción de una versión ya publicada a otro ambiente | vos, con `site promote`; en producción la aprueba un miembro de la empresa con `site.admin` |
 | El estado del sitio, su URL, la versión que sirve y su configuración pública | vos, con `nouter-sor site status` |
 | El alta del dominio propio, su retiro y su host canónico | vos, con `nouter-sor site domain add`, `rm` y `canonical` (en un sandbox de dev; en producción, tu contacto) |
 | Los registros DNS del dominio propio | vos en el DNS de la empresa, con lo que devuelve `nouter-sor site domain status` |
@@ -453,7 +453,7 @@ del sitio— que tu aplicación llame: sin ese reconocimiento, la publicación l
 elevación: da de alta el sitio en un sandbox con las
 redirecciones que cuelgan del origen derivado, y no recibe los secretos de los clientes (los deja entregados). `site status`
 es una lectura sin `--reason`: muestra el estado, la URL, los hosts, la versión que sirve y la **configuración pública**, que
-es exactamente el `/config.json` del sitio. En producción, `sandbox_full` y `sandbox_partial`, el alta, las lecturas y los dominios son del operador de Nouter. Solo en producción y con el interruptor de la empresa (`release_approval`) prendido, la publicación, la promoción y el rollback esperan la aprobación de la empresa; con el interruptor apagado (el default) publican directo. Después, la versión la sirve el despliegue del sitio: [un sitio en producción](#un-sitio-en-producción). Mientras el sitio esté `declared` (sin provisionar), publicar se rechaza con `site_not_provisioned`.
+es exactamente el `/config.json` del sitio. En producción, `sandbox_full` y `sandbox_partial`, el alta, las lecturas y los dominios son del operador de Nouter. Solo en producción, la publicación, la promoción y el rollback esperan la aprobación de la empresa y después los sirve el despliegue del sitio: [un sitio en producción](#un-sitio-en-producción). Mientras el sitio esté `declared` (sin provisionar), publicar se rechaza con `site_not_provisioned`.
 
 ## Previews de una rama en un sandbox
 
@@ -688,12 +688,12 @@ Para volver a una versión anterior no hace falta rearmar nada: `site rollback` 
 sitio ya tiene, y **el contenido sale del servidor, no de un directorio**. El `--hash` es el `bundle_hash` que devolvió una
 publicación anterior; el historial lo lee el equipo con `sor site bundles` y te pasa el hash. El rollback es una publicación
 nueva: **pide la misma elevación** que `site publish` y el ack de los verbos que hoy son escritura o no están declarados.
-En un ambiente `production` el rollback vuelve a cualquier versión que el sitio sirvió y la retención conserva, aprobada
-antes o no. Con el interruptor de aprobación apagado (el default) se publica directo, como en un sandbox; con el
-interruptor prendido vuelve como **versión pendiente**, con [el mismo reparto que una publicación](#un-sitio-en-producción).
-Un hash `revoked` contesta `RULE_VIOLATION` (`bundle_revoked`), y uno que solo existió como pendiente reemplazada, nunca
-servida, contesta `FORBIDDEN` (`bundle_never_served`). Lo que todavía no se puede es iniciar el rollback desde la empresa
-sin un delegado ni el operador (D5, C3931).
+En un ambiente `production` el rollback vuelve como **versión pendiente** —solo hacia una versión que la empresa ya aprobó
+alguna vez—, con [el mismo reparto que una publicación](#un-sitio-en-producción).
+Un hash que la empresa nunca aprobó —uno que solo publicó directo el operador— contesta `FORBIDDEN` con
+`bundle_never_approved`; si la versión vigente se publicó directo y no hay ninguna aprobada a la que volver, volvé a
+publicar el artefacto: pasa por la pendiente y la aprobación, y desde ahí ya se puede volver a él. Lo que todavía no se
+puede es iniciar el rollback desde la empresa sin un delegado ni el operador (D5, C3931).
 
 ```sh
 nouter-sor site rollback <empresa> <ambiente> <sitio> --hash <bundle_hash> [--ack-write-verb <ref>]… --reason "…"
@@ -774,7 +774,7 @@ seguridad: el SOR autoriza cada llamada con la sesión de la persona.
 **Si el sitio publicado no se ve.** Un `dist/` incompleto no da 404: la vuelta de la SPA devuelve `index.html` con `200`, así
 que un chunk que falta, o un `base` que no es `/`, llega como `text/html` y el navegador marca un error de MIME (`nosniff`).
 Mirá la consola y el panel de red antes de volver a publicar. Además, un bundle que pasa los 5 MiB se rechaza en el publish, y
-una versión **publicada** no es lo mismo que una **servida**: en producción, con el interruptor `release_approval` prendido, espera la aprobación de la empresa, y después la sirve el despliegue del sitio ([un sitio en producción](#un-sitio-en-producción)); hasta entonces la URL no la sirve.
+una versión **publicada** no es lo mismo que una **servida**: en producción espera la aprobación de la empresa y después la sirve el despliegue del sitio ([un sitio en producción](#un-sitio-en-producción)); hasta entonces la URL no la sirve.
 
 Cada cambio de superficie externa —un sitio, un rol suyo, un agente, un `frame_src`— aparece como una fila en el informe de
 permisos del PR, y desde la declaración hasta la ejecución lo impone el servidor.
