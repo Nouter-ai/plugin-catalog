@@ -36,7 +36,7 @@ Un error de la API llega en el sobre del `--json` (`error`) o en el texto que im
 
 ## Los códigos
 
-Los 81 códigos publicados en el catálogo que no son de regla —`published` quiere decir que tienen región en el `.d.ts`,
+Los 88 códigos publicados en el catálogo que no son de regla —`published` quiere decir que tienen región en el `.d.ts`,
 no que el delegado los vea—. Los que el delegado recibe y no están publicados van en C4452. Los códigos de las reglas
 (`source: rule`, de tu modelo o de los módulos de la plataforma) no están acá: viajan dentro de `RULE_VIOLATION`, en
 `details.violations[]` (ver [un código de tu modelo](#un-código-de-tu-modelo)).
@@ -57,6 +57,7 @@ no que el delegado los vea—. Los que el delegado recibe y no están publicados
 | `CONFIGURATION_MISSING` | conflict | la escritura necesita una configuración que no cierra: la sociedad del `legal_entity` no tiene su moneda funcional (o el `ref` es nulo), o la moneda de gestión del catálogo y la clave `core.management_currency` no son la misma, faltan o no es un código de tres letras (`details.reason` dice cuál) | corregí esa configuración —la moneda funcional de la sociedad, o la clave y la fila `is_management` del catálogo— y repetí la misma escritura con la misma `--idempotency-key`; es de la empresa y no toma un default |
 | `CONFLICT_IN_FLIGHT` | conflict | otra ejecución tiene el registro, la clave o el sujeto | repetí con la misma `--idempotency-key` cuando la otra termine; leé `details.blocked_on` |
 | `DEPENDENCY_UNAVAILABLE` | transient | una dependencia de la plataforma no contesta o no está configurada (el `hint` dice cuál) | repetí con la misma `--idempotency-key` después de `retry_after_ms`; si el `hint` dice que falta una clave o una configuración, pedíselo a Nouter; el estado del servicio está en https://status.nouter.ai |
+| `DEV_CREDENTIAL_LIMIT` | exhausted | la persona ya tiene tres credenciales de desarrollo activas en esta instalación; la cuarta no se emite y no se revoca ninguna sola | informá: revocá una activa con `nouter-sor dev-credential revoke <id>` (las activas salen de `nouter-sor dev-credential list`) y volvé a emitir; una credencial dura 12 horas desde la emisión y 2 horas sin uso |
 | `DUPLICATE_SUSPECTED` | conflict | ya existe un registro con la misma clave natural | leé `details.id` o `details.ids` y usá ese registro; si no lo ves, pedíselo a Nouter |
 | `EACH_CHILD_INVISIBLE` | forbidden | una fila viva de la relación del `inTx.each` no es visible para quien llama o no se puede bloquear con `for update`; no se escribió nada | pedíselo a Nouter: `details.trigger` y `details.relation` dicen cuál es; no hay cuentas ni ids que corregir |
 | `EACH_ROWS_LIMIT_EXCEEDED` | invalid_input | el `inTx.each` del trigger recorrería más filas vivas de la relación que el `max_rows` de la llamada; no se escribió nada | corregí la llamada o la declaración: `details.trigger`, `details.relation`, `details.verb`, `details.matched` y `details.max_rows` dicen cuánto; no trunca |
@@ -111,6 +112,7 @@ no que el delegado los vea—. Los que el delegado recibe y no están publicados
 | `NESTED_CHILDREN_LIMIT_EXCEEDED` | invalid_input | un alta con hijas anidadas (`create.children`) pasa de 500 filas contando la raíz, las hijas y las nietas; no se escribió nada | leé `details.rows` y `details.limit` y mandá menos filas en la llamada; cada relación conserva su propio tope de hijos (`CHILD_LIMIT_REACHED`) |
 | `NOT_FOUND` | invalid_input | el id no existe o no es visible para vos | leé el `field` y resolvé el id con un `find` del MCP; los ids salen de las lecturas |
 | `PARTY_HIERARCHY_CYCLE` | invalid_input | el padre metería el registro dentro de su propio subárbol | corregí el padre que dice `field`; una jerarquía no tiene ciclos |
+| `PARTY_MERGE_LIVE_EMPLOYMENTS` | invalid_input | las dos personas del merge tienen un empleo vivo en RRHH y unirlas chocaría con el único de empleo por persona y empleador; no se escribió nada | corregí: pedile a RRHH que resuelva los empleos vigentes antes de unir; los ids vienen en `details` solo si tenés `hr:read_employment` |
 | `PRINCIPAL_SUSPENDED` | forbidden | el usuario o la credencial no está activo, o la revocación es posterior al instante de autenticación (`details.reason` dice cuál) | leé el `hint` y `details.reason`: si la sesión está revocada, volvé a entrar con `nouter-sor login --paste`; si la credencial o el usuario no están activos, pedíselo a Nouter |
 | `RATE_LIMITED` | transient | se pasó la cuota de intentos de una ventana (`details` dice cuál) | esperá `retry_after_ms` y repetí con una `--idempotency-key` nueva: con la misma vuelve el rechazo guardado; pedir de nuevo antes no levanta el bloqueo |
 | `READ_ONLY_FIELD` | invalid_input | el campo lo deriva la plataforma y no se escribe | corregí el pedido: `field` es derivado (la `version`, los timestamps) |
@@ -282,6 +284,23 @@ step-up, sale `77`; si el pedido remoto vence a los 10 minutos, `75`.
 | `redirect_not_allowed` | el servidor todavía no acepta la página de vuelta del login o del step-up (una instalación anterior a la página `cli/callback`); la CLI reintenta sola una vez con el loopback | si igual sale, actualizá la CLI a la última publicada con `nouter-sor releases`, o avisá a soporte |
 | `remote_login_disabled` | la organización tiene apagado el login remoto de la CLI en esta instalación | entrá desde una máquina local con navegador o pedile a tu contacto de Nouter que revise la política de la organización |
 | `token_exchange_rejected` | el servidor de identidad rechazó el código del login o del step-up, y el intento ya quedó gastado | corré `nouter-sor login` de nuevo; el step-up, repetilo con `nouter-sor elevate` |
+
+### El directorio
+
+Los comandos del directorio escriben la empresa, no un ambiente. Antes de asignar un rol, el rechazo dice qué corregir:
+los roles asignables son los del grant de tu empresa y los reservados los asigna su operador; un `ext.*` sin clasificar
+no es un rol de la plataforma. Si lo que falta es el grant o un permiso del partner, pedíselo a tu contacto de Nouter.
+
+| reason | Qué pasó | El comando que lo evita |
+| --- | --- | --- |
+| `reserved_role` | el rol existe y la plataforma lo marca reservado: no se le asigna a una delegación | `nouter-sor directory assign-role <empresa> <grupo> <rol> --reason "…"` con un rol asignable del grant; si no sabés cuál, pedíselo a la empresa |
+| `role_not_assignable` | el rol no está en la lista del grant de esa empresa | pedí a la empresa que sume el rol al grant del directorio |
+| `role_unknown` | el rol no es de la declaración de la plataforma: un `ext.*` sin clasificar, uno inventado o un desfase | `nouter-sor directory assign-role <empresa> <grupo> <rol> --reason "…"` con un rol declarado que esté en el grant; un `ext.*` de la empresa entra cuando una release viva lo clasifica |
+| `directory_not_granted` | la delegación no tiene grant del directorio vivo sobre esa empresa | pedíselo a tu contacto de Nouter |
+| `sub_grant_read_only` | el grant del directorio es de lectura y el verbo escribe | pedí a la empresa un grant del directorio con nivel `operate` |
+| `partner_member` | la persona es del grupo de operadores de un partner que delega esa empresa | pedíselo a tu contacto de Nouter: no toques personas del partner |
+| `protected_member` | la persona es operadora o tiene un rol reservado de la empresa | pedíselo a tu contacto de Nouter: no toques operadoras ni roles reservados |
+| `sandbox_scope` | la persona o el grant son de sandbox y el verbo va a producción, o al revés | pedíselo a tu contacto de Nouter: el grant y la persona tienen que ser del mismo alcance |
 
 ## Los códigos de salida
 

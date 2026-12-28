@@ -25,6 +25,7 @@ Esto es lo que se puede modelar y configurar; el resto está diseñado y todaví
 | La inscripción | `learning.Enrollment`, hija de la oferta, con el cupo por rollup y el retiro |
 | El estado del alumno | `learning.LearnerStatus` (el estado vigente por persona: `active`, `paused` o `withdrawn`) y `learning.LearnerStatusChange` (su historial fechado): la pausa con vuelta esperada, la baja y el reingreso, con motivo y nota del personal |
 | La recuperación y la tutoría | `learning.MakeupRequest` (la skill `learning_makeup`) y `learning.TutoringRequest` con `learning.TutoringSlot`; los dos perfiles se encienden por ambiente |
+| La cuota de asientos de una cuenta | `learning.SeatQuota`: la cuenta patrocinante, la oferta o el programa, los asientos y su ventana; la guarda del alta |
 
 ## Lo que tiene que existir antes
 
@@ -39,8 +40,10 @@ vacío el catálogo no tiene ninguna, y la escritura contesta `INVALID_ARGUMENT`
 catálogos**, el rol `sor.reference_admin`, con
 `core.reference_option.create({ set: "learning_competency", code, label })`. El rol concede las cuatro escrituras del
 catálogo (`create`, `update`, `deprecate_option` y `merge_option`) y no decide acceso: no es reservado. La escritura
-pide además ser miembro de la unidad raíz de la empresa. Pedile a tu contacto de Nouter que te asigne
-`sor.reference_admin` y la membresía de la raíz, y cargá las opciones vos. Después las listás con
+pide además ser miembro de la unidad raíz de la empresa. En una empresa cliente, pedile a tu contacto de Nouter que te
+asigne `sor.reference_admin` y la membresía de la raíz; en una demo, el rol lo asignás vos con
+`nouter-sor directory assign-role <demo> <grupo> sor.reference_admin --reason "…"` y la membresía de la raíz te la da tu
+contacto. Cargá las opciones vos. Después las listás con
 `core.reference_option.query({ filters: { set: "learning_competency", status: "active" } })`. La lectura pide
 `core:read_reference_option`, que concede `sor.member`; si la consulta contesta
 [`INSUFFICIENT_SCOPE`](errors.md), pedile a tu contacto que sume `sor.member` a tu grupo.
@@ -62,10 +65,14 @@ el dueño no existe, el `owner_id` se lo pedís al contacto.
 ## El orden de la primera semana
 
 0. **La coordinación de learning**, antes que nada: el **rol de negocio** `learning_coordination` con sus coordinadores
-   adentro lo crea tu contacto de Nouter (está en «Lo que no hacés» de [la guía](../SKILL.md)). Hasta que exista, la
-   coordinación solo alcanza las sesiones que dicta: el `GET /v1/whoami` de una persona con permisos de coordinación lo dice
-   con `LEARNING_COORDINATION_MISSING` o `LEARNING_COORDINATION_NOT_MEMBER` (el de tu delegación no trae ese aviso). Pedile
-   a tu contacto que lo cree antes de armar la academia y que lo verifique con el `/v1/whoami` de un coordinador.
+   adentro lo crea tu contacto de Nouter (está en «Lo que no hacés» de [la guía](../SKILL.md)). Las policies de la
+   asistencia y de la asignación leen ese rol: **sin la membresía, la coordinación no ve ni escribe la asistencia de
+   nadie** —lectura vacía, `FORBIDDEN` al registrar, `NOT_FOUND` al corregir una fila que no ve—, y solo alcanza la
+   asistencia de las sesiones que dicta como docente. Lo mismo vale para **asignar docentes**: el scope
+   `learning:create_session_instructor` abre el verbo, pero sin la membresía el alta de una asignación a otra persona da
+   `FORBIDDEN` y no escribe nada. El `GET /v1/whoami` de una persona con permisos de coordinación lo dice con
+   `LEARNING_COORDINATION_MISSING` o `LEARNING_COORDINATION_NOT_MEMBER` (el de tu delegación no trae ese aviso). Pedile a
+   tu contacto que cree el rol y lo verifique con el `/v1/whoami` de un coordinador antes de armar la academia.
 1. **La escala y los niveles**, si la empresa evalúa por competencias. Sin eso, el resto no la necesita.
 2. **Los cursos y una versión de cada uno**: el catálogo. Una versión nace en `draft`, pasa a `in_review` y de ahí a
    `published`, y una vez publicada queda congelada: cambiarla es **una versión nueva**, no una edición. Publicar la corre
@@ -137,26 +144,82 @@ entidades del catálogo declaran `import` y su mapeo es:
 - **Sin `update`.** El import del catálogo inserta y lee; no reescribe una fila que ya existe. Una segunda corrida con
   el mismo id de origen no duplica: la fila se saltea.
 
+
+## La cuota de asientos de una cuenta patrocinante
+
+Una empresa puede pagar los asientos de sus personas en una oferta. Eso se declara con `learning.SeatQuota`: la **cuenta
+patrocinante** (`account`, una `party.Account`), el **objetivo** —`quota_kind: "offering"` con su `offering`, o
+`"program"` con su `program`, y exactamente la `ref` que el `kind` nombra, o `SEAT_QUOTA_TARGET_MISMATCH`—, los
+**asientos** (`seats`, entero desde 1) y la **ventana** (`valid_from` y `valid_to`, el fin opcional; `valid_to` es el
+primer día **fuera** y tiene que ser **posterior** a `valid_from`, o `SEAT_QUOTA_WINDOW`: una cuota vigente solo hasta el
+31/12/2027 lleva `valid_to: "2028-01-01"`). Los dos días se leen en **UTC**, no en la zona de la oferta. **La cuota es un
+límite, no un contador**: no guarda cuántos asientos se tomaron; al inscribir se cuentan las inscripciones vivas de la
+cuenta en la oferta contra los `seats` de la cuota vigente.
+Una sola cuota `active` por `(cuenta, oferta)` y por `(cuenta, programa)`; `active` significa **vigente**, así que una que
+termina se **retira** (`learning.seat_quota.retire`) y `restore` la vuelve. No hay `archive` de una cuota: el fin de su
+vida es un estado, no el borrado lógico.
+
+**Quién la carga.** Escribirla es una decisión de gestión: lo hace el rol **`learning.admin`** (reservado), con los scopes
+`learning:create_seat_quota`, `learning:update_seat_quota`, `learning:retire_seat_quota` y `learning:restore_seat_quota`
+—`learning.seat_quota.create`, `.update`, `.retire` y `.restore`—. **Bajar los `seats` por debajo de lo que la cuenta ya
+consume está permitido**: las inscripciones vivas siguen `enrolled` (ninguna se retira) y solo fallan las nuevas hasta que
+bajen las tomadas. La **coordinación** (`learning.coordinator`,
+asignable) la **lee** con `learning:read_seat_quota` (`learning.seat_quota.get` y `.query`, con filtros por `account_id`,
+`quota_kind`, `offering_id`, `program_id` y `status`); el instructor no la lee. La inscripción lleva la cuenta
+patrocinante en `sponsor_account_id`, así que el consumo se lee por las inscripciones con
+`learning.enrollment.query({ filters: { sponsor_account_id } })`, que no cambia lo que ya ves.
+
+**Si la oferta exige cuota, se marca en la oferta.** `learning.Offering.seat_quota_required` (booleano, por defecto
+`false`, editable desde `learning.offering.create` y `.update`) hace que inscribir a una persona de una cuenta sin cuota
+vigente falle. **Lo escribe la administración**: `learning.coordinator` crea y edita la oferta, pero su `write_set` deja
+fuera `seat_quota_required` (lo lee; mandarlo da `FIELD_NOT_EDITABLE`). Una cuota vigente limita el alta **aunque la
+oferta no la exija**: la marca solo suma el caso «no hay cuota»; la cuota que existe se respeta siempre.
+
+**Qué contesta `learning.enrollment.create` cuando no alcanza.** Las dos guardas corren al inscribir, para todas las
+fuentes, y antes de `CAPACITY_EXCEEDED` (el cupo de la oferta es una invariante y corre después del INSERT). Ni el
+`message` ni el `hint` dicen los asientos, cuántos se tomaron ni cuántos quedan; el campo es siempre `sponsor_account`.
+Los textos son los del servidor, tal cual:
+
+- **`SEAT_QUOTA_NOT_FOUND`** — la oferta exige cuota y la cuenta no tiene una vigente para esa oferta, o la inscripción no
+  lleva `sponsor_account_id`. `message`: «The sponsoring account has no seat quota in force for this offering». `hint`:
+  «the offering requires a seat quota (`seat_quota_required`), and the enrollment has no `sponsor_account_id` or the
+  account has no quota active whose window contains today; the quota of an account for an offering comes from the
+  administration. The error does not disclose the seats, the taken or the remaining ones.»
+- **`SEAT_QUOTA_EXCEEDED`** — hay cuota vigente y el consumo ya alcanzó sus `seats`. `message`: «The sponsoring account
+  has no seat left in its quota for this offering». `hint`: «the account's seat quota in force for this offering has no
+  seat left: the live enrollments of the account in the offering already reached its seats; a bigger quota comes from the
+  administration, and a withdrawal of one of the account's enrollments frees a seat. The error does not disclose the
+  seats, the taken or the remaining ones.»
+
+La cuota **por programa** no limita el alta: es registro comercial, y el acuerdo de T32 la suma. Y una cuota fuera de su
+ventana no cuenta, aunque su fila diga `active`: la vigencia la fija `valid_from`/`valid_to`, no el estado.
+
 ## Qué ve el alumno
 
 El bloque `external.learner` de cada entidad es la superficie del alumno: un sitio de audiencia `learner` la expone, la
-invitación lo identifica y el `read` —`ext_self(...)` sobre la persona del acceso, o `ext_published(...)` sobre la
-agenda viva del acceso— acota cada fila a lo suyo. Son las diecisiete entidades de la tabla, de `core`, `party` y `learning`,
-con su `read`, sus verbos y sus escrituras: **no es una superficie nueva ni una tool aparte**, y lo que el alumno no
-puede ver no se declara.
+invitación lo identifica y el `read` —`ext_self(...)` sobre la persona del acceso —en la sesión de uso, además el
+sitio del token—, o `ext_published(...)` sobre la agenda viva del acceso— acota cada fila a lo suyo. Son las veintiuna
+entidades de la tabla, de `core`, `party`, `site` y `learning`, con su `read`, sus verbos y sus escrituras: **no es una
+superficie nueva ni una tool aparte**, y lo que el alumno no puede ver no se declara. Dos de ellas no son del alumno
+sino del catálogo: `learning.Listing` y `learning.Offering` se leen con `ext_published`, que publica las filas que su
+función deja ver (`learning_listing_eligible`, según la inscripción y el nivel de quien lee, y `learning_offering_listed`),
+no lo suyo.
 
 | Entidad | Campos que lee | `read` | ¿Solo lo suyo? | Verbos | Escribe |
 | --- | --- | --- | --- | --- | --- |
 | `core.Notice` | `id`, `state`, `level`, `subject`, `body`, `created_at`, `expires_at`, `read_at` | `ext_self("person")` | sí | `query` | `mark_read` (self) |
 | `learning.Attendance` | `id`, `session`, `status`, `minutes` | `ext_self("learner")` | sí | `query` | — |
 | `learning.Coursework` |  | `ext_published` | no |  | — |
-| `learning.Enrollment` | `id`, `course_version`, `offering`, `group`, `source`, `state`, `access_until` | `ext_self("learner")` | sí | `query` | — |
+| `learning.Enrollment` | `id`, `course_version`, `offering`, `group`, `source`, `state`, `access_until`, `start_date`, `end_date` | `ext_self("learner")` | sí | `query` | — |
+| `learning.FeedbackResponse` | `id`, `form`, `session`, `offering`, `submitted_at`, `ratings`, `texts`, `comment` | `ext_self("learner")` | sí | `query` | — |
 | `learning.LearnerCoursework` | `id`, `coursework`, `enrollment`, `session`, `title`, `instructions`, `due_at`, `accepts`, `max_points`, `state`, `published_at` | `ext_self("learner")` | sí | `query` | — |
 | `learning.LearnerLevel` | `id`, `competency`, `scale`, `level`, `effective_from`, `source` | `ext_self("learner")` | sí | `query` | — |
-| `learning.LearnerSession` | `id`, `session`, `enrollment`, `starts_at`, `ends_at`, `timezone`, `location_label`, `join_url`, `kind`, `status`, `summary` | `ext_self("learner")` | sí | `query` | — |
+| `learning.LearnerSession` | `id`, `session`, `enrollment`, `starts_at`, `ends_at`, `timezone`, `title`, `course_title`, `location_label`, `join_url`, `kind`, `status`, `summary` | `ext_self("learner")` | sí | `query` | — |
 | `learning.LearnerStatus` | `id`, `status`, `since`, `return_on`, `reason`, `source`, `created_at` | `ext_self("learner")` | sí | `query` | — |
 | `learning.LearnerStatusChange` | `id`, `status`, `effective_on`, `return_on`, `reason`, `source`, `created_at` | `ext_self("learner")` | sí | `query` | — |
+| `learning.Listing` | `id`, `code`, `title`, `target_kind`, `course`, `program`, `course_kind`, `enrollment_policy`, `visible_from`, `visible_to` | `ext_published` | no | `query` | — |
 | `learning.MakeupRequest` | `id`, `enrollment`, `missed_session`, `target_session`, `reason`, `state`, `requested_at`, `decided_at`, `decision_code` | `ext_self("learner")` | sí | `query` | — |
+| `learning.Offering` | `id`, `course_version`, `format`, `timezone`, `enroll_until`, `location`, `status` | `ext_published` | no | `query` | — |
 | `learning.Submission` | `id`, `coursework`, `enrollment`, `body`, `url`, `state`, `turned_in_at`, `created_at` | `ext_self("learner")` | sí | `query`, `create` | `turn_in` (self), `reclaim` (self) |
 | `learning.SubmissionReturn` | `id`, `submission`, `feedback`, `points`, `returned_at` | `ext_self("learner")` | sí | `query` | — |
 | `learning.TutoringRequest` | `id`, `topic`, `description`, `state`, `requested_at`, `scheduled_session`, `scheduled_at`, `ends_at`, `timezone`, `join_url`, `location`, `decision_code` | `ext_self("learner")` | sí | `query` | — |
@@ -164,6 +227,11 @@ puede ver no se declara.
 | `party.ContactPoint` | `id`, `party`, `type`, `value`, `is_primary`, `verified_at`, `status` | `ext_self("party")` | sí | `query` | — |
 | `party.Party` | `id`, `kind`, `status` | `ext_self("id")` | sí | `query` | — |
 | `party.Person` | `id`, `party`, `given_name`, `family_name`, `second_family_name`, `preferred_name`, `name_order` | `ext_self("party")` | sí | `query` | — |
+| `site.UsageSession` | `id`, `site`, `started_at`, `day`, `last_activity_at`, `ended_at`, `duration_seconds`, `state` | `all` | no | `query` | — |
+
+La sesión de uso es la única con `all`: su `read` es `ext_self("person")` **y** `ext_site("site")`, la persona del acceso
+y el sitio del token. El «no» de la columna es porque el `read` no es un `ext_self` de primer nivel, no porque vea lo
+ajeno.
 
 **El alumno lee lo suyo y escribe solo donde el bloque abre una escritura.** `core.Notice` abre `mark_read`, la
 transición del propio sujeto (`writes: { mark_read: { scope: "self" } }`); `learning.Submission` abre `turn_in` y
@@ -182,13 +250,15 @@ suma o pierde su bloque `learner`, o cambia sus campos o sus verbos, esta tabla 
 
 Está diseñado y no implementado; si el negocio lo pide, se dice que no se puede, con nombre y apellido:
 
-- **Un portal armado por la plataforma**: no lo hay. El bloque externo `learner` **sí existe** sobre las diecisiete entidades de
-  la tabla de arriba —las trece de `learning` (las cuatro de L2-1, el pedido de recuperación de LRN6, la tarea, la agenda de
-  tareas, la entrega y la devolución de LRN5, el pedido de tutoría con sus franjas de LRN7 y el estado del alumno con su
-  historial de FB84), las de `party` desde X1a1 (T4) y `core.Notice` desde P5—: sus avisos, su
-  agenda, su inscripción, su asistencia, su nivel, su estado como alumno y su historial, sus pedidos de recuperación, sus tareas
-  con su entrega y su devolución, su perfil y sus datos de contacto; la aplicación del sitio la armás vos ([el sitio](sites.md)).
-- **La lista de espera, la promoción y el traslado** entre ofertas o grupos, y **el cupo por cuenta** patrocinante.
+- **Un portal armado por la plataforma**: no lo hay. El bloque externo `learner` **sí existe** sobre las veintiuna entidades de
+  la tabla de arriba —las dieciséis de `learning` (las cuatro de L2-1, el pedido de recuperación de LRN6, la tarea, la agenda de
+  tareas, la entrega y la devolución de LRN5, el pedido de tutoría con sus franjas de LRN7, el estado del alumno con su
+  historial de FB84, la respuesta de la encuesta de LRN7 S1 y el catálogo de `Listing`/`Offering` de L5-4 T2), las de
+  `party` desde X1a1 (T4), `core.Notice` desde P5 y `site.UsageSession` (el tiempo de uso por persona)—: sus avisos, su
+  agenda, su inscripción, su asistencia, su nivel, su estado como alumno y su historial, sus pedidos de recuperación, sus
+  tareas con su entrega y su devolución, su perfil, sus datos de contacto, sus respuestas de la encuesta, los cursos que
+  puede ver y sus sesiones de uso; la aplicación del sitio la armás vos ([el sitio](sites.md)).
+- **La lista de espera, la promoción y el traslado** entre ofertas o grupos,.
 - **El examen y el banco de preguntas**: la tarea sobre la oferta (`learning.Coursework`), la entrega y su devolución con
   puntos y feedback sí existen (arriba); el examen con banco de preguntas e intentos llega en una versión próxima.
 - **La emisión de la credencial**: el catálogo de logros (`learning.Achievement`) existe y se carga; lo que no existe
