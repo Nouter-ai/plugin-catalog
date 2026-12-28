@@ -14,9 +14,9 @@ calls to run work on the user's behalf. It is not the Anthropic API. If the requ
 
 - This is Nouter, not Anthropic. If the repo already talks to `@anthropic-ai/sdk` directly, or to
   `api.anthropic.com`, stop and ask: moving a client to Nouter is a decision, not a translation.
-- This guide documents `@nouter/platform-cli` `>=0.23.0 <0.24.0`, in lockstep with `@nouter/platform`. Before you use a
+- This guide documents `@nouter/platform-cli` `>=0.24.0 <0.25.0`, in lockstep with `@nouter/platform`. Before you use a
   command, run `nouter-platform --version`: if the version is outside that range, install the matching one
-  (`npm i -g @nouter/platform-cli@0.23.0`, or the same version as a devDependency of the repo) and check again. The
+  (`npm i -g @nouter/platform-cli@0.24.0`, or the same version as a devDependency of the repo) and check again. The
   paths and flags in this guide are the ones of that range.
 - The code calls Nouter through the SDK `@nouter/platform` (sessions, messages, usage) or the CLI `nouter-platform`
   (agents, environments, keys). Raw HTTP only when the user explicitly asks. `client.platform.request` is the raw
@@ -64,8 +64,11 @@ printf '%s' "$NOUTER_PLATFORM_API_KEY" | nouter-platform login --api-key
 The global install takes the recommended `latest` tag; `next` carries the next version while it is verified.
 `npm i -g @nouter/platform-cli@next` opts into it.
 
-`login --browser` is the other way in. `whoami` says who the key is, and `auth status` says which credential the CLI
-would use, without printing it.
+`login --browser` is the other way in. The approval page names the organization first: on the first sign-in under a
+profile, the person chooses it if the account belongs to more than one, and the profile keeps and binds later logins
+to it; for another organization, sign in under another profile or run `profile set organization_id` and log in again.
+The page does not switch the organization of the console. `whoami` says who the key is, and `auth status` says which
+credential the CLI would use, without printing it.
 
 The CLI keeps one **profile** per credential, like `ant`: `login --profile work` stores it, `--profile work` (or
 `NOUTER_PLATFORM_PROFILE=work`) picks it for one run, and `profile list` shows which one is active. `--profile` is the
@@ -78,10 +81,11 @@ CLI session; a session travels as `Authorization: Bearer`, like the stored one. 
 `user-profiles` API resource of the console.
 
 For administration, `nouter-platform login --admin` opens the console and waits for an owner or an admin to approve an
-organization sign-in. It stores an `admin_session` (24 hours, 1 hour idle) in the profile `admin` and does not activate
-it: use it with `nouter-platform whoami --profile admin` or `NOUTER_PLATFORM_PROFILE=admin`, and revoke it with
-`nouter-platform logout --profile admin`. The session manages members, invitations and workspaces; the destructive
-verbs ask for a step-up of fifteen minutes, which `nouter-platform elevate` confirms.
+organization sign-in; it follows the same organization rule in the profile `admin`. It stores an `admin_session` (24
+hours, 1 hour idle) in the profile `admin` and does not activate it: use it with `nouter-platform whoami --profile
+admin` or `NOUTER_PLATFORM_PROFILE=admin`, and revoke it with `nouter-platform logout --profile admin`. The session
+manages members, invitations and workspaces; the destructive verbs ask for a step-up of fifteen minutes, which
+`nouter-platform elevate` confirms.
 
 ## The short tour
 
