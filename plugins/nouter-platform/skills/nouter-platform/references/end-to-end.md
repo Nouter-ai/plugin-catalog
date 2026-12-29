@@ -5,6 +5,94 @@ the person as a user profile, the per-session credential in a vault, and a messa
 form, with the reference for every route, field and error, is the
 [Spanish guide in the repo](https://github.com/Nouter-ai/platform/blob/main/docs/integration/site-agent-end-to-end.md).
 
+## 0. Create the workspace, the account and its cap
+
+If the organization doesn't have the agent's workspace yet, this step creates the workspace, the service account the
+agent will use and its monthly cap without creating any key. The client's person creates the service account key in
+the console and keeps it in their own vault, as the last step.
+
+No credential of the client passes through Nouter, not even for a moment: none of these commands creates, reads,
+rotates or prints a developer key or a service account key.
+
+### Step 1: workspace, service account and cap with the organization session
+
+The organization session belongs to an owner or an admin, lasts 24 hours with a 1-hour idle cutoff, and asks for a
+fifteen-minute extra confirmation to write. It is not activated automatically: use `--profile admin` or
+`NOUTER_PLATFORM_PROFILE=admin`.
+
+On a local machine:
+
+```sh
+nouter-platform login --admin
+```
+
+On a VM or over SSH, by pasting the code:
+
+```sh
+nouter-platform login --admin --paste
+```
+
+With `<workspace-id>`, `<service-account-id>` and `<agent-id>` from the responses, and deliberately distinct example
+names:
+
+```sh
+nouter-platform workspaces create --profile admin --name acme-support --json
+nouter-platform service-accounts create --profile admin --name acme-backend \
+  --organization-role developer --json
+nouter-platform service-accounts workspaces add --profile admin <service-account-id> \
+  --workspace-id <workspace-id>
+nouter-platform usage limits set --profile admin --workspace-id <workspace-id> --ws-month 50 --yes
+```
+
+`workspaces create` returns the `wrkspc_…`; `service-accounts create` returns the `svac_…`. The account role is
+explicit: `developer` or `admin`; there is no default. `usage limits set` with the organization session needs
+`--workspace-id` (without it the CLI exits 64 before the network) and elevates for fifteen minutes; on a VM confirm
+it with `nouter-platform elevate --profile admin --paste`. If the organization has `org_month`, the workspace cap
+must be lower; without it, the API accepts the amount.
+
+### Step 2: environment, agent and caps with the common login
+
+The common login of a person in that workspace uses `--workspace-id`; it cannot be combined with `--device`. Locally:
+
+```sh
+nouter-platform login --workspace-id <workspace-id> --profile acme-work
+```
+
+On a VM:
+
+```sh
+nouter-platform login --workspace-id <workspace-id> --profile acme-work --paste
+```
+
+With `<model-id>` from an enabled Model Card with a price:
+
+```sh
+nouter-platform environments create --profile acme-work --name acme-env --config '{"type":"none"}' --json
+nouter-platform agents create --profile acme-work --name acme-agent --model <model-id> \
+  --system 'You help the people who use the Acme site.' --json
+nouter-platform usage limits set --profile acme-work --agent-id <agent-id> \
+  --conversation 2 --person-day 5 --yes
+```
+
+`usage limits set --agent-id` needs an organization owner or admin: the same person from step 1 does it; a workspace
+session of a developer, even a `workspace_admin`, gets 403 for `settings:admin`.
+
+### The service account key, in the console
+
+The last step is not a CLI step. The client's person opens
+`<base>/keys/service-accounts/<service-account-id>?tab=keys&workspace=<workspace-id>` in the console, where `<base>`
+is `https://platform.nouter.ai`. There they create the developer key linked to `acme-backend` and the `acme-support`
+workspace, and keep it in their own secret manager. Nouter never sees it, not even for a moment.
+
+### Repeating a create
+
+`workspaces create` with an active repeated name gives 409 `workspace_name_taken` without the existing id;
+`service-accounts create` with a repeated name gives 400 `invalid_name` without the existing id. `environments create`
+and `agents create` have no uniqueness by name: repeating them creates another resource with another id. Before
+repeating, check the list (`workspaces list`, `service-accounts list --workspace-id`, `environments list`,
+`agents list`) or use `apply` for the environment and agent files. `service-accounts workspaces add` and
+`usage limits set` can be repeated without duplicating.
+
 ## 1. The environment and the agent as files
 
 A directory of YAML or JSON applies every `.yaml`, `.yml` and `.json` in name order, environments before agents. Keep

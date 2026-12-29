@@ -14,9 +14,9 @@ calls to run work on the user's behalf. It is not the Anthropic API. If the requ
 
 - This is Nouter, not Anthropic. If the repo already talks to `@anthropic-ai/sdk` directly, or to
   `api.anthropic.com`, stop and ask: moving a client to Nouter is a decision, not a translation.
-- This guide documents `@nouter/platform-cli` `>=0.24.0 <0.25.0`, in lockstep with `@nouter/platform`. Before you use a
+- This guide documents `@nouter/platform-cli` `>=0.25.0 <0.26.0`, in lockstep with `@nouter/platform`. Before you use a
   command, run `nouter-platform --version`: if the version is outside that range, install the matching one
-  (`npm i -g @nouter/platform-cli@0.24.0`, or the same version as a devDependency of the repo) and check again. The
+  (`npm i -g @nouter/platform-cli@0.25.0`, or the same version as a devDependency of the repo) and check again. The
   paths and flags in this guide are the ones of that range.
 - The code calls Nouter through the SDK `@nouter/platform` (sessions, messages, usage) or the CLI `nouter-platform`
   (agents, environments, keys). Raw HTTP only when the user explicitly asks. `client.platform.request` is the raw
@@ -66,9 +66,19 @@ The global install takes the recommended `latest` tag; `next` carries the next v
 
 `login --browser` is the other way in. The approval page names the organization first: on the first sign-in under a
 profile, the person chooses it if the account belongs to more than one, and the profile keeps and binds later logins
-to it; for another organization, sign in under another profile or run `profile set organization_id` and log in again.
-The page does not switch the organization of the console. `whoami` says who the key is, and `auth status` says which
-credential the CLI would use, without printing it.
+to it; for another organization, run `nouter-platform login --organization-id <id> --profile <profile>` or run
+`profile set organization_id` and log in again. `profile set organization_id` only prepares the next login and does
+not change the current credential. `nouter-platform organizations list` shows the organizations of the current
+profile. `login --organization-id <id>` works with `--browser`, `--paste`, `--device` and `--admin`; it overrides the
+profile organization for that sign-in, does not carry over a saved workspace from another organization, and
+`--api-key` does not accept it. When the profile already has a CLI session and the requested organization is not one
+of the person's, the CLI fails before opening the browser or requesting the device code, with the same message for a
+nonexistent or foreign organization, and points to `organizations list` plus using another profile (`--profile`) or
+running `logout` first, without printing the list; if the check cannot run (network or an expired session), the
+sign-in continues and the server decides. To use several
+organizations, keep one profile per sign-in and switch with `profile activate`; switching organization without
+signing in again is not supported. The page does not switch the organization of the console. `whoami` says who the
+key is, and `auth status` says which credential the CLI would use, without printing it.
 
 The CLI keeps one **profile** per credential, like `ant`: `login --profile work` stores it, `--profile work` (or
 `NOUTER_PLATFORM_PROFILE=work`) picks it for one run, and `profile list` shows which one is active. `--profile` is the
@@ -84,8 +94,18 @@ For administration, `nouter-platform login --admin` opens the console and waits 
 organization sign-in; it follows the same organization rule in the profile `admin`. It stores an `admin_session` (24
 hours, 1 hour idle) in the profile `admin` and does not activate it: use it with `nouter-platform whoami --profile
 admin` or `NOUTER_PLATFORM_PROFILE=admin`, and revoke it with `nouter-platform logout --profile admin`. The session
-manages members, invitations and workspaces; the destructive verbs ask for a step-up of fifteen minutes, which
-`nouter-platform elevate` confirms.
+covers the whole organization, not a single workspace, and manages members, invitations and workspaces; the
+destructive verbs ask for a step-up of fifteen minutes, which `nouter-platform elevate` confirms. Before opening the
+page or showing the code, `elevate` names the organization, workspace (or role for an organization session), account
+and profile being elevated (or the credential source when it is not in a profile), and repeats them at the end;
+`elevate --json` prints the envelope on stdout, with `profile` null outside a profile, and sends the same messages to
+stderr. The same organization session reads and sets the spend caps: `usage limits
+--workspace-id <workspace-id>` reads the workspace levels, `usage limits set --workspace-id <workspace-id> --ws-month
+<usd> --yes` sets them, and `usage limits set --agent-id <agent-id> --conversation <usd> --yes` sets an agent's caps
+as an owner or admin. A `ws_*` level with the organization session needs `--workspace-id` (exit 64 without it). The
+complete workspace, service account and cap recipe is in
+[end-to-end](references/end-to-end.md#0-create-the-workspace-the-account-and-its-cap); the final developer key is
+created in the console by the client's person, never by the CLI.
 
 ## The short tour
 
@@ -130,23 +150,24 @@ cursor. `feedback list`, `profile list` and `auth sessions list` take no `--limi
 | `nouter-platform login --browser` | Log in through the console; a loopback server receives the code, the short console link says when it expires, and the CLI prints the pairing code to compare with the page |
 | `nouter-platform login --paste` | Log in by pasting the `code#state` of a remote session; the short console link says when it expires and the CLI prints the pairing code to compare with the page |
 | `nouter-platform login --workspace-id <workspace-id>` | Sign in to that workspace from the browser or a pasted code; the sign-in is bound to that workspace (the console shows it without a picker and rejects any other with 400 `workspace_mismatch`); without the flag, an interactive login sends the workspace saved in the profile in effect, which is also bound, and retries once without `workspace_id` if workspaces are disabled; to use another workspace sign in under a new profile, change the profile's workspace or pass another `--workspace-id`; not available with `--device`, `--admin` or `--api-key` |
-| `nouter-platform login --device` | Show a URL, a short code and how long it lasts, and wait for the approval from any browser; a remote session without a mode flag uses it (on Linux without a display and without a TTY, `CI` fails fast and points to workload identity federation or an API key, and without `CI` it uses the device flow); `--paste` is the alternative; not every installation offers it, and an interactive terminal without `--json` falls back to paste while `--json` or no TTY exits 75 |
-| `nouter-platform login --admin` | Open the console, or paste a `code#state` with `--paste`, and wait for an organization sign-in; the CLI stores an `admin_session` of 24 hours (1 hour idle) in the profile `admin`, which it does not activate |
+| `nouter-platform login --organization-id <id>` | Request that organization for the sign-in from the browser, a pasted code or `--device` (also with `--admin`); overrides the profile organization, does not send a saved workspace from another organization, checks the requested id with the profile's CLI session before starting, and `--api-key` does not accept it |
+| `nouter-platform login --device` | Show a URL, a short code and how long it lasts, and wait for the approval from any browser; a remote session without a mode flag uses it (on Linux without a display and without a TTY, `CI` fails fast and points to workload identity federation or an API key, and without `CI` it uses the device flow); `--paste` is the alternative; not every installation offers it, and an interactive terminal without `--json` falls back to paste while `--json` or no TTY exits 75; accepts `--organization-id <id>` |
+| `nouter-platform login --admin` | Open the console, or paste a `code#state` with `--paste`, and wait for an organization sign-in; accepts `--organization-id <id>`; the CLI stores an `admin_session` of 24 hours (1 hour idle) in the profile `admin`, which it does not activate; the session covers the whole organization, not a single workspace |
 | `nouter-platform login --admin --api-key` | Store an Admin API key from stdin in the profile `admin` without activating it; only `--profile` changes which profile it is and `NOUTER_PLATFORM_PROFILE` does not |
 | `nouter-platform logout` | Revoke the CLI session of the profile in effect and remove its credential |
 | `nouter-platform logout --profile work` | The same for the profile `work`, which keeps its non-secret config |
 | `nouter-platform logout --all` | Revoke the local session of every profile, remove all the credentials and delete every profile with its config; it does not touch other machines |
-| `nouter-platform whoami --json` | Show the organization, the person and the kind of credential (with a clipped prefix, never the whole value), the service account when the credential is one, the role of the acting user, scopes and the session |
+| `nouter-platform whoami --json` | Show the organization, the person and the kind of credential (with a clipped prefix, never the whole value), the key name, id and expiry when the server reports them, the service account when the credential is one, the role (of the key creator for a personal API key), the scopes with organization ones marked with `*`, and the session |
 | `nouter-platform auth sessions list` | List this user's CLI sessions |
 | `nouter-platform auth sessions revoke <session-id>` | Revoke one of the CLI sessions |
 | `nouter-platform auth sessions revoke --all --yes` | Revoke every CLI session of this user, other machines included; it needs `--yes` or a terminal, and it does not touch the local profiles |
-| `nouter-platform elevate` | Confirm it's you on this CLI session: two hours, or fifteen minutes for an organization session |
+| `nouter-platform elevate` | Confirm it's you on this CLI session: two hours, or fifteen minutes for an organization session; names the organization, workspace or role, account and profile (or credential source outside a profile) before and after, and `--json` prints the envelope on stdout with `profile` null outside a profile and the messages on stderr |
 | `nouter-platform auth status` | Show which credential the CLI would use and whether the server accepts it, without printing it: 0 valid, 1 no credential, 77 rejected and 2 not checked; `--json` adds `"schema": 2` and exits with the same codes |
 | `nouter-platform auth print-credentials` | Show the profile, its source, base URL and workspace; never the secret |
 | `nouter-platform auth print-credentials --profile admin --access-token` | Print only the credential, without quotes or spaces, for `$(...)`; it is the only command that prints a secret |
 | `nouter-platform profile list` | List the CLI profiles with the active one marked, without credentials |
 | `nouter-platform profile get --profile work` | Show one profile, its real config and credential paths, its `Layout:` and its `Credential kind:` |
-| `nouter-platform profile set workspace_id wrkspc_123 --profile work` | Write `workspace_id`, `base_url` or `organization_id` in a profile, creating it if it does not exist, without touching its credential |
+| `nouter-platform profile set workspace_id wrkspc_123 --profile work` | Write `workspace_id`, `base_url` or `organization_id` in a profile, creating it if it does not exist, without touching its credential; `organization_id` only prepares the next login |
 | `nouter-platform profile activate work` | Make `work` the active profile for the next commands |
 | `nouter-platform version` | Show the CLI version and the version of the SDK it ships |
 | `nouter-platform completion <shell>` | Print the completion script for `bash`, `zsh`, `fish` or `powershell` to stdout; it is local and does not call the API |
@@ -202,11 +223,11 @@ cursor. `feedback list`, `profile list` and `auth sessions list` take no `--limi
 | `nouter-platform dreams create --memory-store-id <memory-store-id> --session-id <session-id> --model <model-id>` | Start a dream; `--session-id` repeats and takes 1 to 100, and `--output-behavior update_existing` needs `--output-memory-store-id` (`POST /v1/dreams`, `memory:write`) |
 | `nouter-platform dreams archive <dream-id> --yes` | Archive one; it can't be undone, needs `memory:write`, and a CLI session asks to confirm it's you (`POST /v1/dreams/{dreamId}/archive`) |
 | `nouter-platform dreams cancel <dream-id>` | Stop a pending or running dream; it doesn't retry (`POST /v1/dreams/{dreamId}/cancel`, `memory:write`) |
-| `nouter-platform service-accounts list --workspace-id wrkspc_123` | List the service accounts; `--workspace-id` filters the list to one workspace and doesn't choose the workspace (`GET /v1/oma/service_accounts`, `service_accounts:read`) |
-| `nouter-platform service-accounts create --name ci-runner --organization-role developer` | Create one |
+| `nouter-platform service-accounts list --workspace-id wrkspc_123` | List the service accounts; `--workspace-id` filters the list to one workspace and doesn't choose the workspace (`GET /v1/oma/service_accounts`, `service_accounts:read`, an organization CLI session or an organization-scoped API key) |
+| `nouter-platform service-accounts create --name ci-runner --organization-role developer [--description <text>]` | Create one; `--description` is optional and an empty string is valid (`POST /v1/oma/service_accounts`, an elevated organization CLI session) |
 | `nouter-platform service-accounts archive <service-account-id>` | Archive one |
 | `nouter-platform service-accounts get <service-account-id>` | Show one with its role and status (`GET /v1/oma/service_accounts/{id}`, `service_accounts:read`, an organization credential) |
-| `nouter-platform service-accounts update <service-account-id> --name <name> --organization-role developer` | Change the name, the organization role or both, with only what you pass (`POST /v1/oma/service_accounts/{id}`, `service_accounts:admin`, an elevated person credential) |
+| `nouter-platform service-accounts update <service-account-id> --name <name> --organization-role developer` | Change the name, the organization role or the description (`--description` replaces it, `--clear-description` sends null), with only what you pass (`POST /v1/oma/service_accounts/{id}`, `service_accounts:admin`, an elevated organization CLI session) |
 | `nouter-platform service-accounts workspaces list <service-account-id>` | List the workspace memberships, with the implicit Default first (`GET /v1/oma/service_accounts/{id}/workspaces`, `service_accounts:read`) |
 | `nouter-platform service-accounts workspaces add <service-account-id> --workspace-id <workspace-id>` | Add the account to a workspace; the membership has no role (`POST /v1/oma/service_accounts/{id}/workspaces`, `service_accounts:admin`) |
 | `nouter-platform service-accounts workspaces remove <service-account-id> <workspace-id> --yes` | Remove the membership; it revokes the account's keys and tokens in that workspace (`DELETE /v1/oma/service_accounts/{id}/workspaces/{workspace_id}`, `service_accounts:admin`) |
@@ -237,11 +258,11 @@ cursor. `feedback list`, `profile list` and `auth sessions list` take no `--limi
 | `nouter-platform workspaces members update <workspace-id> <user-id> --workspace-role <role>` | Change the role of one member; an organization CLI session or an Admin API key with `org_workspaces:admin`, and a CLI session asks for elevation (`POST /v1/oma/workspaces/{id}/members/{userId}`) |
 | `nouter-platform workspaces members remove <workspace-id> <user-id> --yes` | Remove one member and revoke their keys and sessions; an organization CLI session or an Admin API key with `org_workspaces:admin`, and a CLI session asks for elevation (`DELETE /v1/oma/workspaces/{id}/members/{userId}`) |
 | `nouter-platform workspaces service-accounts list <workspace-id>` | List the service accounts that are explicit members of one workspace; an organization CLI session or personal API key with `service_accounts:read` (`GET /v1/oma/workspaces/{id}/service_accounts`) |
-| `nouter-platform organization users list` | List the members of the organization with their role and key count (`GET /v1/oma/tenants/{tenantId}/members`, `members:read`, an organization credential) |
+| `nouter-platform organization users list [--email <email>] [--role <role>]...` | List the members of the organization with their role and key count; filters by email and roles (OR'ed) (`GET /v1/oma/tenants/{tenantId}/members`, `members:read`, an organization credential) |
 | `nouter-platform organization users get <user-id>` | Show one member with their role, key count and creation date (`GET /v1/oma/tenants/{tenantId}/members/{userId}`, `members:read`, an organization credential) |
 | `nouter-platform organization users update <user-id> --role <role> --yes` | Change one member's role; the server applies the rules (an admin can't touch owner or admin, and the last owner is protected) (`PATCH /v1/oma/tenants/{tenantId}/members/{userId}`, `members:admin`, an elevated organization credential) |
 | `nouter-platform organization users remove <user-id> --yes` | Remove one member and revoke their keys; it is not idempotent, so a retry gives 404 (`DELETE /v1/oma/tenants/{tenantId}/members/{userId}`, `members:admin`, an elevated organization credential) |
-| `nouter-platform organization invites list` | List the pending and expired invitations with their role and expiration; accepted ones are not in the list (`GET /v1/oma/tenants/{tenantId}/invitations`, `members:admin`, an organization credential) |
+| `nouter-platform organization invites list [--email <email>] [--role <role>]... [--status pending\|expired]...` | List the pending and expired invitations with their role and expiration; accepted ones are not in the list; filters by email, roles and status (`GET /v1/oma/tenants/{tenantId}/invitations`, `members:admin`, an organization credential) |
 | `nouter-platform organization invites get <invite-id>` | Show one invitation with its real status and who accepted it; a revoked one gives 404 (`GET /v1/oma/tenants/{tenantId}/invitations/{invitationId}`, `members:admin`, an organization credential) |
 | `nouter-platform organization invites create --email <email> [--email <email>]... --role <role>` | Create one invitation or an atomic batch of up to 50 emails with the same role; a batch prints a table per email with whether its email was sent and its link, `--json` returns `{ data }`, and the notes (no link or unsent email) go to stderr; it is additive, so each call creates new invitations and links (`POST /v1/oma/tenants/{tenantId}/invitations`, `members:admin`, an elevated organization credential) |
 | `nouter-platform organization invites resend <invite-id>` | Resend an invitation: creates a new invitation with a new link and expires the previous one; an accepted or non-resendable invitation gives 409, and an admin cannot resend owner or admin invitations (`POST /v1/oma/tenants/{tenantId}/invitations/{invitationId}/resend`, `members:admin`, an elevated organization credential) |
@@ -250,16 +271,17 @@ cursor. `feedback list`, `profile list` and `auth sessions list` take no `--limi
 | `nouter-platform organization ip-allowlist update --ip-range <cidr>` | Replace the whole list; repeat `--ip-range` and set `--description <cidr>=<text>`, `--apply-to-admins` or `--no-apply-to-admins`; it reads the ETag and sends `If-Match` (`--json` returns the new `etag` for `--if-match`), and turning the control on (an empty list becoming non-empty), a removal or a change of `apply_to_admins` needs `--yes` (`PUT /v1/oma/ip_allowlist`, `settings:admin`, an elevated organization credential) |
 | `nouter-platform organization compliance get` | Show the descriptor of the deployment: workspace and inference geos, the default geo, the retention, the subprocessors with their DPA status, the DPA URL, the legal text version and the certifications (`GET /v1/oma/compliance`, `privacy:read`, an organization credential) |
 | `nouter-platform organization compliance update --state enabled` | Turn the Compliance API on or off; it changes the API state, not the descriptor that `get` returns, is idempotent, and asks for `privacy:write` with step-up on an organization session; a disabled request can fail with `compliance_api_in_use` (`POST /v1/oma/compliance_settings`, an elevated organization credential) |
+| `nouter-platform organizations list` | List the organizations of the person with the id, the name and the normalized role; needs a CLI session (an API key gets `person_required`), does not change the active profile or organization, and `--json` prints the array (`GET /v1/oma/me/organizations`) |
 | `nouter-platform privacy export-requests get <export-request-id> --workspace <workspace-id>` | Show one person's data export request; the route asks for its workspace (`GET /v1/oma/privacy/export_requests/{exportRequestId}`) |
-| `nouter-platform webhooks list` | List the organization webhook endpoints |
-| `nouter-platform webhooks create --url <https-url> --event session.status_idled` | Create an endpoint and print its signing secret once |
-| `nouter-platform webhooks get <webhook-id>` | Show one endpoint, with the last four characters of its secret |
-| `nouter-platform webhooks update <webhook-id> --status active` | Change the URL, the event types, the status, the name or the description |
-| `nouter-platform webhooks delete <webhook-id> --yes` | Delete an endpoint and stop its deliveries |
-| `nouter-platform webhooks deliveries <webhook-id> --limit 20` | Read one page of the delivery attempts; `--limit` is the rows of that page and `--page` the cursor |
-| `nouter-platform webhooks regenerate-signing-secret <webhook-id> --yes` | Rotate the signing secret and print the new one once |
-| `nouter-platform telemetry-destinations list` | List the organization's telemetry destinations, disabled ones included; callers that cannot manage them get the redacted view (`GET /v1/oma/telemetry_destinations`, `telemetry:read`, an organization credential) |
-| `nouter-platform telemetry-destinations get <destination-id>` | Show one with its endpoint, mode, header names (never the values), coverage and delivery health; callers that cannot manage it get no header names and a sanitized endpoint (`GET /v1/oma/telemetry_destinations/{id}`, `telemetry:read`, an organization credential) |
+| `nouter-platform webhooks list` | List the organization webhook endpoints (Admin API key with `webhooks:admin`; `login --admin` is not accepted) |
+| `nouter-platform webhooks create --url <https-url> --event session.status_idled` | Create an endpoint and print its signing secret once (Admin API key with `webhooks:admin`; Admin key writes without elevation) |
+| `nouter-platform webhooks get <webhook-id>` | Show one endpoint, with the last four characters of its secret (Admin API key) |
+| `nouter-platform webhooks update <webhook-id> --status active` | Change the URL, the event types, the status, the name or the description (Admin API key) |
+| `nouter-platform webhooks delete <webhook-id> --yes` | Delete an endpoint and stop its deliveries (Admin API key) |
+| `nouter-platform webhooks deliveries <webhook-id> --limit 20` | Read one page of the delivery attempts; `--limit` is the rows of that page and `--page` the cursor (Admin API key) |
+| `nouter-platform webhooks regenerate-signing-secret <webhook-id> --yes` | Rotate the signing secret and print the new one once (Admin API key) |
+| `nouter-platform telemetry-destinations list` | List the organization's telemetry destinations, disabled ones included; callers that cannot manage them get the redacted view (`GET /v1/oma/telemetry_destinations`, `telemetry:read`, a workspace CLI session or an organization API key; `login --admin` is not accepted) |
+| `nouter-platform telemetry-destinations get <destination-id>` | Show one with its endpoint, mode, header names (never the values), coverage and delivery health; callers that cannot manage it get no header names and a sanitized endpoint (`GET /v1/oma/telemetry_destinations/{id}`, `telemetry:read`, a workspace CLI session or an organization API key) |
 | `nouter-platform telemetry-destinations create --name collector --endpoint-url <https-url> --content-mode metadata_only` | Register one; `--headers-file` reads the headers from a file or stdin and their values are never printed (`POST /v1/oma/telemetry_destinations`, `telemetry:admin`, an elevated organization credential) |
 | `nouter-platform telemetry-destinations update <destination-id> --state disabled` | Change only what you pass; `--headers-file` replaces the headers, `--clear-headers` and `--clear-workspaces` empty them (`PATCH /v1/oma/telemetry_destinations/{id}`, `telemetry:admin`, an elevated organization credential) |
 | `nouter-platform telemetry-destinations delete <destination-id> --yes` | Delete it; it can't be restored (`DELETE /v1/oma/telemetry_destinations/{id}`, `telemetry:admin`, an elevated organization credential) |
@@ -312,7 +334,7 @@ cursor. `feedback list`, `profile list` and `auth sessions list` take no `--limi
 | `nouter-platform deployment-runs get <run-id>` | Show one run with its trigger, session or error (`GET /v1/deployment_runs/{deploymentRunId}`) |
 | `nouter-platform trigger-events send -f <path\|->` | Send an event that runs a deployment, from a YAML or JSON document with one object (`-` reads it from stdin) (`POST /v1/trigger_events`, `triggers:write`); the idempotency key goes in the body, and the CLI prints it on stderr |
 | `nouter-platform trigger-events get <trigger-event-id>` | Show one trigger event with its status, attempts, run or session and error (`GET /v1/trigger_events/{triggerEventId}`, `triggers:write`) |
-| `nouter-platform models list [--lifecycle <stage>]` | List the catalogue, with its lifecycle and data policy; `--lifecycle` takes `active`, `deprecated` or `retired`, repeated or comma-separated, and without it the server lists `active` and `deprecated` (`GET /v1/models`) |
+| `nouter-platform models list [--lifecycle <stage>]` | List the catalogue, with its lifecycle and data policy; `--lifecycle` takes `active`, `deprecated` or `retired`, repeated or comma-separated, and without it the server lists `active` and `deprecated` (`GET /v1/models`; workspace CLI session or workspace key with `models:read`/`messages:write`, or an organization-scoped API key; not `login --admin` or an Admin API key) |
 | `nouter-platform models get <model-id>` | One model by id or alias, with its data policy; the response carries the canonical id (`GET /v1/models/{modelId}`) |
 | `nouter-platform files list [--scope-id <session-id>]` | List the workspace files, up to `--limit` results (default 30; `--limit 0` for every page); `--scope-id` reads one session's (`GET /v1/files`, needs `files:read`) |
 | `nouter-platform files get <file-id>` | One file's metadata and whether it can be downloaded (`GET /v1/files/{fileId}`, needs `files:read`) |
@@ -329,11 +351,11 @@ cursor. `feedback list`, `profile list` and `auth sessions list` take no `--limi
 | `nouter-platform messages batches results <batch-id>` | Stream the JSONL one result per line; `-o` writes in 0600 and never overwrites without `--force` (`GET /v1/messages/batches/{batchId}/results`) |
 | `nouter-platform usage --days 7 --group-by day,model` | Read the usage and the cost, one page at a time; `--bucket 1m\|1h\|1d`, `--order-by total_tokens\|output_tokens\|uncached_input_tokens\|requests\|time`, `--order asc\|desc`, and the contract's filters: `--api-key-id`, `--model`, `--actor-id`, `--actor-type`, `--environment-id`, `--deployment-id`, `--inference-geo`, `--speed`, `--context-window`, `--agent-id`, `--service-tier`, `--user-profile` and `--workspace-id` (`GET /v1/oma/usage`) |
 | `nouter-platform usage cost --since 2026-11-01 --until 2026-11-30 --group-by model` | Read the organization's cost report up to `--limit` rows (default 30; `--limit 0` for every page; `--page-size` 1 to 1000, default 1000, sets the page), in cents with six decimals; filters `--workspace-id`, `--model`, `--agent-id`, `--session-id`, `--actor-id`, `--actor-type`, `--user-profile`, `--service-tier`, `--token-type`, `--environment-id`, `--deployment-id`, `--inference-geo`, `--speed`, `--api-key-id` and `--cost-type` (`GET /v1/oma/cost`, `usage:read`) |
-| `nouter-platform usage limits --agent-id <agent-id>` | Read the effective usage limits of the organization, or of an agent |
-| `nouter-platform usage limits set --org-month 200 --yes` | Set or clear the spend limits in dollars; the elevated session of an owner or an admin, or an Admin API key with `settings:admin` (`POST /v1/oma/usage_limits`) |
-| `nouter-platform usage rate-limits` | Read the deployment's request limits per minute and per day, and one entry per API key |
-| `nouter-platform keys list` | List the organization API keys with their type (`workspace` or `environment`) and principal, without the key value; `LAST USED` is updated at most every 5 minutes; `--status`, `--workspace-id`, `--service-account-id` and `--scope` filter in the API query (`GET /v1/oma/api_keys`) |
-| `nouter-platform keys get <key-id>` | Show one API key by id without the key value: `ID`, `Name`, `Prefix`, `Type`, `Principal`, `Status`, `Scopes`, `Expires` and `Last used` (`-` when absent); `--json` prints the raw key with dates in RFC 3339 (`GET /v1/oma/api_keys/{id}`, `keys:read`) |
+| `nouter-platform usage limits [--agent-id <agent-id>] [--workspace-id <workspace-id>]` | Read the effective usage limits of the organization, a workspace or an agent; a workspace credential, on servers with API 0.5.0 or newer an organization CLI session (`login --admin`), an Admin API key or an organization-scoped API key with `usage:read` (`GET /v1/oma/usage_limits`) |
+| `nouter-platform usage limits set --org-month 200 --yes` | Set or clear the spend limits in dollars; a workspace CLI session with elevation, on servers with API 0.5.0 or newer an organization CLI session (`login --admin`) for the organization and agent levels, an Admin API key or an organization-scoped API key with `settings:admin`; a workspace key is not accepted; `--workspace-id <workspace-id>` is required to set workspace levels with an organization session (`POST /v1/oma/usage_limits`) |
+| `nouter-platform usage rate-limits` | Read the deployment's request limits per minute and per day, and one entry per API key (workspace credential) |
+| `nouter-platform keys list [--created-by-user-id <id>]` | List the organization API keys with `CREDENTIAL` (`workspace`/`environment`), `KEY TYPE` (`user`/`service_account`/`legacy_workspace`, from the server's `key_type`; empty if an older server omits it) and principal, without the key value; `LAST USED` is updated at most every 5 minutes; `--status`, `--workspace-id`, `--service-account-id`, `--created-by-user-id`, `--scope`, `--key-type` and `--principal-id` filter in the API query; `legacy_admin` is not accepted here (`GET /v1/oma/api_keys`) |
+| `nouter-platform keys get <key-id>` | Show one API key by id without the key value: `ID`, `Name`, `Prefix`, `Credential`, `Key type`, `Principal`, `Status`, `Scopes`, `Expires` and `Last used` (`-` when absent); `--json` prints the raw key with dates in RFC 3339 (`GET /v1/oma/api_keys/{id}`, `keys:read`) |
 | `nouter-platform keys create --name acme --preset backend` | Create a workspace key and print it once; organization-scoped keys are created in the Nouter console, and the CLI lists them with `keys list --scope organization` |
 | `nouter-platform keys rotate <key-id> --grace-period-seconds 3600 --yes` | Rotate a key with a grace period and print the new one once |
 | `nouter-platform keys revoke <key-id> --yes` | Revoke a key; warns when it is the key this process uses |
@@ -631,9 +653,10 @@ a pending or running dream and does not retry. Archiving or canceling a dream th
   the flag inherits the actor's expiry, and there is no flag to renew or clear one, so an expired member is
   removed with `remove` and added again with `add`. The list reads up to `--limit` results (default 30;
   `--limit 0` reads every page) and prints `expires_at` and `expired` when the server sends them.
-- `models list` reads with a login session; a workspace key needs `models:read` (the `backend` preset does not include
-  it, and `GET /v1/models` also accepts `messages:write`). An Admin API key does not work: it has no `models:read` and
-  the catalogue route is workspace-scoped.
+- `models list` reads with a workspace CLI session (its role has `models:read` or `messages:write`), a workspace key
+  with one of those scopes (the `backend` preset does not include them) or an organization-scoped API key of an
+  owner/admin. The organization session (`login --admin`) is not accepted on `/v1/models` and an Admin API key has no
+  `models:read`.
 - `messages create`, `messages count-tokens` and the six `messages batches` commands need a credential with
   `messages:write`; a CLI session of `login`
   (`nps_`/`npo_`) fails in the CLI before the request, and the `backend` and `ci` presets do not include that scope.
@@ -712,7 +735,9 @@ a pending or running dream and does not retry. Archiving or canceling a dream th
   not micro-USD, and `client.platform.cost.list` returns the same string. `requests` is `null` on the charge rows
   (`session_usage` and `web_search`) and on every row with `group_by[]=cost_type` or `token_type`; the table prints
   `-` and the footer adds only the numbers it has. Grouping or filtering by an actor needs `members:read` and answers
-  `403 scope_insufficient` without it; `api_key_id` never asks for that scope. `--context-window` (`0-200k` or
+  `403 scope_insufficient` without it; use an Admin API key or organization-scoped API key with `members:read` (the
+  `login --admin` session is not accepted and a workspace CLI session lacks the scope). `api_key_id` never asks for that
+  scope. `--context-window` (`0-200k` or
   `200k-1M`) filters by the request context tier and excludes runtime and search charges, which have no tier.
 - A skill is published from its directory. A console `display_name` that differs from the frontmatter `name` makes
   `apply` create a second skill; see [skills](references/skills.md).

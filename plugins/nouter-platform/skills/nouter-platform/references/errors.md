@@ -127,12 +127,19 @@ Every outcome has a stable exit code; with `--json`, an error also carries `erro
 For an API failure it prints the status, the type, the code and the `request_id`, and for a `4xx` the server's
 `message`: `the server answered 400 (invalid_request_error): SKILL.md name must use lowercase letters, digits, and
 hyphens, request req_…`. The message is sanitized to one line, redacted (`Bearer` tokens and the `oma_`, `nps_`,
-`npo_` and `np_live_`/`np_test_`/`np_dev_` patterns become `[redacted]`) and truncated to 500 characters, so a server
+`npo_` and `np_live_`/`np_test_`/`np_dev_` patterns become `[redacted]`) and truncated to 2000 characters, so a server
 that repeats a credential does not leak it; a `5xx` carries no message. A `403` by scope shows `missing scope <scope>`
 when the server names it. With `--json` the error envelope adds `type`, `scope` and `request_id` next to `code` and
 `message`. The CLI masks the key in `argv` before anything else. A `403` by scope is a `permission_error`; in the
 `text` family it says which scope is missing with `error_code: "scope_insufficient"`, and an admin-only write says
 `admin_required`.
+
+A `403` by credential names the credentials the route accepts (for example an Admin API key, an organization session,
+an organization-scoped API key or a workspace credential) instead of a generic refusal;
+`organization_session_route_not_allowed` says to drop `--profile admin` when the route accepts a workspace session. A
+`400` of validation names the field and, for an enum, the accepted values (`Invalid request field types[]: expected
+one of "user.message", …`). `sessions events --type` rejects an unknown type locally with exit 64, lists the 43 types
+of this CLI version and says to update the CLI (`npm install -g @nouter/platform-cli@latest`) if the type is new.
 
 ## Pitfalls
 

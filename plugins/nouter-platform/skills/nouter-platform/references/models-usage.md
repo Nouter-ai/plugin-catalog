@@ -7,6 +7,10 @@ agent, its version, person, session or API key; the cost is a string in micro-US
 
 ## The cards and `/v1/models`
 
+`models list` reaches `GET /v1/models` with a workspace CLI session (its role gives it `models:read` or
+`messages:write`), a workspace key with one of those scopes, or an organization-scoped API key of an owner or admin;
+the organization session (`login --admin`) isn't accepted on that route and an Admin API key lacks `models:read`.
+
 `GET /v1/models` lists the models in the official Anthropic shape — `data[]` with `type: "model"`, `id`,
 `display_name`, `created_at`, plus `has_more`, `first_id` and `last_id` — and a card model adds an `_oma` block: the
 card's `data_policy`, `external_eligible`, `is_default`, `labels`, `serves_messages`, `speeds` and `catalogue`. Built-in
@@ -111,9 +115,10 @@ The SDK sends both range extremes and serializes the arrays as `group_by[]=model
 follow, because `limit` only sets the page size. `context_windows: ["0-200k"]` filters by context tier (`0-200k` or
 `200k-1M`, with OR between values) and excludes runtime and search charges, which have no tier. Grouping or filtering
 by an actor needs `members:read` and answers
-`403 scope_insufficient` without it: use an organization session (`nouter-platform login --admin`) or an Admin API key
-with `members:read`, because a workspace CLI session does not have it. `api_key_id` is a filter, not a replacement for
-the actor: `--group-by api_key_id` never asks for that scope, but it does not tell you who made the request.
+`403 scope_insufficient` without it: use an Admin API key with `members:read` (and `usage:read`) or an
+organization-scoped API key with those scopes; the organization session (`login --admin`) isn't accepted on
+`/v1/oma/cost`, and a workspace CLI session does not have `members:read`. `api_key_id` is a filter, not a replacement
+for the actor: `--group-by api_key_id` never asks for that scope, but it does not tell you who made the request.
 
 ## The usage from the CLI
 
@@ -175,12 +180,17 @@ What each level caps:
 The CLI reads the same response: `nouter-platform usage limits` reads the organization's effective limits and
 `nouter-platform usage limits --agent-id <agent-id>` reads an agent's. The table shows each cap in dollars
 (`US$200.00`, with more decimals only when a cap does not fall on a whole cent) and `no limit` when the level is off;
-`--json` prints the whole object, with the caps in micro-USD.
+`--json` prints the whole object, with the caps in micro-USD. An organization CLI session (`login --admin`) can read
+them on servers with API 0.5.0 or newer.
 
 `usage limits set` sets them the same way from the CLI: each level takes dollars with up to two decimals
 (`--org-month 200` sends `200000000` micros) and `--clear` sends `null`. With `--agent-id` it writes the three levels
-of that agent (`conversation`, `person_day`, `agent_day`). The session of an owner or an admin elevates first and then
-writes; an Admin API key with `settings:admin` writes without elevation.
+of that agent (`conversation`, `person_day`, `agent_day`). A workspace CLI session of an owner or an admin elevates
+first and then writes; on servers with API 0.5.0 or newer an organization CLI session (`login --admin`) is also
+accepted for the organization and agent levels (an older server returns 403
+`organization_session_route_not_allowed`, and the CLI names the credential to use instead); an Admin API key with
+`settings:admin` writes without elevation, and an organization-scoped API key with that scope also writes. A workspace
+API key can't carry `settings:admin`.
 A level with `max_cost_micros: null` inherits: the agent from the organization, and the organization from the deployment
 default. A `"0"` turns that level off. An agent lists `conversation`, `person_day` and `agent_day`; the organization
 also lists `org_day` and `org_month`, and the workspace caps `ws_day` and `ws_month` (the daily and monthly cap of the
