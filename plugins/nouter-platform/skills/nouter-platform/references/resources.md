@@ -473,10 +473,14 @@ requested with `delete`, which archives and enqueues the erasure.
 
 ## Service accounts and their workspaces
 
-`service-accounts update` changes the name or the organization role; `workspaces list|add|remove` manage
-the membership. The membership is `{ workspace_id, is_default }`, without a workspace role, and `list`
-does not paginate: the route reads one response, which `--limit` caps locally (default 30; `--limit 0`
-prints all).
+`service-accounts create` accepts `--description`; `service-accounts update` changes the name, the organization role
+or the description (`--clear-description` clears it); `workspaces list|add|remove` manage the membership. The
+membership is `{ workspace_id, is_default }`, without a workspace role, and `list` does not paginate: the route reads
+one response, which `--limit` caps locally (default 30; `--limit 0` prints all). To create a workspace, add a service
+account to it and set its monthly cap without creating any key, an elevated organization session (`login --admin`)
+runs `workspaces create`, `service-accounts workspaces add` and `usage limits set --workspace-id <workspace-id>
+--ws-month <usd> --yes`. Workspace levels need `--workspace-id`; without it a `ws_*` level exits 64 before the
+network. The final developer key is created in the console by the client's person and kept in their own vault.
 
 | Method | Path | Scope |
 | --- | --- | --- |
@@ -486,8 +490,10 @@ prints all).
 | `DELETE` | `/v1/oma/service_accounts/{id}/workspaces/{workspace_id}` | `service_accounts:admin` |
 
 The three writes need the credential of a person with `service_accounts:admin` and elevation: an organization session
-(`npo_`, `login --admin`) passes it, a workspace session (`nps_`) gets 403 `organization_required`, and a
-service-account key or a federated token gets 403 `admin_required`. A change that gives a workload organization admin
+(`npo_`, `login --admin`) passes it; an Admin API key or an organization-scoped API key does not pass the route's
+person guard, a workspace session (`nps_`) gets 403 `organization_required`, and a service-account key or a federated
+token gets 403 `admin_required`. Reads accept an organization CLI session, a cookie or an organization-scoped API key
+with `service_accounts:read`; an Admin API key lacks that scope. A change that gives a workload organization admin
 access gets 403 `console_required` and is made from the console. The removal also needs `--yes` because it revokes the
 account's keys and tokens in that workspace.
 
@@ -588,10 +594,12 @@ the organization, or a `workspace_admin` of that workspace, can write.
 
 The organization is the tenant of the credential. The CLI takes its id from `GET /v1/oma/me` (`tenant`, or the first
 of `tenants`) and never from a saved profile; a credential without an organization exits 64 and asks for
-`nouter-platform login --admin`. The reads take an organization credential: the session of `nouter-platform login
---admin` or an Admin API key. The writes (`users update`, `users remove`, `invites create`, `invites resend`,
-`invites delete` and `ip-allowlist update`) go through the CLI elevation and are not retried; an Admin API key writes
-without a step-up.
+`nouter-platform login --admin`. The reads accept an organization CLI session (`login --admin`), an Admin API key or
+an organization-scoped API key. The writes (`users update`, `users remove`, `invites create`, `invites resend`,
+`invites delete` and `ip-allowlist update`) go through the CLI elevation and are not retried; an Admin API key or an
+organization-scoped key writes without a step-up. `users list` and `invites list` accept `--email`, `--role`
+(repeatable, OR'ed) and, for invites, `--status pending|expired`; other values or an empty value exit 64 before the
+request.
 The controls below don't take a tenant: their routes belong to the organization of the credential itself.
 
 ```sh

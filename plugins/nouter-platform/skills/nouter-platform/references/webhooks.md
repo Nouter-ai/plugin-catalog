@@ -6,10 +6,12 @@ are two clients of the same API.
 
 ## The credential
 
-Every route is an organization route and needs an **Admin API key with `webhooks:admin`**, the reads included. A CLI
-session (`nps_`) is a workspace credential: the server cuts it before the handler with `403 organization_required`.
-An Admin API key without the scope gets `403 admin_required`. There is no step-up for this family: `elevate` does not
-change the answer.
+Every route is an organization route and needs an **Admin API key with `webhooks:admin`**, the reads included. A
+cookie or an organization-scoped API key can also reach it, but the CLI's documented credential for this family is the
+Admin API key. A CLI workspace session (`nps_`) and the organization session (`login --admin`, `npo_`) get `403
+organization_required` or `organization_session_route_not_allowed`; `login --admin` is not accepted here, and
+`login --admin --api-key` stores the Admin API key in the profile `admin`. An Admin API key without the scope gets `403
+admin_required`. There is no step-up for this family: `elevate` does not change the answer.
 
 ```sh
 export NOUTER_PLATFORM_API_KEY=...   # the Admin API key with webhooks:admin
@@ -124,6 +126,7 @@ The CLI reports the status and the stable code of the API, never the message of 
 | 404 | `webhook_endpoint_not_found` | The id does not exist or has another form; the answer is the same |
 | 403 | `admin_required` | The Admin API key does not have `webhooks:admin` |
 | 403 | `organization_required` | The credential is a CLI session of a workspace, not an organization key |
+| 403 | `organization_session_route_not_allowed` | The credential is an organization CLI session (`npo_`), which this route doesn't accept |
 
 ## Event types
 

@@ -58,6 +58,8 @@ npm i -g @nouter/platform-cli
 printf '%s' "$NOUTER_PLATFORM_API_KEY" | nouter-platform login --api-key
 nouter-platform login --browser
 nouter-platform login --paste
+nouter-platform login --organization-id tn_123 --profile work
+nouter-platform organizations list
 nouter-platform login --profile work --api-key
 nouter-platform profile set organization_id tn_123 --profile work
 nouter-platform whoami --json
@@ -67,6 +69,8 @@ nouter-platform auth sessions list --json
 nouter-platform auth sessions revoke <session-id>
 nouter-platform auth sessions revoke --all --yes
 nouter-platform elevate
+nouter-platform elevate --paste
+nouter-platform elevate --json
 nouter-platform logout
 nouter-platform logout --all
 nouter-platform profile list
@@ -84,14 +88,35 @@ from any browser. `--browser` and `--paste` win over the detection.
 
 The approval page names the organization first. On the first sign-in under a profile, with one organization it is
 shown and with more than one the person chooses it before continuing; the profile stores the organization and later
-logins are bound to it. The page does not change the organization active in the console: to use another organization,
-sign in under another profile or run `profile set organization_id <organization-id>` (and `workspace_id` if needed)
-and log in again. The device flow sends the profile's organization in `x-nouter-organization-id`, adds
-`organization_id` to the URL it prints, and the page shows it fixed; with no organization in the profile, the person
-chooses it before the code. A profile organization with a shape other than `tn_…` exits 64 before the network and
-names `profile set organization_id`. `login --admin` follows the same rule in its `admin` profile. On Linux without a
-display and without a TTY, `CI` set (not empty or `false`) fails fast with exit 64 and says to use workload identity
-federation or an API key;
+logins are bound to it. To use another organization, run `nouter-platform login --organization-id <id> --profile
+<profile>` or run `profile set organization_id <organization-id>` (and `workspace_id` if needed) and log in again;
+`profile set organization_id` only prepares the next login and does not change the current credential.
+`nouter-platform organizations list` shows the organizations of the current profile with `id`, `name` and `role`;
+it needs a CLI session (an API key gets 403 `person_required`), prints the array with `--json`, and does not change
+the active profile or organization. Use one profile per sign-in and switch with `nouter-platform profile activate`;
+switching organization without signing in again is not part of this CLI. The page does not change the organization
+active in the console.
+
+`login --organization-id <id>` works in loopback, paste and device (and with `--admin`); `--api-key` does not accept it
+because the key already carries its organization. It overrides the organization saved in the profile for that
+sign-in. A saved workspace belongs to the organization saved in the profile, so it is not sent when `--organization-id`
+requests another one; an explicit `--workspace-id` is still sent and the page validates it against the chosen
+organization. When the profile in effect already has a CLI session, before opening the browser or asking for the
+device code the CLI asks `GET /v1/oma/me/organizations` with that session and compares the requested id; the list is
+never printed or included in an error. If the id is not one of the person's organizations, it exits 1 with the same
+message for a foreign or a nonexistent organization, suggests `nouter-platform organizations list` and says to use
+another profile (`--profile <name>`) or run `nouter-platform logout` first to enter with another account; if the
+check cannot run (network, an expired session or a 403), the sign-in continues and the server decides. The final
+`Logged in to <organization>` line shows the organization name.
+
+The device flow sends the profile's organization (or the one passed with `--organization-id`) in
+`x-nouter-organization-id`, adds `organization_id` to the URL it prints, and the page shows it fixed; with no
+organization, the person chooses it before the code. A profile organization with a shape other than `tn_…` exits 64
+before the network and names `profile set organization_id` (an explicit `--organization-id` is validated instead). An
+explicit `--organization-id` with no `tn_` id, or with a missing value, also exits 64 before the network without
+repeating the value. `login --admin` follows the same rule in its `admin` profile, including `--organization-id`. On
+Linux without a display and without a TTY, `CI` set (not empty or `false`) fails fast with exit 64 and says to use
+workload identity federation or an API key;
 without `CI` (or with it empty or `false`) the remote
 login uses the device flow. A login that names a profile with `--profile` or `NOUTER_PLATFORM_PROFILE` leaves it
 active and says which profile it is.
@@ -138,9 +163,15 @@ for this purpose. It follows the same organization rule: the first time, the per
 organization where they are owner or admin, and later sign-ins are bound to the organization saved in the profile. The
 CLI stores an `admin_session` in the profile `admin` (or the one `--profile` names) and does not activate it, so the
 active profile does not change; use it with `--profile admin` or `NOUTER_PLATFORM_PROFILE=admin`. `elevate` does not
-change: it stays fixed to the organization of the session it elevates. The session lives 24 hours
-with a 1-hour idle cutoff, manages members, invitations and workspaces, and asks for a step-up of fifteen minutes that
-`elevate` confirms; `nouter-platform logout --profile admin` revokes it.
+change: it stays fixed to the organization of the session it elevates. The session covers the whole organization, not
+a single workspace, lives 24 hours with a 1-hour idle cutoff, manages members, invitations and workspaces, and asks for
+a step-up of fifteen minutes that `elevate` confirms; `nouter-platform logout --profile admin` revokes it. It also
+reads and sets `/v1/oma/usage_limits`: `usage limits --workspace-id <workspace-id>` reads the workspace levels,
+`usage limits set --workspace-id <workspace-id> --ws-month <usd> --yes` sets them (without `--workspace-id` a `ws_*`
+level exits 64 before the network), and `usage limits set --agent-id <agent-id> --conversation <usd> --yes` sets an
+agent's caps as an owner or admin. A workspace CLI session, an Admin API key and an organization-scoped API key are
+also accepted on those two routes; `consumption`, `notices` and `user_month` are not. Developer API keys and service
+account keys are created in the console and kept by the client's person; the CLI never creates or prints them.
 
 `login --admin --api-key` stores an Admin API key of the organization in the profile `admin` (or the one `--profile`
 names), with `credentialKind: "admin_key"`, and does not activate it, like the browser sign-in. Only `--profile`
@@ -150,8 +181,11 @@ organization-only route gets the `403 organization_required`, and `workspaces ra
 way out: `nouter-platform login --admin`, an Admin API key, or the console.
 
 `whoami` shows the organization, the acting user (`User: <name> <email>`), the credential kind with its trimmed prefix
-(`Credential:`), the service account when the credential is one, the role of the acting user and scopes, and with
-`--json` the installation and the session limits (expiry at seven days, the 24-hour idle cutoff and `elevated_until`).
+(`Credential:`), the key name, id and expiry (`Credential name:`, `Credential id:`, `Credential expires at:`) when
+the server reports them, the service account when the credential is one, the role of the key creator (of the service
+account for a service-account key, of the acting user otherwise) and the scopes; organization scopes that need
+another credential are marked with `*`. With `--json` it also prints the installation and the session limits (expiry
+at seven days, the 24-hour idle cutoff and `elevated_until`).
 `logout` revokes the session in the server and then removes the local credential of the profile in effect, keeping its
 config; if the server does not answer it removes the local one and exits 2. `logout --all` does the same for every local
 profile with the per-session route and removes them all; it does not revoke the sessions of other machines. The
@@ -159,9 +193,16 @@ whole-account revocation moved to `auth sessions revoke --all`, which sends `DEL
 `--yes` or an interactive confirmation; without a terminal and without `--yes` it is a usage error and removes no local
 file. `auth sessions list` lists the user's sessions, `auth sessions revoke <session-id>` revokes one, and `elevate`
 renews the step-up that the destructive verbs ask for: two hours for a workspace session and fifteen minutes for an
-organization session. `elevate` opens the console's elevation page (`/cli/elevate`), and `elevate --paste` works from a
-remote machine: the person opens the URL in any browser and pastes the code back in their own terminal. The paste
-asks again with the same URL while the request is valid and explains what was pasted wrong — six digits, a URL or a
+organization session. Before opening the page or showing the code, `elevate` prints the organization, the workspace
+(or the role in an organization session), the account and the profile being elevated, or the credential source when it
+is not in a profile (`Source: API key (NOUTER_PLATFORM_API_KEY)`, for example), and repeats them when it finishes — for
+example, `Elevated for two hours in Acme (Production) as ana@example.com. Profile: "work".`; if `/me` does not answer,
+it keeps the short message and points to `whoami`. The step-up that a command offers on its own prints the same
+information on stderr, and `elevate --json` prints the login envelope on stdout plus `role`, `elevated` and
+`elevated_for_minutes`, with `profile` null outside a profile and the URL, code and messages on stderr. `elevate` opens
+the console's elevation page (`/cli/elevate`), and `elevate --paste` works from a remote machine: the person opens the
+URL in any browser and pastes the code back in their own terminal. The paste asks again with the same URL while the
+request is valid and explains what was pasted wrong — six digits, a URL or a
 `code#state` from another attempt — without repeating the value; an expired request exits 75. An organization session
 pastes too: `login --admin --paste` approves an organization sign-in from a remote machine, and so does
 `elevate --paste` or a remote `elevate` without a flag, which picks paste and says which signal it saw; both read
@@ -251,18 +292,21 @@ nouter-platform keys rotate ak_… --grace-period-seconds 3600 --yes
 nouter-platform keys revoke ak_… --yes
 ```
 
-`keys list` reads `GET /v1/oma/api_keys` and shows `id`, `name`, `prefix`, the credential `TYPE` (`workspace` or
-`environment`), the `PRINCIPAL` (a user or a service account), `status`, `scopes`, `expires_at` and `last_used_at`; the
-key value never comes back, only the `prefix`. `last_used_at` is updated at most every 5 minutes, not on every request,
-and both the table and `--json` print it as RFC 3339 UTC. `--status` (`active`, `archived`, `disabled` or `expired`),
-`--workspace-id`, `--service-account-id` and `--scope` (`workspace` or `organization`) filter in the API query; an
-invalid value exits 64 before the request. `--limit` caps the rows locally (default 30; `--limit 0` prints all).
+`keys list` reads `GET /v1/oma/api_keys` and shows `id`, `name`, `prefix`, `CREDENTIAL` (`workspace` or
+`environment`), `KEY TYPE` (`user`, `service_account` or `legacy_workspace`, from the server's `key_type`; empty if an
+older server omits it), `PRINCIPAL` (a user or a service account), `status`, `scopes`, `expires_at` and `last_used_at`;
+the key value never comes back, only the `prefix`. `last_used_at` is updated at most every 5 minutes, not on every
+request, and both the table and `--json` print it as RFC 3339 UTC. `--status` (`active`, `archived`, `disabled` or
+`expired`), `--workspace-id`, `--service-account-id`, `--created-by-user-id`, `--scope` (`workspace` or
+`organization`), `--key-type` (`user`, `service_account` or `legacy_workspace`; `legacy_admin` is not accepted here
+because Admin API keys live in `/v1/oma/admin_keys`) and `--principal-id` filter in the API query; an invalid or empty
+value exits 64 before the request. `--limit` caps the rows locally (default 30; `--limit 0` prints all).
 
 `keys get <key-id>` reads `GET /v1/oma/api_keys/{id}` (`client.platform.apiKeys.retrieve(id)`) and prints one key,
-without the key value: `ID`, `Name`, `Prefix`, `Type`, `Principal`, `Status`, `Scopes`, `Expires` and `Last used`, one
-per line, with `-` when a value is absent. It needs `keys:read`, like the list. `--json` prints the raw key with the
-dates in RFC 3339. An empty id exits 64 and `.` or `..` exits 1, both before any request; an unknown key or one from
-another workspace gives 404.
+without the key value: `ID`, `Name`, `Prefix`, `Credential`, `Key type`, `Principal`, `Status`, `Scopes`, `Expires`
+and `Last used`, one per line, with `-` when a value is absent (and `-` in `Key type` if an older server omits
+`key_type`). It needs `keys:read`, like the list. `--json` prints the raw key with the dates in RFC 3339. An empty id
+exits 64 and `.` or `..` exits 1, both before any request; an unknown key or one from another workspace gives 404.
 
 `keys create` posts to `POST /v1/oma/api_keys`. `--preset backend|ci` expands `KEY_PRESETS` and cannot be combined with
 `--scopes`; `--expires-at` takes an ISO 8601 instant and `--agent-id` binds the key to one agent.
@@ -324,20 +368,25 @@ made from the console.
 ## Service accounts
 
 A **service account** (`svac_…`) is a non-human identity of the organization: no email, password or console login, with
-an organization role (`developer` or `admin`) and a membership per workspace. Writes need a person's credential. Reads
-of a service account, an issuer or a rule are organization-class: an Admin API key or an organization key with the
-`read` scope reaches them, and a CLI session or a workspace key gets a `403` `organization_required`; the rate limits of
-a workspace explain that code with `nouter-platform login --admin --api-key`.
+an organization role (`developer` or `admin`) and a membership per workspace. Writes need a person's credential: an
+organization CLI session (`login --admin`) with elevation reaches them; an Admin API key and an organization-scoped API
+key do not pass the route's person guard. Reads of a service account, an issuer or a rule accept an organization CLI
+session, a cookie or an organization-scoped API key with the `read` scope; an Admin API key lacks those scopes and a
+workspace key or workspace CLI session gets `403 organization_required`.
 
 ```sh
 nouter-platform service-accounts list --json
-nouter-platform service-accounts create --name ci-runner --organization-role developer
+nouter-platform service-accounts create --name ci-runner --organization-role developer --description "Build bot"
 nouter-platform service-accounts update <service-account-id> --organization-role admin
+nouter-platform service-accounts update <service-account-id> --description "New description"
+nouter-platform service-accounts update <service-account-id> --clear-description
 nouter-platform service-accounts archive <service-account-id>
 ```
 
-`update` changes the name, the organization role or both, and `workspaces list|add|remove` manage the membership with
-its three routes (see [resources](resources.md#service-accounts-and-their-workspaces)). `service-accounts list`,
+`create` accepts an optional `--description` (empty string valid; the server caps it at 2000). `update` changes the
+name, the organization role or the description (`--description` replaces it; `--clear-description` sends `null`, and
+the two are mutually exclusive), and `workspaces list|add|remove` manage the membership with its three routes (see
+[resources](resources.md#service-accounts-and-their-workspaces)). `service-accounts list`,
 `federation issuers list` and `federation rules list` follow `next_page` up to `--limit` results (default 30;
 `--limit 0` reads every page). In `service-accounts list`, `--workspace-id` filters the list to the accounts that
 are members of that workspace and doesn't choose the workspace; `NOUTER_PLATFORM_WORKSPACE_ID` and the profile's
