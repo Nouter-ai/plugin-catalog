@@ -231,7 +231,17 @@ values exit 64 before the request; events can't be mixed with a positional or `-
 `--api-key-stdin` works with them), and the server validates the shape and rules of each event. `-f <path|->` is
 always the message (`-` reads it from stdin), even when its text is JSON; `--events-file` is the events document. A
 `user.tool_confirmation` whose target carries an `evaluated_permission` other than `"ask"` is 400
-`tool_confirmation_not_ask`.
+`tool_confirmation_not_ask`. `search_result` blocks in `user.tool_result` and `user.custom_tool_result` accept an
+optional `cache_control` (`{ type: "ephemeral", ttl?: "5m" | "1h" }`); it is stored, returned with the event and
+forwarded to the model provider in the native block, while other providers render the block as plain text and ignore
+it.
+
+A turn that reaches 500 consecutive model replies that only call server-side tools, or an ACP agent that returns
+`max_turn_requests`, ends with a `session.error` of type `tool_use_limit_reached_error`, `retry_status: exhausted` and
+the session idle with `stop_reason: retries_exhausted`; continue with a new `user.message`. Turns that call sandbox or
+client tools no longer stop at a step limit. A turn that reaches the 60-minute execution time limit, or the ACP
+per-turn timeout, closes with `unknown_error`, the message `The turn reached the execution time limit.`,
+`retry_status: exhausted` and `stop_reason: retries_exhausted`.
 
 ```sh
 nouter-platform sessions create --agent <agent-id> --environment <environment-id> --title "Order 1234"
@@ -259,6 +269,11 @@ it again, and Ctrl-C exits 130. Agent text goes to stdout, while `[tool: …]`, 
 Starting the seed at the newest `user.message` is what makes `send` and `stream` work back to back: an idle from an
 earlier turn does not end the command. A session that is already `terminated` or archived at open prints that there
 is nothing to stream and exits 0, without opening the stream.
+
+`--event-delta agent.message` (or `agent.thinking`, repeatable or comma-separated) sends `event_deltas[]` on the
+stream; with `--json` each `event_start` and `event_delta` frame prints as its own NDJSON line as it arrives, without
+an `id` of its own, and in text the delta text streams to stdout as it arrives, sanitized. The full `agent.message`
+still arrives once it is persisted. The same flag works on `sessions threads stream`.
 
 `sessions archive` asks for `--yes` and can't be undone. A CLI session asks to confirm it's you before archiving, and
 a `running` session gets a 409 `session_running`: wait until it goes idle. A second archive returns 200 with the same

@@ -1,30 +1,31 @@
 # Models, usage and cost
 
-The models an organization can call are its **Model Cards**, one per model, plus the built-in models. An agent points
-at a card with `agent.model = card.model_id`; a model alias from the catalogue is accepted and stored as its canonical
-`model_id`. The usage is the ledger of every model request, grouped by day, model,
+The models an organization can call are those enabled for it in the platform catalogue. An agent points at one with
+`agent.model = model_id`; a model alias from the catalogue is accepted and stored as its canonical `model_id`. The
+usage is the ledger of every model request, grouped by day, model,
 agent, its version, person, session or API key; the cost is a string in micro-USD.
 
-## The cards and `/v1/models`
+## The catalogue and `/v1/models`
 
 `models list` reaches `GET /v1/models` with a workspace CLI session (its role gives it `models:read` or
 `messages:write`), a workspace key with one of those scopes, or an organization-scoped API key of an owner or admin;
 the organization session (`login --admin`) isn't accepted on that route and an Admin API key lacks `models:read`.
 
 `GET /v1/models` lists the models in the official Anthropic shape — `data[]` with `type: "model"`, `id`,
-`display_name`, `created_at`, plus `has_more`, `first_id` and `last_id` — and a card model adds an `_oma` block: the
-card's `data_policy`, `external_eligible`, `is_default`, `labels`, `serves_messages`, `speeds` and `catalogue`. Built-in
-models do not carry `_oma`. The official `ModelInfo` type does not declare `_oma`, so read it from the raw response, or
-use `client.platform.modelCards`.
+`display_name`, `created_at`, plus `has_more`, `first_id` and `last_id` — and every model adds an `_oma` block:
+`data_policy`, `data_policy_verification`, `external_eligible`, `is_default`, `art`, `labels`, `serves_messages`,
+`speeds`, `catalogue` and `sampling`. `_oma.is_default` comes from the organization's catalog access in `catalog`
+mode and is always `false` in `cards` mode. The official `ModelInfo` type does not declare `_oma`, so read it from
+the raw response.
 
 `GET /v1/models/{modelId}` takes the canonical model id or an alias from the catalogue and always returns the
 canonical id as `id`; an unknown id or alias is 404. The list does not repeat aliases.
 
-The card's `data_policy` carries, besides `retention` and `dpa`, the provider's own terms for the data: `retention_days`
-and `training`, each with its source in `retention_source` and `training_source`. A documented value always comes with
-an https URL: `models get` prints it next to the value, and `models list` shows only `yes`, `no` or `undocumented` in
-the `TRAINING` column. `training: "undocumented"` means the provider does not say; it does not mean "no": never read it
-as "does not train".
+The model's `_oma.data_policy` carries, besides `retention` and `dpa`, the provider's own terms for the data:
+`retention_days` and `training`, each with its source in `retention_source` and `training_source`. A documented value
+always comes with an https URL: `models get` prints it next to the value, and `models list` shows only `yes`, `no` or
+`undocumented` in the `TRAINING` column. `training: "undocumented"` means the provider does not say; it does not
+mean "no": never read it as "does not train".
 
 ```ts
 import { NouterPlatform } from "@nouter/platform";
@@ -39,18 +40,16 @@ for await (const model of client.anthropic.models.list()) {
 }
 
 const one = await client.anthropic.models.retrieve("claude-sonnet-5-5");
-
-const cards = await client.platform.modelCards.list();
-for (const card of cards.data) {
-  console.log(card.model_id, card.display_name);
-}
 ```
 
-A card is the model plus its endpoint, its encrypted key, its pricing and its data policy; the key is never returned,
-only an `api_key_preview`. The cards are configured by an owner or an admin, and the admin guide
-([models.md](https://github.com/Nouter-ai/platform/blob/main/docs/integration/models.md)) is the long form. The
-default card (`is_default: true`) is resolved when the agent is saved, not on every turn, so changing the default does
-not touch agents already created.
+A model carries its endpoint, its pricing and its data policy; provider keys are never returned. The catalogue is
+managed by the operator: a write to `/v1/oma/model_cards` with an organization credential answers 403 `Only the
+operator manages model cards`. A self-hosted installation with model cards manages them with `/v1/oma/model_cards`
+as an owner or an admin, and the admin guide
+([models.md](https://github.com/Nouter-ai/platform/blob/main/docs/integration/models.md)) is the long form. A card no
+longer has its own default: `is_default` is not part of `/v1/oma/model_cards` (it was removed from the responses and
+from the contract), and an old `is_default` on create or update is ignored. The model is required when creating an
+agent and is stored on the version; a model alias resolves to its canonical id.
 
 Saving a card with `POST /v1/oma/model_cards` or `POST /v1/oma/model_cards/{id}` answers 400
 `{ "error": ..., "error_code": "invalid_provider" }` when `provider` is not a non-empty string; the list answers 400
@@ -58,8 +57,8 @@ Saving a card with `POST /v1/oma/model_cards` or `POST /v1/oma/model_cards/{id}`
 `created_before` that is not an ISO-8601 timestamp. Saving an agent or starting a session whose model the policy
 rejects answers 400 `invalid_request_error` with `error.details.error_code` set to one of `model_not_enabled`,
 `model_not_external_eligible`, `model_pricing_required`, `model_speed_not_supported`,
-`model_speed_not_external_eligible`, `model_effort_not_supported`, `model_card_credential_missing` (an Anthropic card
-with no key of its own and no auth header) or `model_card_api_not_allowed` (a card whose API is outside the egress
+`model_speed_not_external_eligible`, `model_effort_not_supported`, `model_card_credential_missing` (a model with no
+credential of its own and no auth header) or `model_card_api_not_allowed` (a model whose API is outside the egress
 guard).
 
 ## The usage
@@ -78,7 +77,7 @@ for (const row of usage.rows) {
 }
 ```
 
-- **`cost_micros` is a string**, and it can be `null`: the card has no price for any request in that row. 1 cent of USD
+- **`cost_micros` is a string**, and it can be `null`: the model has no price for any request in that row. 1 cent of USD
   is 10 000 micro-USD. Never compare it as a number; parse it when you need to sum.
 - **`unpriced_requests`** counts the requests of the row without a price. A row with `unpriced_requests > 0` is a
   partial total, not the full cost. It is never more than `requests`.
@@ -110,6 +109,14 @@ for (const row of cost.data) {
   console.log(row.group.model, row.cost.amount); // a string in cents with six decimals, like "41280.000000"
 }
 ```
+
+The range is floored to the bucket and the end is exclusive: without `time_bucket_width` the bucket is one hour
+(`1h`), so the current hour is never in the report and a request made minutes ago appears only once its hour closes;
+with `time_bucket_width: "1m"` (at most 24 hours of range) it appears once its minute closes. Without `starting_at` or
+`ending_at` the server reads the last 7 full UTC days, up to the start of today, so today is not included.
+`data_refreshed_at` is `null` when the range has no rows. The usage ledger (`GET /v1/oma/usage`, `usage --group-by
+model`) has no such floor and includes the requests up to now, so for spend from the current hour read the ledger, or
+wait for the bucket to close to see it here.
 
 The SDK sends both range extremes and serializes the arrays as `group_by[]=model`; `next_page` is still yours to
 follow, because `limit` only sets the page size. `context_windows: ["0-200k"]` filters by context tier (`0-200k` or
@@ -227,7 +234,11 @@ for (const row of consumption.data) {
 `GET /v1/oma/rate_limits` reads the deployment's request limits: `data[]` is an open union by `type`, with `limit`
 (an integer, or `null` when it is off), `current.count` and `peak_per_minute_24h`. Since D-5 it also lists one entry
 per active API key (`scope: "api_key"`, `type: "api_key_requests_per_minute"`), whose 429 is
-`error.details.error_code: "api_key_rate_limited"`. The values are the deployment's; this route only reads them.
+`error.details.error_code: "api_key_rate_limited"`. It also lists `count_tokens_requests_per_minute`, the
+per-organization limit of `POST /v1/messages/count_tokens` (5,000 by default); when enabled, that route does not
+consume the per-key bucket and no longer emits `RateLimit-*`, and its 429 is `count_tokens_rate_limited` with
+`anthropic-ratelimit-requests-*`. With the limit set to 0 it falls back to the per-key bucket. The values are the
+deployment's; this route only reads them.
 
 ```ts
 const rateLimits = await client.platform.rateLimits.list();
@@ -280,8 +291,8 @@ whole object.
 A `429` is `rate_limit_error` and carries `Retry-After` in seconds. Wait that long instead of retrying in a loop; the
 spend limits are soft, so several requests already in flight can cross the limit. The codes depend on what tripped:
 `quota_exhausted`, `spend_limit_reached`, `daily_session_quota`, `rate_limited`, `stream_limit_reached`,
-`workspace_rate_limited` or `api_key_rate_limited`. When `/v1/messages` cannot read a workspace rate limit that has a
-ceiling, it fails closed with 503 `api_error`, `Retry-After: 5` and
+`workspace_rate_limited`, `api_key_rate_limited` or `count_tokens_rate_limited`. When `/v1/messages` cannot read a
+workspace rate limit that has a ceiling, it fails closed with 503 `api_error`, `Retry-After: 5` and
 `error.details.error_code: "rate_limit_unavailable"`. The envelopes and the retry policy are in [errors](errors.md).
 
 ## API routes
