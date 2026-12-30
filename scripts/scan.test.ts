@@ -188,22 +188,24 @@ test("una revisión que nunca termina agota el tiempo y es roja (un timeout no e
   }
 });
 
-test("los items cambiados salen de plugins/<nombre> y skills/<nombre> en el rango del diff", async () => {
+test("los items cambiados salen de plugins/<nombre>, skills/<nombre> y blueprints/<nombre> en el rango del diff", async () => {
   const root = await mkdtemp(join(tmpdir(), "scan-git-"));
   await w(root, "plugins/a/.claude-plugin/plugin.json", "{}");
   await w(root, "plugins/b/.claude-plugin/plugin.json", "{}");
   await w(root, "skills/c/SKILL.md", "# c\n");
+  await w(root, "blueprints/d/blueprint.json", "{}");
   git(root, "init", "-q");
   git(root, "add", "-A");
   git(root, "commit", "-qm", "base");
   const base = git(root, "rev-parse", "HEAD").trim();
   await w(root, "plugins/b/skills/nested/SKILL.md", "# cambiado\n");
+  await w(root, "blueprints/d/files/order.js", "export const order = 1;\n");
   git(root, "add", "-A");
-  git(root, "commit", "-qm", "cambia b");
+  git(root, "commit", "-qm", "cambia b y d");
   const head = git(root, "rev-parse", "HEAD").trim();
 
-  assert.deepEqual(changedItems(root, base, head), ["plugins/b"]);
-  assert.deepEqual((await allItems(root)).sort(), ["plugins/a", "plugins/b", "skills/c"]);
+  assert.deepEqual(changedItems(root, base, head), ["blueprints/d", "plugins/b"]);
+  assert.deepEqual((await allItems(root)).sort(), ["blueprints/d", "plugins/a", "plugins/b", "skills/c"]);
 });
 
 test("un rango que no se puede calcular cae a todos los items (null), y un archivo fuera de plugins/ y skills/ no cambia nada", async () => {
@@ -229,6 +231,53 @@ test("el CI corre la revisión con el token de servicio y el rango de cambios de
   assert.match(ci, /github\.event\.pull_request\.base\.sha/);
   assert.match(ci, /github\.event\.before/);
   assert.match(ci, /fetch-depth: 0/);
+});
+
+test("un blueprint suelto se arma con kind blueprint, su blueprint.json y los archivos de files/", async () => {
+  const root = await pluginTree();
+  const manifest = { blueprintId: "order-flow", title: "Order flow", description: "d", revision: 1, version: 1,
+    created: "2026-01-01T00:00:00Z", lastUpdated: "2026-01-02T00:00:00Z", bindings: { crm: { type: "gatekeeper" } },
+    output: { id: "orders", noun: "order", plural: "orders", icon: "kanban" }, author: { type: "user", name: "Nouter", id: "nouter" } };
+  await w(root, "blueprints/order-flow/blueprint.json", JSON.stringify(manifest));
+  await w(root, "blueprints/order-flow/files/order.js", "export const order = 1;\n");
+
+  const bp = await collectItem(root, "blueprints/order-flow");
+  assert.ok(bp);
+  assert.equal(bp.kind, "blueprint");
+  assert.deepEqual(bp.files.map((f) => f.path).sort(), ["blueprint.json", "files/order.js"]);
+  assert.equal(bp.manifest, undefined);
+});
+
+test("el revisor recibe el blueprint suelto con kind blueprint y sus archivos de texto", async () => {
+  const root = await pluginTree();
+  const manifest = { blueprintId: "order-flow", title: "Order flow", description: "d", revision: 1, version: 1,
+    created: "2026-01-01T00:00:00Z", lastUpdated: "2026-01-02T00:00:00Z", bindings: { crm: { type: "gatekeeper" } },
+    output: { id: "orders", noun: "order", plural: "orders", icon: "kanban" }, author: { type: "user", name: "Nouter", id: "nouter" } };
+  await w(root, "blueprints/order-flow/blueprint.json", JSON.stringify(manifest));
+  await w(root, "blueprints/order-flow/files/order.js", "export const order = 1;\n");
+  git(root, "init", "-q");
+  git(root, "add", "-A");
+  git(root, "commit", "-qm", "base");
+  const base = git(root, "rev-parse", "HEAD").trim();
+  await w(root, "blueprints/order-flow/files/order.js", "export const order = 2;\n");
+  git(root, "add", "-A");
+  git(root, "commit", "-qm", "cambia el blueprint");
+  const head = git(root, "rev-parse", "HEAD").trim();
+
+  const control = await startControl(() => ({ status: 200, json: view() }));
+  try {
+    const r = await runScan({ url: control.url, clientId: "id", clientSecret: "secret", root, base, head, pollMs: 1, timeoutMs: 1_000 });
+    assert.equal(r.code, 0, r.lines.join("\n"));
+    assert.match(r.lines.join("\n"), /blueprints\/order-flow: revisión pasada/);
+    const posts = control.seen.filter((x) => x.method === "POST").map((x) => JSON.parse(x.body) as { kind: string; files: { path: string }[] });
+    assert.deepEqual(posts.map((p) => p.kind), ["blueprint"]);
+    assert.deepEqual(posts[0].files.map((f) => f.path).sort(), ["blueprint.json", "files/order.js"]);
+    // El manifiesto lo lee el revisor de los propios archivos: los bindings van en blueprint.json.
+    const manifiesto = posts[0].files.find((f) => f.path === "blueprint.json")!;
+    assert.match(manifiesto.content, /"bindings"/);
+  } finally {
+    await control.close();
+  }
 });
 
 test("un item se arma con su tipo, sus archivos de texto relativos y los hosts de su .mcp.json de la raíz", async () => {

@@ -1,6 +1,7 @@
 // El chequeo de la revisión de seguridad del CI. Un pull request solo puede cambiar un item que el revisor de seguridad
-// del Directory de Nouter ya vio: este paso manda cada item cuya carpeta cambió en el rango (`plugins/<nombre>/` o
-// `skills/<nombre>/`) a `POST <DIRECTORY_SCAN_URL>/directory/scan` y falla el check salvo que el veredicto sea `passed`.
+// del Directory de Nouter ya vio: este paso manda cada item cuya carpeta cambió en el rango (`plugins/<nombre>/`,
+// `skills/<nombre>/` o `blueprints/<nombre>/`) a `POST <DIRECTORY_SCAN_URL>/directory/scan` y falla el check salvo que
+// el veredicto sea `passed`.
 //
 // El control es dueño de los topes (200 archivos / 5 MB), del modelo y del prompt; este repo solo manda los archivos de
 // texto del item, con su ruta relativa a la carpeta, y los hosts que el item declara en su `.mcp.json` de la raíz. El
@@ -22,8 +23,9 @@ import { extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** Los tipos de item que el control acepta para este repo: un plugin cuando la carpeta tiene `.claude-plugin/plugin.json`,
- *  una skill si no. Los blueprints viajan dentro de un plugin y no son items sueltos acá. */
-export type ScanItemKind = "plugin" | "skill";
+ *  una skill si no, y un blueprint suelto cuando trae `blueprint.json` en la raíz (`blueprints/<carpeta>`, con `files/`).
+ *  Los blueprints que viajan dentro de un plugin son parte del plugin. */
+export type ScanItemKind = "plugin" | "skill" | "blueprint";
 
 type ScanFile = { path: string; content: string };
 type ScanManifest = { hosts: string[] };
@@ -60,7 +62,7 @@ export type ScanResult = { code: number; lines: string[] };
 
 const DEFAULT_POLL_MS = 15_000;
 const DEFAULT_TIMEOUT_MS = 10 * 60_000;
-const ITEM_ROOTS = ["plugins", "skills"] as const;
+const ITEM_ROOTS = ["plugins", "skills", "blueprints"] as const;
 // Los formatos binarios y de imagen que nunca viajan al revisor (PD14). Un byte NUL es la otra prueba, por contenido.
 const BINARY_EXT = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".ico", ".bmp", ".tif", ".tiff", ".pdf",
   ".zip", ".gz", ".tgz", ".tar", ".bz2", ".xz", ".7z", ".rar", ".woff", ".woff2", ".ttf", ".otf", ".eot", ".mp3", ".mp4",
@@ -74,11 +76,12 @@ const isObj = (v: unknown): v is Record<string, unknown> =>
 export function itemKind(root: string, folder: string): ScanItemKind | null {
   if (existsSync(join(root, folder, ".claude-plugin", "plugin.json"))) return "plugin";
   if (existsSync(join(root, folder, "SKILL.md"))) return "skill";
+  if (existsSync(join(root, folder, "blueprint.json"))) return "blueprint";
   return null;
 }
 
-/** Todos los items del repositorio: los directorios bajo `plugins/` y `skills/` que traen un manifiesto. Es el fallback
- *  cuando no se puede calcular el rango de cambios. */
+/** Todos los items del repositorio: los directorios bajo `plugins/`, `skills/` y `blueprints/` que traen un manifiesto.
+ *  Es el fallback cuando no se puede calcular el rango de cambios. */
 export async function allItems(root: string): Promise<string[]> {
   const items: string[] = [];
   for (const base of ITEM_ROOTS) {
@@ -93,7 +96,7 @@ export async function allItems(root: string): Promise<string[]> {
   return items.sort();
 }
 
-/** Las carpetas de item (`plugins/<nombre>` o `skills/<nombre>`) que toca el rango de cambios, o `null` cuando el rango
+/** Las carpetas de item (`plugins/<nombre>`, `skills/<nombre>` o `blueprints/<nombre>`) que toca el rango de cambios, o `null` cuando el rango
  *  no se puede calcular (sin base/head, un commit inválido, un primer push). Un cambio en cualquier archivo dentro de un
  *  item lo selecciona; una baja también, y después se saltea si la carpeta ya no está. */
 export function changedItems(root: string, base?: string, head?: string): string[] | null {
@@ -107,7 +110,7 @@ export function changedItems(root: string, base?: string, head?: string): string
   }
   const folders = new Set<string>();
   for (const path of output.split("\n")) {
-    const m = /^(plugins|skills)\/([^/]+)\//.exec(path);
+    const m = /^(plugins|skills|blueprints)\/([^/]+)\//.exec(path);
     if (m) folders.add(`${m[1]}/${m[2]}`);
   }
   return [...folders].sort();
