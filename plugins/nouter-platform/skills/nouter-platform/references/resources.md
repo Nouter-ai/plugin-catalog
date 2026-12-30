@@ -1,9 +1,10 @@
 # Resources as files
 
-`apply` takes five kinds: `agent`, `environment`, `vault` and `memory_store` as YAML or JSON documents, and `skill` as
-a directory with `SKILL.md`. It matches the documents by `name` inside the workspace of the credential and never
-deletes a resource the file does not name. Start with `--dry-run`, read the plan and then apply. Vault credentials are
-not declared in a document: create them with `vaults credentials create`.
+`apply` takes six kinds: `agent`, `environment`, `vault`, `memory_store` and `deployment` as YAML, JSON or Markdown
+documents, and `skill` as a directory with `SKILL.md`. Each file is tracked by path in `nouter-lock.json`, written
+beside the project on the first run and committed with the documents; a resource the files do not name stays in place
+unless you pass `--prune`. Start with `--dry-run`, read the plan, confirm in a terminal or pass `--yes`, then apply.
+Vault credentials are not declared in a document: create them with `vaults credentials create`.
 
 ## Agent and environment documents
 
@@ -11,7 +12,7 @@ An environment is the sandbox the agent runs in. This one is a cloud sandbox wit
 
 ```yaml
 apiVersion: platform.nouter.ai/v1
-kind: environment
+type: environment
 name: acme-support
 config:
   type: cloud
@@ -25,7 +26,7 @@ server whose token comes from the process:
 
 ```yaml
 apiVersion: platform.nouter.ai/v1
-kind: agent
+type: agent
 name: acme-support
 model:
   id: claude-sonnet-4-5
@@ -46,24 +47,37 @@ tools:
     mcp_server_name: orders
 ```
 
-All four resource documents (`environment`, `agent`, `vault` and `memory_store`) accept
+All five resource documents (`environment`, `agent`, `vault`, `memory_store` and `deployment`) accept
 `apiVersion: platform.nouter.ai/v1`; without it a document is read as `v1`, and another version fails before any
-write. A `skill` directory does not carry `apiVersion`.
+write. A `skill` directory does not carry `apiVersion`. The documented type field is `type`; `kind` is accepted for
+compatibility, and if both appear and disagree the command fails. A foreign `kind` such as `kind: Deployment` in a
+Kubernetes manifest is skipped while walking a directory and is an error when you name the file.
+
+The type is inferred from `type` (or `kind`), then from the direct parent directory (`agents/`, `environments/`,
+`memory_stores/`, `deployments/`, `vaults/`), then from a file-name prefix such as `environment_staging.md` (`vault`
+is not inferred from a name). A named Markdown file that matches none is an agent; a named YAML or JSON file that
+matches none is an error. A directory walk skips unmatched files. Each file declares one resource; several YAML
+documents in one file exit 64.
+
+A `.md` resource file has optional YAML frontmatter and prose. The prose becomes `system` of an agent, `description`
+of an environment or memory store, or the initial `user.message` of a deployment. A vault Markdown file cannot have
+prose, and declaring `system`, `description` or `initial_events` in the frontmatter when there is prose is an error.
 
 `model.effort.type` is one of `low`, `medium`, `high`, `xhigh` or `max`; `model.speed` is `standard` or `fast`. The
-model id must be one a Model Card of the organization serves, or a model alias from the catalogue; there is no fixed
+model id must be one the organization's model catalogue serves, or a model alias from the catalogue; there is no fixed
 list, and an alias is saved as its canonical `model_id`. `model` is required when creating an agent (`POST /v1/agents`
-without it returns 400 `model_required`), and an agent or update with a model that has no active Model Card returns 400
-`model_card_not_configured` in both create and update, with no default model fallback. Creating an agent
-with `POST /v1/agents` in a context without a workspace project answers 400 `agent_project_required`.
+without it returns 400 `model_required`), and an agent or update with a model the organization cannot use returns 400:
+`model_not_enabled` when the model is not enabled for the organization, and `model_card_not_configured` when it is
+retired, with no default model fallback. Creating an agent with `POST /v1/agents` in a context without a workspace
+project answers 400 `agent_project_required`.
 
 ## Apply, plan and rotate
 
 Export the `ci` key and the token the file references, then run the plan:
 
 ```sh
-nouter-platform apply -f ./acme --dry-run
-nouter-platform apply -f ./acme
+nouter-platform apply ./acme --dry-run
+nouter-platform apply ./acme --yes
 nouter-platform agents list --json
 nouter-platform agents get <agent-id>
 nouter-platform environments list --json
@@ -72,12 +86,57 @@ nouter-platform environments get <environment-id>
 
 `agents get` prints `Archived:` with the archive date, or `-` while the agent is active.
 
-`--dry-run` shows what would change, including the servers the file removes. A directory applies every `.yaml`, `.yml`
-and `.json` in name order; repeating `-f` applies each path in the order given, `-f -` reads YAML documents from stdin
-(once, also combined with paths), and a directory with none of those extensions is an error. Environments are applied
-before agents. Every document and variable is validated before the first write; if a server fails, the resources
-already applied keep their status, the rest are reported as `not applied` and the command exits 1. Run it again to
-finish: it is idempotent by name.
+`--dry-run` shows what would change, including the servers the file removes. Paths are positional; `-f`/`--file` is
+an alias of the paths, and you can repeat or mix both in the order given. `-f -` is rejected with 64: a document from
+stdin has no path for the lockfile. A directory is walked recursively: `.yaml`, `.yml`, `.json` and `.md` resources
+and skill directories are loaded, unmatched files and `.git`/`node_modules` are skipped, and a referenced resource is
+applied before the resource that refers to it. Every document and variable is validated before the first write; if a
+server fails, the resources already applied keep their status, the lockfile is updated after each success, the rest
+are reported as `not applied` and the command exits 1. Run it again to finish.
+
+The plan is read-only. In a terminal it asks `(y)es / (n)o / (d)etails`; `--yes` confirms without asking. Without a
+terminal and without `--yes`, it prints the plan and exits 64 with `APPLY_CONFIRMATION_REQUIRED` and the exact command
+with `--yes` (it never repeats a credential). `--dry-run` exits 0 even when blocked and writes nothing, including the
+lockfile. `--verbose`/`-v` adds unchanged resources and full values, with secrets redacted.
+
+## Lockfile, external changes and adoption
+
+`nouter-lock.json` is created in the directory where the first run starts; later runs search upward, or use
+`--lock-file <path>`. Its keys are normalized POSIX paths starting with `./`, relative to the lockfile directory. It
+stores `version: 1`, `origin` (`base_url`, `organization_id`, `workspace_id`), and for each resource `kind`, `id`,
+`version`, `hash`, `stamp` and `fields`. `hash` fingerprints the canonical body sent before `${NAME}` values are
+resolved; in a skill it includes file names and contents. `fields` lists top-level field names and `metadata` keys
+that the file declared, never values. The file is written atomically after each successful create or update. A
+different origin blocks the plan before any write.
+
+With no paths, `apply` reconciles the files the lockfile tracks. A terminal also lists untracked resource files under
+the lockfile directory and offers to add them; `--yes` or no terminal reconciles only tracked files and prints a
+warning on stderr with the skipped list (or why the directory could not be inspected). No paths and no lockfile exits
+64. Run one `apply` at a time per workspace and repository: two concurrent runs are not coordinated.
+
+Before applying, the current server state is compared with the lockfile: the version for agents and skills,
+`updated_at` for the rest (pausing or unpausing a deployment is an external change). A resource edited, archived or
+deleted outside the files blocks the whole plan with `This plan cannot be applied:` and exit 1. `--force` overwrites
+the edit or creates a replacement for an archived or deleted resource; it never unpauses a deployment. A deleted
+tracked file leaves its resource with a warning; `--prune` archives it (deletes a skill) and removes its lockfile
+entry. If the file and the resource were both removed outside apply, the warning says the resource was archived or
+deleted and `--prune` only removes the lockfile entry. `--prune` runs from the resource that uses another to the used
+one: deployments, agents, skills, environments, vaults and memory stores. If the lockfile cannot be written after a
+change, the applied resources are printed and the error names the resource and its id that was not recorded; use
+`--adopt` to record it. A resource that changes after the plan is confirmed fails with "changed while this plan was
+waiting; run apply again"; `--force` re-reads it and retries by id. Renaming a file declares a new resource and leaves
+the old one until `--prune`.
+
+An untracked file that matches an existing untracked resource of the same kind and name blocks the whole plan, with or
+without a lockfile, exits 1 with `APPLY_ADOPT_REQUIRED`, and names the files and resources; `--yes` does not bypass it.
+With `--dry-run` the blocked plan exits 0. `--adopt` adopts untracked files that match exactly one existing untracked
+resource of the same kind (`name` for agents, environments, deployments and memory stores; `name` against
+`display_name` for vaults; `display_name` for skills). More than one candidate fails with `APPLY_ADOPT_AMBIGUOUS` and
+lists IDs and versions. `--adopt` only writes the lockfile, keeps existing entries, reports nonmatches as `new` without
+creating them, asks for confirmation or `--yes` (without a terminal it exits 64 with `APPLY_CONFIRMATION_REQUIRED`),
+and `--dry-run` writes nothing. When nothing matches it prints `No resources adopted.` and does not create a lockfile.
+It records the current remote version and the hash of the canonical remote state; the next run compares each file with
+the remote resource and shows `update` for differences.
 
 ## What the file replaces and what it merges
 
@@ -90,20 +149,31 @@ finish: it is idempotent by name.
 - An agent accepts up to 20 `mcp_servers`, each with a `name` of 1 to 255 characters and a `url` of up to 2048
   characters; the CLI does not duplicate those limits, and the server rejects anything over them with a 400 it prints
   as it comes.
-- `metadata` and `_oma` **merge**: a key the file omits is kept, and `null` removes it.
-- A resource the file does not name is never deleted, and renaming a resource creates another one.
+- `metadata` and `_oma` **merge**: a key the file never set is kept, and `null` removes it. A `metadata` key that was
+  set through apply and removed from the file is sent as `null`.
+- A resource the file does not name stays in place with a warning; `--prune` archives it (deletes a skill). Renaming a
+  resource creates another one and leaves the old one until `--prune`.
 
-An environment `config` that omits `networking` (or `packages`) keeps the stored one, and so does `config: null`. To go
-back to a default, write the default itself, for example `networking: { type: unrestricted }`; omitting it changes
-nothing.
+Deleting a field that was set through apply clears it on the resource if the API allows it: `description` and
+`system` go as `null`, lists such as `tools`, `mcp_servers`, `skills`, `resources` and `vault_ids` go as `[]`, and a
+metadata key goes as `null`. The plan shows it as `(clear)`. A field never set through apply, or one the API cannot
+clear (such as an agent's `model` or `_oma`), keeps its value and prints a warning. An environment `config` that omits
+`networking` (or `packages`) keeps the stored one, and so does `config: null`. To go back to a default, write the
+default itself, for example `networking: { type: unrestricted }`; omitting it changes nothing.
+
+The engine limits answer 400 `invalid_request_error` with
+`error.details.error_code: "environment_limits_not_supported"` for an unsupported network, no network or a custom
+`_oma.sandbox_image`, also through `/openai`; package, host or package-manager problems do not carry that code. In
+`/v1/environments` a body without `networking` is stored as `limited` with `allowed_hosts: []`; through `/openai` the
+absence of `network` is sent as `unrestricted` and answers 400.
 
 ## File references
 
-In the text values of the four resource documents (`agent`, `environment`, `vault` and `memory_store`), after
-parsing, a string that starts with `@` is replaced by the content of a local file. Maps and arrays are walked, keys
-are not expanded, an `@` in the middle of the text is not a reference, and the content read is data: it is not parsed
-again and nested references are not expanded. Skill directories (`SKILL.md`) are not documents and are not expanded,
-nor are the documents of `deployments`, `trigger-events` and `sessions`, or any flag.
+In the text values of the five non-skill resource documents (`agent`, `environment`, `vault`, `memory_store` and
+`deployment`), after parsing, a string that starts with `@` is replaced by the content of a local file. Maps and
+arrays are walked, keys are not expanded, an `@` in the middle of the text is not a reference, and the content read is
+data: it is not parsed again and nested references are not expanded. Skill directories (`SKILL.md`) are not documents
+and are not expanded, nor are the documents of `trigger-events` and `sessions`, or any flag.
 
 ```yaml
 system: "@./prompts/researcher.txt"     # text, or base64 if the file is binary
@@ -119,11 +189,10 @@ fails if the file does not exist, and no scheme makes a request. A string that s
 (`"\\@user"` in double-quoted YAML or JSON, `\@user` in single quotes or plain YAML); `@`, `@file://` and `@data://`
 alone are validation errors.
 
-Relative paths resolve from the real directory of the document, or from the current directory for `-f -`. The
-project tree is the root of the worktree that holds the document (the first ancestor with `.git`, file or directory),
-or the document's directory outside a repo; for `-f -` it is the worktree of the current directory or the current
-directory itself. The real path of the target must be inside the real path of that root: `..` out of the tree, an
-absolute path outside and a symlink that points outside are rejected before reading; a symlink inside is followed.
+Relative paths resolve from the real directory of the document. The project tree is the root of the worktree that
+holds the document (the first ancestor with `.git`, file or directory), or the document's directory outside a repo.
+The real path of the target must be inside the real path of that root: `..` out of the tree, an absolute path outside
+and a symlink that points outside are rejected before reading; a symlink inside is followed.
 Only regular files are read (a directory, a FIFO, a device, a broken symlink or a cycle is an error); `~` and
 environment variables are not expanded.
 
@@ -135,12 +204,13 @@ field, never the content or the expanded value; warnings and plan details redact
 `name` is its identity and is shown as usual). An agent `env` still requires `${VAR}` or `"***"` (an expanded literal
 is rejected without printing it).
 
-A document from stdin can name any file inside its project tree: run `apply -f -` only with documents you trust.
+`@path` in an `apply` document can read any file inside its project tree: only apply documents whose file references
+you trust.
 
 ## From the CLI
 
 `environments create` and `environments update` are the imperative path for one environment; `apply` is the declarative
-path for a repository of documents and reconciles by name. Use the two commands for a one-off change:
+path for a repository of documents and reconciles by lockfile path. Use the two commands for a one-off change:
 
 ```sh
 nouter-platform environments create --name acme-support --config '{"type":"cloud"}'
@@ -157,7 +227,8 @@ server validates the limits: environment `--name` takes 1 to 256 characters and 
 keys of 1 to 64 and values up to 512 characters; the 16-pair cap is the server refinement of the contract, not a
 constraint in `openapi.yaml`.
 
-Environment names are not unique: two creates with the same name coexist, and `apply` updates the first match. The two
+Environment names are not unique: two creates with the same name coexist, and `apply` updates the environment its
+lockfile tracks; `--adopt` matches an untracked file by name against an existing untracked environment. The two
 write commands don't retry; a create that failed without an HTTP status may have created the environment, so read it
 with `environments get` before retrying. Server errors are printed as they come (`describeApiFailure`), with no
 translation. Routes and scopes are in [API routes](#api-routes).
@@ -187,13 +258,18 @@ An agent's `skills` list carries `{type, skill_id, version}`. In an `apply` docu
 by its display_name with a sibling `name` instead of `skill_id`: the CLI publishes the skills before the agents and
 replaces the name with the id and the version. The permission of the tool `skill` goes in
 `_oma.policy.tools.allow`, at the top level of the document and never under `metadata` (which is string to string),
-and the mount mode goes in `metadata.skill_mount`; both are extensions of Nouter. Use one `-f` per skill folder. See
+and the mount mode goes in `metadata.skill_mount`; both are extensions of Nouter. Pass the skill directories and the
+agent files as paths in the same apply. See
 [skills](skills.md#use-a-skill-from-an-agent) for the full section.
 
 ## Delegate to other agents
 
-An agent delegates to agents that already exist by naming them in its `multiagent` block. With
-`multiagent_20261001`, the roster goes in `subagents.predefined_agents` and workflows are off:
+An agent delegates to other agents by naming them in its `multiagent` block. In an `apply` document, the entries of
+`subagents.predefined_agents`, `workflows.predefined_agents` and `multiagent.agents` can be relative paths to agent
+files; the CLI applies the referred agents first and replaces each path with `{type: agent, id, version}` pinned to the
+applied version. A `self` entry, an advisor or a direct `agent_…` ID stays as written. A cycle of agent paths is an
+error before any request. With `multiagent_20261001`, the roster goes in `subagents.predefined_agents` and workflows
+are off:
 
 ```yaml
 multiagent:
@@ -249,8 +325,9 @@ const environment = await client.beta.environments.retrieve(environmentId, {}, b
 
 A vault holds the credentials that a session or an integration uses; a vault can be ephemeral, and an ephemeral one
 belongs to a session. The responses never return the secret, only the type and the fields that describe it. A vault can
-also be declared in an `apply` document with `kind: vault`, `name` and optional `metadata`: `name` matches and is sent
-as `display_name`; a `display_name` field in the document is ignored and `apply` warns about it on stderr. Only `kind`,
+also be declared in an `apply` document with `type: vault` (`kind` is accepted), `name` and optional `metadata`:
+`name` matches an existing vault's `display_name` and is sent as `display_name`; a `display_name` field in the document
+is ignored and `apply` warns about it on stderr. Only `type` (or its compatibility spelling `kind`), `apiVersion`,
 `name`, `display_name`, `metadata` and `_oma` are allowed; any other field is rejected before any request, and the error
 names the fields, not their values. `_oma` only takes `ephemeral`, a boolean (`false` removes the mark; write
 `_oma: { ephemeral: true }` for a session vault). A `_oma` that is not an object, an unknown key under it or an
@@ -307,8 +384,9 @@ The update cannot change `auth.mcp_server_url` or `auth.secret_name`: 400 `vault
 
 A memory store keeps the memories of one agent or one project as plain UTF-8 files under `/`. Every write leaves a
 version: `created`, `modified` or `deleted`, with the content, the actor and the date, so the store is a small audit
-trail. A store can also be declared in an `apply` document with `kind: memory_store`, `name`, optional `description`
-and `metadata`; `apply` matches it by `name`. The memories are managed with `memory-stores memories`.
+trail. A store can also be declared in an `apply` document with `type: memory_store` (`kind` is accepted), `name`,
+optional `description` and `metadata`; `apply` tracks it by lockfile path and adopts an existing one by `name`. The
+memories are managed with `memory-stores memories`.
 
 ```sh
 nouter-platform memory-stores create --name notes --description "Project notes"
@@ -552,8 +630,10 @@ finished (completed or failed) and is idempotent. It refuses a workspace that is
 
 ## Workspace members
 
-A workspace member is one person's access to a workspace, with one of three assignable roles: `workspace_admin`,
-`workspace_developer` or `workspace_user`. The organization owner and admin appear as `implicit` rows, and a row can
+A workspace member is one person's access to a workspace, with one of four assignable roles: `workspace_admin`,
+`workspace_developer`, `workspace_restricted_developer` or `workspace_user`. `workspace_restricted_developer` has the
+same API scopes as `workspace_developer`; its limits are only in the console interface. The organization owner and
+admin appear as `implicit` rows, and a row can
 carry an `expires_at`; the CLI reads both and does not write an expiry. The five routes need an organization
 credential: the session of `nouter-platform login --admin` (an owner or an admin is `workspace_admin` implicit),
 which is saved in the `admin` profile without activating it, so use `--profile admin` or
@@ -624,11 +704,15 @@ nouter-platform organization compliance update --state enabled --json
 `user`), a key count and a creation date. The server applies the rules: only an owner assigns `owner` or
 `admin`, and the last owner is protected. Repeating the same role answers success without writing.
 `users remove` revokes the member's personal keys and is not idempotent: a retry gives 404, and the CLI
-says the member may already be removed.
+says the member may already be removed. Removing the only member gives 400 `cannot_remove_last_member`; removing
+the last owner while other members remain gives 403 `member_last_owner`; a concurrent membership change gives 409
+`concurrent_membership_change`.
 
 An invitation carries a role, an email and a 21-day expiration; `invites list` returns the pending and expired ones and
-never the accepted ones, while `invites get` adds `accepted_by` and the real status. `invites create` is additive: every
-call creates new invitations and links. Repeat `--email` from 1 to 50 addresses with the same `--role`: one address
+never the accepted ones, while `invites get` adds `accepted_by` and the real status. `invites create` rejects an email
+with a live pending invitation (400 `invite_already_exists`, naming the invite) or that belongs to a member (400
+`already_member`, naming the user); a batch with any conflict creates nothing and sends no email. Repeat `--email`
+from 1 to 50 addresses with the same `--role`: one address
 sends `{ email, role }` and keeps its single result, while two or more send one atomic `{ emails, role }` request and
 print a table with `EMAIL`, `EMAIL SENT`, `LINK` and `INVITE ID`; `--json` returns the `{ data }` envelope for a batch.
 The CLI rejects over 50 addresses or normalized duplicates locally. The link (`url`) is printed on stdout only when the
@@ -690,7 +774,11 @@ The SDK exposes the calls as `client.platform.organization.users` (`list`, `retr
 types. The controls are `client.platform.organization.ipAllowlist.retrieve()` and
 `.replace({ entries, apply_to_admins }, { ifMatch })`, which return `{ data, etag }` because the `ETag` travels in the
 header and not in the body, and `client.platform.organization.compliance.retrieve()` with its sibling
-`.update({ state: { type: "enabled" } })` (or `disabled`) for the Compliance API switch.
+`.update({ state: { type: "enabled" } })` (or `disabled`) for the Compliance API switch. The two organization `list`
+methods accept `limit` (1 to 1000, default 20), `after_id` and `before_id`, and return `has_more`, `first_id` and
+`last_id`; `iterate` walks forward with `last_id` and stops after the first page if an older server omits `has_more`.
+Collect the ids before removing or revoking while listing: a deleted id used as `after_id` returns 400
+`invalid_cursor`.
 
 | Method | Path | Scope |
 | --- | --- | --- |
@@ -721,9 +809,12 @@ A telemetry destination is an OTLP/HTTP collector of the organization. The flags
 | `delete` | `--yes`, `--json` |
 | `test` | `--json` |
 
-`--workspaces` takes `all`, `include` or `exclude`; `include` and `exclude` take `--workspace-id` values, at most 100
-per request and at most 1,000 on a destination's list, and `all` takes none. A `PATCH` that changes the type or sends
-`--workspace-id` while the stored list has more than 750 workspaces is refused; a large list is edited with the
+The organization session of `nouter-platform login --admin` (owner or admin, elevated for fifteen minutes) and an
+organization key with `telemetry:admin` administer destinations and their coverage; a workspace CLI session reads and
+a Workspace Admin edits its own workspace. `--workspaces` takes `all`, `include` or `exclude`; `include` and `exclude`
+take `--workspace-id` values, at most 100 per request and at most 1,000 on a destination's list, and `all` takes none.
+A `PATCH` that changes the type or sends `--workspace-id` while the stored list has more than 750 workspaces is
+refused; a large list is edited with the
 workspace routes. `--max-content-bytes` runs from 1,024 to 1,048,576. `--headers-file` reads a JSON object of
 string values from a path or `-`, never inline, with a 64 KiB cap and without printing the values or naming the path
 in an error. `--content-mode` is `metadata_only` or `content`; `--state` is `enabled` or `disabled`.
@@ -784,8 +875,11 @@ The vault routes, with their scope:
 ## Pitfalls
 
 - The secret never goes in the agent file, in `argv` or in the environment list: use `${VAR}` and the process env.
-- A list the file omits is replaced whole; send `mcp_servers`, `tools` and `skills` in full.
+- A list the file sets is replaced whole; send `mcp_servers`, `tools` and `skills` in full. Removing a list that was
+  set through apply clears it to `[]`.
+- Deleting a field set through apply clears it when the API allows; otherwise a warning says it keeps its value.
 - `_oma.retention` is `agents:admin`; a `ci` key cannot apply it.
-- Rotating a secret is explicit: set the new value and run `apply --rotate-secrets`.
+- Rotating a secret is explicit: set the new value and run `apply --rotate-secrets`. It also resends a deployment's
+  `resources[].authorization_token`, which the API never returns.
 - Archiving an agent, environment, session, vault or deployment is idempotent: a second archive returns 200 with the
   same resource and `archived_at` and emits no new event. Workspaces still answer 409 `workspace_archived`.

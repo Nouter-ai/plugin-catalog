@@ -294,9 +294,11 @@ nouter-platform keys revoke ak_… --yes
 
 `keys list` reads `GET /v1/oma/api_keys` and shows `id`, `name`, `prefix`, `CREDENTIAL` (`workspace` or
 `environment`), `KEY TYPE` (`user`, `service_account` or `legacy_workspace`, from the server's `key_type`; empty if an
-older server omits it), `PRINCIPAL` (a user or a service account), `status`, `scopes`, `expires_at` and `last_used_at`;
-the key value never comes back, only the `prefix`. `last_used_at` is updated at most every 5 minutes, not on every
-request, and both the table and `--json` print it as RFC 3339 UTC. `--status` (`active`, `archived`, `disabled` or
+older server omits it), `PRINCIPAL` (the name of the user or service account the API sends, with
+`(service account)` for a service account; `user <id>` or `service account <id>` when the name is absent, `null` or
+empty, and `-` without a principal), `status`, `scopes`, `expires_at` and `last_used_at`; the key value never comes
+back, only the `prefix`. `last_used_at` is updated at most every 5 minutes, not on every request, and both the table
+and `--json` print it as RFC 3339 UTC. `--status` (`active`, `archived`, `disabled` or
 `expired`), `--workspace-id`, `--service-account-id`, `--created-by-user-id`, `--scope` (`workspace` or
 `organization`), `--key-type` (`user`, `service_account` or `legacy_workspace`; `legacy_admin` is not accepted here
 because Admin API keys live in `/v1/oma/admin_keys`) and `--principal-id` filter in the API query; an invalid or empty
@@ -305,7 +307,9 @@ value exits 64 before the request. `--limit` caps the rows locally (default 30; 
 `keys get <key-id>` reads `GET /v1/oma/api_keys/{id}` (`client.platform.apiKeys.retrieve(id)`) and prints one key,
 without the key value: `ID`, `Name`, `Prefix`, `Credential`, `Key type`, `Principal`, `Status`, `Scopes`, `Expires`
 and `Last used`, one per line, with `-` when a value is absent (and `-` in `Key type` if an older server omits
-`key_type`). It needs `keys:read`, like the list. `--json` prints the raw key with the dates in RFC 3339. An empty id
+`key_type`). `Principal` is `<name> (user <id>)` or `<name> (service account <id>)` when the API sends a name, and
+`user <id>` or `service account <id>` when the name is absent, `null` or empty. It needs `keys:read`, like the list.
+`--json` prints the raw key with the dates in RFC 3339, principal `name` included. An empty id
 exits 64 and `.` or `..` exits 1, both before any request; an unknown key or one from another workspace gives 404.
 
 `keys create` posts to `POST /v1/oma/api_keys`. `--preset backend|ci` expands `KEY_PRESETS` and cannot be combined with
@@ -319,6 +323,9 @@ request.
 
 Organization-scoped keys are created in the Nouter console, not with `keys create`; `keys list --scope organization`
 shows them, and `keys get`, `keys update` and `keys revoke` work on them once they exist.
+
+An expiry in the past or more than two years away answers 400 `invalid_expires_at`, and a create or rotate with
+scopes beyond the caller's answers 403 `key_scopes_beyond_caller`.
 
 ```ts
 import { NouterPlatform, KEY_PRESETS } from "@nouter/platform";

@@ -82,6 +82,47 @@ nouter-platform deployments create -f deployment.yaml
 nouter-platform deployments update <deployment-id> -f patch.yaml
 ```
 
+## Declare it with `apply`
+
+A deployment can also live in the repository as a resource document, tracked by path in `nouter-lock.json`. Write
+`type: deployment` (the documented field; `kind` is accepted for compatibility), or put it in `deployments/`, or name it
+with a `deployment_` prefix. The document has the same fields as the API body; `name` is the identity.
+
+```yaml
+type: deployment
+name: nightly-report
+agent: ./agents/reporter.md
+environment_id: ../environments/cloud.yaml
+resources:
+  - path: ../memory_stores/notes.yaml
+    access: read_write
+schedule:
+  type: cron
+  expression: "0 9 * * 1-5"
+  timezone: UTC
+initial_events:
+  - type: user.message
+    content:
+      - { type: text, text: Build the daily report and stop. }
+```
+
+In an `apply` document, `agent` and `environment_id` accept a relative path to those resource files, and each
+`resources[].path` accepts a relative path to a memory store; the CLI applies the referred resources first and replaces
+the paths with the IDs (and the agent version) applied in the same run. Direct IDs such as `agent_…` and `env_…` stay
+accepted. A Markdown deployment file turns its prose into a `user.message` with one text block in `initial_events`; if
+the frontmatter already has `initial_events`, the file is rejected as ambiguous.
+
+```sh
+nouter-platform apply ./deployments/nightly-report.md --dry-run
+nouter-platform apply ./deployments/nightly-report.md --yes
+```
+
+The plan asks for confirmation in a terminal or accepts `--yes`; without a terminal and without `--yes` it exits 64
+with `APPLY_CONFIRMATION_REQUIRED`. Pausing or unpausing a deployment outside the files is an external change and
+blocks the plan until `--force`; `--force` never unpauses a deployment. Deleting the file leaves the deployment with a
+warning until `--prune` archives it. A tracked deployment created before the lockfile blocks the plan with
+`APPLY_ADOPT_REQUIRED`; `--adopt` adds it to the lockfile by `name` without creating or updating anything.
+
 ## The `${VAR}` token
 
 A `resources` entry of type `github_repository` carries an `authorization_token`, the GitHub token the session uses to
@@ -96,7 +137,8 @@ resources:
 
 The CLI interpolates `GITHUB_TOKEN` from the environment before the request. A literal value is rejected without
 printing it, and an undefined variable fails naming the variable, both before any request. That way the token does
-not end up in a file that goes to git or in `argv`.
+not end up in a file that goes to git or in `argv`. The API never returns the token, so a changed token in `apply` is
+not detected by the normal diff: run `apply --rotate-secrets` to send the resolved deployment token again.
 
 ```sh
 GITHUB_TOKEN=... nouter-platform deployments create -f deployment.yaml

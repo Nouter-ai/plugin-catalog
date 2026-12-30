@@ -1,12 +1,12 @@
 # Messages and Claude Code
 
 `POST /v1/messages` and `POST /v1/messages/count_tokens` speak the shape of the Anthropic Messages API, so Claude Code
-and any client of that API can call the platform instead of a gateway. The platform adds the key, the Model Card and
-the ledger; it does not translate the body or the stream.
+and any client of that API can call the platform instead of a gateway. The platform adds the key, the model definition
+and the ledger; it does not translate the body or the stream.
 
 The long form —the provider passthrough, the privacy rules and every status— is in the integration guide
 ([messages-api.md](https://github.com/Nouter-ai/platform/blob/main/docs/integration/messages-api.md)); this page is the
-tour. A model with no card in the organization is a `404`, and the envelopes are in [errors](errors.md).
+tour. A model not enabled for the organization is a `404`, and the envelopes are in [errors](errors.md).
 
 ## The official client
 
@@ -27,7 +27,7 @@ const client = new NouterPlatform({
 });
 
 const reply = await client.anthropic.messages.create({
-  model: "claude-sonnet-5-5", // the card's model_id, not a list the SDK knows
+  model: "claude-sonnet-5-5", // the model's model_id, not a list the SDK knows
   max_tokens: 1024,
   messages: [{ role: "user", content: "Where is order 1234?" }],
   speed: "standard",
@@ -44,25 +44,25 @@ const { input_tokens } = await client.anthropic.messages.countTokens({
 `MESSAGES_API_ENABLED` mounts only these two routes. When it is off (the default), an authenticated request to either
 route gets a `404`, and `GET /v1/models` does not depend on the flag.
 
-The `model` in the body is a **Model Card** of the organization: the route looks the value up by the card's `model_id`
-and forwards the card's real model to the gateway. A model alias from the catalogue is accepted too: it resolves to
-the canonical `model_id` for the lookup, and the response keeps the exact string sent; usage and cost record the
-canonical model id. There is no fixed list, and a model without a card is a `404` whose body is the same as another
-organization's model. Cards of the Anthropic protocol (`ant`, `anthropic`, `ant-compatible`) serve the route, and so
-do cards that declare `messages_api`; a card of another protocol without it is a `400` `invalid_request_error` that
-names the `messages_api` field and carries no `error_code`. On a batch, the worker records that refusal as
-`wrong_protocol`.
+The `model` in the body is a model enabled for the organization: the route looks the value up by its `model_id` and
+forwards its real model to the gateway. A model alias from the catalogue is accepted too: it resolves to the
+canonical `model_id` for the lookup, and the response keeps the exact string sent; usage and cost record the
+canonical model id. There is no fixed list, and a model not enabled for the organization is a `404` whose body is the
+same as another organization's model. Models of the Anthropic protocol (`ant`, `anthropic`, `ant-compatible`) serve
+the route, and so do models that declare `messages_api`; a model of another protocol without it is a `400`
+`invalid_request_error` that names the `messages_api` field and carries no `error_code`. On a batch, the worker
+records that refusal as `wrong_protocol`.
 
 ## The speed
 
 `speed` is a first-level body field, `"standard"` (the default) or `"fast"`, as in the Anthropic API. The response's
-`usage.speed` reports the speed that ran; a provider downgrade to standard is billed as standard, and a `fast` request
-never runs slower than asked. The price is the speed's: `speeds.fast.pricing` of the card, usually above standard.
+`usage.speed` reports the speed that ran; a provider downgrade of a `fast` request to standard is reported and billed
+as standard. The price is the speed's: `speeds.fast.pricing` of the model, usually above standard.
 
-Fast belongs to the card and its surfaces. A card without `speeds.fast` answers `400` `invalid_request_error` with
+Fast belongs to the model and its surfaces. A model without `speeds.fast` answers `400` `invalid_request_error` with
 `error.details.error_code: "model_speed_not_supported"`, and so does a fast whose `surfaces` does not include
 `messages`. A fast whose policy is not zero retention with a DPA and has no operator acceptance is
-`model_speed_not_external_eligible`. The card, its speeds and its policy are in
+`model_speed_not_external_eligible`. The model, its speeds and its policy are in
 [models and usage](models-usage.md).
 
 A `speed` other than `"standard"` or `"fast"` (and not `null`) answers 400 `invalid_request_error` with
@@ -75,6 +75,24 @@ A `speed` other than `"standard"` or `"fast"` (and not `null`) answers 400 `inva
 `countTokens` hits `POST /v1/messages/count_tokens`. It is not always supported: when the provider answers `404` or
 `405`, the platform normalizes it to a `404` `not_found_error` with `count_tokens is not supported for model X`. There
 is no local estimate; count differently or skip the estimate.
+
+`count_tokens` has its own per-organization requests-per-minute limit (5,000 by default), separate from Messages and
+from the per-key or per-member bucket. When it is enabled the route does not consume the per-key/per-member bucket and
+no longer emits `RateLimit-*`; it returns 429 `rate_limit_error` with
+`error.details.error_code: "count_tokens_rate_limited"` and `anthropic-ratelimit-requests-*`. With the limit set to 0,
+the route falls back to the per-key/per-member bucket as before. `GET /v1/oma/rate_limits` lists it as
+`count_tokens_requests_per_minute`.
+
+## Files in a message
+
+`POST /v1/messages` and `POST /v1/messages/count_tokens` accept a Nouter Files API `file_id` in a top-level
+`document` or `image` block of a `user` message (`source: { type: "file", file_id }`). The credential also needs
+`files:read` (otherwise 403 `permission_error` with `scope_insufficient`). Up to 100 distinct files may be referenced
+per request; repeated ids are looked up and read once, and each appearance counts toward the expansion. The file is
+looked up in the workspace of the request and sent inline (base64 for PDFs and images, UTF-8 text for `text/plain`);
+a missing, foreign, deleted or expired file returns 404 `File <id> was not found`. The 32 MiB body limit applies to
+the received body plus the file expansion, and large expansions can answer 529 `overloaded_error` with
+`Retry-After: 5`.
 
 ## Pre-warming the cache
 
@@ -102,7 +120,7 @@ structured outputs (`output_config.format`) or `tool_choice` of
 
 ## From the CLI
 
-The two routes have a command each, over the same Model Card and the same key:
+The two routes have a command each, over the same models and the same key:
 
 ```sh
 nouter-platform messages create --model claude-sonnet-5-5 \
@@ -244,19 +262,19 @@ claude -p "hello"
 
 | Status | `error.type` | When |
 | --- | --- | --- |
-| 400 | `invalid_request_error` | a missing `anthropic-workspace-id` on an organization key; a card that is neither Anthropic protocol nor `messages_api`; a model the policy rejects or a speed it does not support (with `error.details.error_code`) |
+| 400 | `invalid_request_error` | a missing `anthropic-workspace-id` on an organization key; a model that is neither Anthropic protocol nor `messages_api`; a model the policy rejects or a speed it does not support (with `error.details.error_code`) |
 | 401 | `authentication_error` | a console cookie; a CLI session of `login`; two different credentials in one request |
 | 403 | `permission_error` | a credential that is not an API key |
-| 404 | `not_found_error` | a `model` with no card in the organization, a `count_tokens` the provider does not support, or an `anthropic-workspace-id` that does not match the workspace of the credential |
+| 404 | `not_found_error` | a `model` not enabled for the organization, a `count_tokens` the provider does not support, or an `anthropic-workspace-id` that does not match the workspace of the credential |
 | 413 | `request_too_large` | a body above 32 MiB |
-| 429 | `rate_limit_error` | the organization limit is spent; it carries `Retry-After` in seconds |
+| 429 | `rate_limit_error` | the organization limit is spent, or `count_tokens` hits `count_tokens_rate_limited`; it carries `Retry-After` in seconds |
 | 503 | `api_error` | a workspace rate limit with a ceiling could not be read; `Retry-After: 5` and `error.details.error_code: "rate_limit_unavailable"` |
-| 5xx | `api_error` | the card key could not be decrypted (502, no `error_code` here; the sandbox inference proxy answers `{ error, error_code: "key_unavailable" }`) or the gateway call failed |
+| 5xx | `api_error` | the provider key could not be decrypted (502, no `error_code` here; the sandbox inference proxy answers `{ error, error_code: "key_unavailable" }`) or the gateway call failed |
 
 The model-policy codes come in `error.details.error_code`: `model_not_enabled` when the organization disabled the
-model, `model_pricing_required` when the policy needs a price and the card has none, `model_not_external_eligible`
+model, `model_pricing_required` when the policy needs a price and the model has none, `model_not_external_eligible`
 when the model is not eligible, and `model_speed_not_supported` or `model_speed_not_external_eligible` for a `fast`
-the card or its policy does not allow. The whole set is in the
+the model or its policy does not allow. The whole set is in the
 [errors section](https://github.com/Nouter-ai/platform/blob/main/docs/integration/messages-api.md#los-errores) of the
 integration guide.
 
@@ -269,6 +287,8 @@ Both are in `api/openapi.yaml` and need `messages:write`; a console cookie is no
 | `POST` | `/v1/messages` | `messages:write` |
 | `POST` | `/v1/messages/count_tokens` | `messages:write` |
 
+A message that references a file with `file_id` also needs `files:read`.
+
 ## Pitfalls
 
 - The route needs a credential with `messages:write`, not a console cookie or a CLI session of `login` (`nps_`/`npo_`);
@@ -276,4 +296,4 @@ Both are in `api/openapi.yaml` and need `messages:write`; a console cookie is no
 - An organization inference key needs `anthropic-workspace-id`; without it the server answers 400, not 403.
 - `ANTHROPIC_BASE_URL` has no trailing slash, and the other `ANTHROPIC_*` variables of an old gateway are cleared.
 - `count_tokens` can be a `404`; do not assume every model supports it.
-- `speed: "fast"` needs `speeds.fast` on the card and, for `messages`, `messages` in its `surfaces`.
+- `speed: "fast"` needs `speeds.fast` on the model and, for `messages`, `messages` in its `surfaces`.

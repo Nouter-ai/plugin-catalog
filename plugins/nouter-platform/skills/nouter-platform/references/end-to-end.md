@@ -64,7 +64,7 @@ On a VM:
 nouter-platform login --workspace-id <workspace-id> --profile acme-work --paste
 ```
 
-With `<model-id>` from an enabled Model Card with a price:
+With a `<model-id>` from the organization's model catalogue that has a price:
 
 ```sh
 nouter-platform environments create --profile acme-work --name acme-env --config '{"type":"none"}' --json
@@ -95,18 +95,19 @@ repeating, check the list (`workspaces list`, `service-accounts list --workspace
 
 ## 1. The environment and the agent as files
 
-A directory of YAML or JSON applies every `.yaml`, `.yml` and `.json` in name order, environments before agents. Keep
-both files in `resources/`.
+A directory of YAML, JSON or Markdown files is walked recursively and each resource is tracked by path in
+`nouter-lock.json`. Keep both files in `resources/`; the documented type field is `type` (`kind` is accepted for
+compatibility).
 
 ```yaml
-kind: environment
+type: environment
 name: acme-site
 config:
   type: none
 ```
 
 ```yaml
-kind: agent
+type: agent
 name: acme-site
 model: claude-sonnet-4-5
 system: You help the people who use the Acme site.
@@ -155,11 +156,17 @@ The `ci` key creates agents and environments. Run the plan first, then apply:
 ```sh
 export NOUTER_PLATFORM_BASE_URL="https://platform.nouter.ai"
 export NOUTER_PLATFORM_API_KEY="REDACTED-ci-key"
-nouter-platform apply -f ./resources --dry-run
-nouter-platform apply -f ./resources
+nouter-platform apply ./resources --dry-run
+nouter-platform apply ./resources --yes
 ```
 
-The first run prints `created`; the second, with no changes, prints `unchanged`. The environment id comes from
+`--dry-run` prints the detailed plan and exits 0 without writing. In a terminal the real run asks
+`(y)es / (n)o / (d)etails`; `--yes` confirms without asking, and without a terminal and without `--yes` the command
+prints the plan and exits 64. The first run prints `created` for both resources and writes `nouter-lock.json` in the
+directory you run it from; commit it with `resources/` because the lockfile updates each resource by file path. The
+second run, with no changes, prints `unchanged`. If the resources already exist before the lockfile, the plan blocks
+with `APPLY_ADOPT_REQUIRED`; run `nouter-platform apply ./resources --adopt --yes` to add the matching ones to the
+lockfile without creating or updating anything, then apply again. The environment id comes from
 `nouter-platform environments list`; the session needs it.
 
 ## 2. The person as a user profile

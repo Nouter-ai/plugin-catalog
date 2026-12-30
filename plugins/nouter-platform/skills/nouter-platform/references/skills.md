@@ -1,7 +1,8 @@
 # Skills as directories
 
 A skill is a directory with a `SKILL.md` at its root and any scripts or resources it needs. `apply` publishes it
-under `/v1/skills`, and a second run without changes does not create a new version.
+under `/v1/skills`; the lockfile follows it by directory path, and a second run without changes does not create a new
+version.
 
 ## The directory
 
@@ -36,29 +37,39 @@ over.
 ## Publish it
 
 ```sh
-nouter-platform apply -f ./skills/summarize-reports --dry-run
-nouter-platform apply -f ./skills/summarize-reports
+nouter-platform apply ./skills/summarize-reports --dry-run
+nouter-platform apply ./skills/summarize-reports --yes
 ```
 
-Each `-f` names one path, or `-f -` reads YAML documents from stdin (once per run): a directory with `SKILL.md` at its
-root is one skill, and a directory without it contributes its first-level `.yaml`, `.yml` and `.json` documents.
-Several `-f` in the same invocation can mix paths and stdin: `-f out -f out/skills/a -f out/skills/b` reads the
-documents of `out` and the two skills. A directory without `SKILL.md` is not walked: only its first-level documents
-are read. The same skill name twice in one run is a usage error before any request.
+Pass files and directories as positional paths; `-f`/`--file` is an alias of the paths, in the order given. `-f -` is
+rejected with 64 because a stdin document has no path for the lockfile. A directory with `SKILL.md` at its root is one
+skill. A directory without `SKILL.md` is walked recursively for resources and skill directories, skipping unsupported
+files. You can pass several paths in one invocation: `nouter-platform apply ./out ./out/skills/a ./skills/b`. Two
+untracked files with the same kind and name in one run is an error before any request.
 
-Before writing, `apply` lists the `custom` skills of the organization, all pages, and compares each `display_name`
-with the `name` of the frontmatter:
+The lockfile `nouter-lock.json` tracks each skill by its directory path. On the first run it is written in the current
+directory; later runs find it upward, or use `--lock-file <path>`. Before creating an untracked skill, `apply`
+lists the `custom` skills of the organization, all pages, and compares each `display_name` with the `name` of the
+frontmatter:
 
 - No match: `created skill "name"` (`POST /v1/skills`).
-- One match: download its latest version and compare paths and bytes. Equal: `unchanged`, with no `POST`. Different:
-  `updated skill "name" (version <id>)` (`POST /v1/skills/{skillId}/versions`). The version is a string id, never a
-  number.
-- More than one: an error that lists the ids and writes nothing, because `display_name` is not unique and `apply`
-  does not guess.
+- One match: if it is already tracked in the lockfile, download its latest version and compare paths and bytes. Equal:
+  `unchanged`, with no `POST`. Different: `updated skill "name" (version <id>)`
+  (`POST /v1/skills/{skillId}/versions`). The version is a string id, never a number. If it is not tracked, the plan
+  blocks with `APPLY_ADOPT_REQUIRED`; `--adopt` adds the file to the lockfile without uploading anything, and the next
+  run compares against the remote skill.
+- More than one: an adoption error that lists the ids and versions and writes nothing, because `display_name` is not
+  unique and `apply` does not guess.
 
-`--dry-run` prints the same `would create`, `would update` and `would leave … unchanged` lines. It downloads the
-latest version to compare, which is a `GET`, and sends no `POST`. After each skill it adds a `weight:` line with the
-uncompressed size, the largest file and whether the package passes the 256 KiB per-file cap and the 30 MiB ceiling;
+The plan asks `(y)es / (n)o / (d)etails` in a terminal or accepts `--yes`. Without a terminal and without `--yes` it
+exits 64 with `APPLY_CONFIRMATION_REQUIRED`. A resource edited or deleted outside the files blocks the plan unless
+`--force` is passed; deleting the skill directory leaves the skill with a warning until `--prune`, which deletes it
+(`DELETE /v1/skills/{skillId}`) and removes its lockfile entry.
+
+`--dry-run` prints the same `would create`, `would update` and `would leave … unchanged` lines and exits 0 even when
+the plan is blocked. It downloads the latest version to compare, which is a `GET`, and sends no `POST`. After each
+skill it adds a `weight:` line with the uncompressed size, the largest file and whether the package passes the
+256 KiB per-file cap and the 30 MiB ceiling;
 after an agent it adds the sum of its custom skills that are in the apply against the 1 MiB session budget, saying how
 many it could not measure; with no measured custom skill it says `could not check` instead of `fits`. In `--dry-run`,
 crossing a cap is a notice, not an error: the exit stays 0. A real `apply` rejects locally a skill package of more
@@ -103,15 +114,19 @@ excluded path and its reason go to `stderr`, and its content is never read or pr
 
 ## The `display_name` the console sets
 
-The console pre-fills `display_name` with the `name` of the frontmatter, but it is editable. `apply` matches only
-by `display_name`, so a skill saved with a different one is not recognized and gets a second skill. Create the skill
-from its directory with `apply`, or keep the two names equal.
+The console pre-fills `display_name` with the `name` of the frontmatter, but it is editable. On create `apply`
+matches the frontmatter `name` against `display_name`, so a skill saved with a different `display_name` is not
+recognized and gets a second skill. `--adopt` matches an untracked skill directory by `display_name`; after adoption,
+and for every resource created by `apply`, the lockfile path is what identifies it. Create the skill from its directory
+with `apply`, keep the two names equal, or adopt the existing one.
 
 ## From the SDK
 
 `client.platform.skills` types the nine methods below. No call sends a beta header: the whole surface uses the
 stable form, with `skver_…` version ids, `source` as an object and `latest` resolved by the route. The `POST`s keep
-`maxRetries: 0`, and an error is a `PlatformApiError`.
+`maxRetries: 0`, and an error is a `PlatformApiError`. `GET /v1/skills` accepts `source` only as `custom`,
+`anthropic`, `anthropic_example` or `plugin`; any other value answers 400 `invalid_request_error`. `skills list
+--source` passes it through: for a source this CLI version does not know it warns on stderr and sends it anyway.
 
 ```ts
 import { NouterPlatform } from "@nouter/platform";
@@ -169,13 +184,15 @@ An agent names a skill in its `skills` list. The list is the reference API's: `t
 `skill_id` is the `skill_*` returned when a custom skill was created (or the alias of a built-in), and `version` is
 optional and defaults to `latest`.
 
-In an `apply` document, a custom skill can be named by its display_name with a sibling `name` instead of
-`skill_id`; `name` is a field of the document, not of the API, and `apply` replaces it with the `skill_*` id before
+In an `apply` document, a custom skill is recommended as a relative path (or glob) to its skill directory in the
+agent's `skills` list; `apply` publishes it first and replaces the path with `{type: custom, skill_id, version}` pinned
+to the applied version. Naming it by its display_name with a sibling `name` instead of `skill_id` is still accepted as
+a legacy form: `name` is a field of the document, not of the API, and `apply` replaces it with the `skill_*` id before
 sending the body. The two fields are exclusive and only a custom skill takes `name`. See
 [Publish and apply](#publish-and-apply) for the versions.
 
 ```yaml
-kind: agent
+type: agent
 name: reviewer
 model: <model-id>
 skills:
@@ -247,13 +264,15 @@ type; the body is annotated so the entries of `skills` keep their literal `type`
 
 ### Publish and apply
 
-A custom skill can be published in the same run that creates the agent that names it: name it by its frontmatter
-`name` (the `display_name`) with `name`, and `apply` publishes the skills before the agents, resolves the name to
-the `skill_*` id and pins the version. Without `version`, the reference is pinned to the version the run publishes,
-or to the current one when the plan does not publish the skill; `latest` floats and the server resolves it on every
-turn; an explicit `skver_…` pins that version. A `skill_id` entry without `version` is not pinned: it keeps the
-server's default, `latest`. The same files on a second run print `unchanged`. A name that is neither in the plan nor
-in the organization, or that matches more than one skill, is a validation error with exit 1 and no writes.
+A custom skill can be published in the same run that creates the agent that names it: put the relative path to its
+skill directory in the agent's `skills` list, or a glob of skill directories. `apply` publishes the skills before the
+agents, resolves each path to the `skill_*` id and pins the version. A legacy `name` (the frontmatter `display_name`)
+resolves against the plan or the organization the same way. Without `version`, the reference is pinned to the version
+the run publishes, or to the current one when the plan does not publish the skill; `latest` floats and the server
+resolves it on every turn; an explicit `skver_…` pins that version. A `skill_id` entry without `version` is not
+pinned: it keeps the server's default, `latest`. The same files on a second run print `unchanged`. A path or glob
+that matches no skill, or a name that is neither in the plan nor in the organization or matches more than one skill,
+is a validation error with exit 1 and no writes.
 
 A `skill_id` where a `name` belongs gets a warning on stderr, in the dry-run and in the apply, and is sent as
 written: the API expects the `skill_*` id, and a session with a sandbox fails the turn with
@@ -261,11 +280,11 @@ written: the API expects the `skill_*` id, and a session with a sandbox fails th
 name resolves to.
 
 ```sh
-nouter-platform apply -f ./skills/summarize-reports -f ./agents/reviewer.yaml --dry-run
-nouter-platform apply -f ./skills/summarize-reports -f ./agents/reviewer.yaml
+nouter-platform apply ./skills/summarize-reports ./agents/reviewer.yaml --dry-run
+nouter-platform apply ./skills/summarize-reports ./agents/reviewer.yaml --yes
 ```
 
-Each `-f` names one path (or `-` for stdin): see [the directory](#the-directory) for what a skill directory is.
+Each path is a file or directory: see [the directory](#the-directory) for what a skill directory is.
 
 ### The five mount modes
 
@@ -329,8 +348,9 @@ and every version.
 
 ## Pitfalls
 
-- The `name` in the frontmatter is the one `apply` compares; a console `display_name` that differs makes a second
-  skill.
+- On create, the `name` in the frontmatter is the one `apply` compares against `display_name`; a console
+  `display_name` that differs makes a second skill unless you adopt it with `--adopt`. After that, the lockfile path
+  identifies the skill.
 - A new version replaces the whole file set; send every file again, not just the changed one.
 - The exclusions have no opt-in: rename a file you really need instead of expecting a flag.
 - A symlink is skipped, not followed: copy the file into the package if it belongs there.

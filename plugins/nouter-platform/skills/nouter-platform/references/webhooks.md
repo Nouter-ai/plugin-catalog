@@ -10,8 +10,11 @@ Every route is an organization route and needs an **Admin API key with `webhooks
 cookie or an organization-scoped API key can also reach it, but the CLI's documented credential for this family is the
 Admin API key. A CLI workspace session (`nps_`) and the organization session (`login --admin`, `npo_`) get `403
 organization_required` or `organization_session_route_not_allowed`; `login --admin` is not accepted here, and
-`login --admin --api-key` stores the Admin API key in the profile `admin`. An Admin API key without the scope gets `403
-admin_required`. There is no step-up for this family: `elevate` does not change the answer.
+`login --admin --api-key` stores the Admin API key in the profile `admin`, which it does not activate: when the active
+profile is a workspace key, run the command with `--profile admin` or `NOUTER_PLATFORM_PROFILE=admin`; without it the
+CLI answers `403 organization_required` and names the flag, and `--profile admin` wins over
+`NOUTER_PLATFORM_API_KEY`. An Admin API key without the scope gets `403 admin_required`. There is no step-up for this
+family: `elevate` does not change the answer.
 
 ```sh
 export NOUTER_PLATFORM_API_KEY=...   # the Admin API key with webhooks:admin
@@ -39,6 +42,8 @@ The CLI reaches them through `client.platform.request`: the SDK has no typed res
 addresses. `--event` names at least one event type; it may be repeated or take commas. The CLI joins and deduplicates
 the list and sends it as `event_types`. `--name` and `--description` are optional labels for your own use; the CLI
 sends them as written (empty string included) and omits the key when the flag is absent, leaving the field `null`.
+`--name` is up to 255 characters and `--description` up to 2000; a longer value answers 400 `invalid_body` on create
+and update.
 
 ```sh
 nouter-platform webhooks create --url <https-url> --event session.status_idled --event session.updated

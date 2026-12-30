@@ -137,9 +137,38 @@ when the server names it. With `--json` the error envelope adds `type`, `scope` 
 A `403` by credential names the credentials the route accepts (for example an Admin API key, an organization session,
 an organization-scoped API key or a workspace credential) instead of a generic refusal;
 `organization_session_route_not_allowed` says to drop `--profile admin` when the route accepts a workspace session. A
+command whose route accepts only an Admin API key or an organization-scoped API key (`organization` in its `Access:`
+line) gets a hint that names only those two, with the scope it needs, and not the `login --admin` session. A
 `400` of validation names the field and, for an enum, the accepted values (`Invalid request field types[]: expected
 one of "user.message", …`). `sessions events --type` rejects an unknown type locally with exit 64, lists the 43 types
 of this CLI version and says to update the CLI (`npm install -g @nouter/platform-cli@latest`) if the type is new.
+
+### An API key that stops working
+
+An invalid, expired, revoked or disabled API key gets the same `401 authentication_error` (`Invalid API key`): the
+server does not say which. A command prints `Could not list agents: the server answered 401 (authentication_error):
+Invalid API key, request req_…` with exit 1; `auth status` prints `Valid: no` and `Validity error: Could not read the
+account: …` with exit 77 (with `--json`, `valid: false` and `validity_code: "authentication_error"`). `keys list`
+cannot be run with the key that stopped working: it needs another credential (`nouter-platform login` with another
+key, or the console). With that credential, `keys list --status expired`, `--status disabled` or `--status archived`
+(a revoked key) finds it, and the `EXPIRES` column shows the date. An expired key cannot be reactivated (`409
+key_expired`): create a new key. A disabled key is turned back on with `keys update <key-id> --status active`; a
+revoked key cannot be turned back on.
+
+## Member and invitation codes
+
+The organization member and invitation routes use these stable codes. `member_conflict` stays for `PATCH
+/v1/oma/tenants/{tenantId}/members/{userId}` and `DELETE /v1/oma/me`; the member removal adds two codes of its own
+and keeps `member_last_owner` when it would leave the organization without an owner:
+
+| Status | `error_code` | When |
+| --- | --- | --- |
+| 400 | `cannot_remove_last_member` | `DELETE …/members/{userId}` on the organization's only member. |
+| 409 | `concurrent_membership_change` | The member removal lost a race with another membership write. |
+| 403 | `member_last_owner` | The removal would leave the organization without an owner (the last owner with other members). |
+| 400 | `invite_already_exists` | `POST …/invitations` for an email that already has a pending invitation; the message names the invitation. |
+| 400 | `already_member` | `POST …/invitations` for an email that already belongs to a member of that organization; the message names the user. |
+| 400 | `invalid_limit`, `invalid_cursor` | A paginated list has a `limit` outside 1..1000 or both cursors together or a cursor that does not anchor. |
 
 ## Pitfalls
 
