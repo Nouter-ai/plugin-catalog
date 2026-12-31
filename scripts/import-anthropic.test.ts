@@ -142,7 +142,7 @@ test("importAnthropic copia lo libre, completa la licencia, omite lo que no la t
   assert.deepEqual([sales.version, sales.description, sales.license, sales.category, sales.tags, sales.author, sales.displayName],
     ["2.1.0", "Sell more. Close faster.", "Apache-2.0", "sales", ["marketing"], { name: "Anthropic" }, "Sales"]);
   assert.deepEqual(sales["x-nouter"], { verified: true, source: { repo: "anthropics/knowledge-work-plugins", commit: COMMITS.kwp } });
-  assert.equal(m.plugins[0]["x-nouter"].flag, "nouter-platform-skill");
+  assert.equal(m.plugins[0]["x-nouter"].flag, undefined);
   // La skill suelta, con su origen.
   const d = await json(join(out, ".nouter/directory.json"));
   assert.deepEqual(d.items, [{ type: "skill", name: "alpha", path: "skills/alpha", description: "Alpha does a thing. It does it well.", category: "engineering",
