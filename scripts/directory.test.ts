@@ -38,21 +38,20 @@ test("cada regla de un item suelto falla con su palabra", async () => {
   await falla(await conItems([{ ...item(), type: "blueprint", name: "bp", path: "skills/skill-creator" }]), /blueprint\.json|path/);
 });
 
-test("el armado: delivery-salesforce con sus categorías, su ruta, su added, sus skills y el banner", async () => {
+test("el armado: nouter-platform con sus categorías, su ruta, su added, su flag, su skill y el banner", async () => {
   const idx = await buildDirectory(realRoot, "v1", () => "2026-01-01T00:00:00Z");
   assert.equal(idx.repo, "plugin-catalog");
   assert.equal(idx.version, "v1");
   assert.deepEqual(idx.featured, []);
-  const p = idx.entries.find((e) => e.id === "plugin:delivery-salesforce")!;
+  const p = idx.entries.find((e) => e.id === "plugin:nouter-platform")!;
   assert.equal(p.type, "plugin");
-  assert.deepEqual(p.categories, ["sales", "engineering", "automation-workflows"]);
-  assert.equal(p.path, "plugins/delivery-salesforce");
+  assert.deepEqual(p.categories, ["engineering", "automation-workflows", "reference-docs"]);
+  assert.equal(p.path, "plugins/nouter-platform");
   assert.equal(p.added, "2026-01-01T00:00:00Z");
   assert.equal(p.publisher, "Nouter");
   assert.equal(p.verified, true);
-  assert.equal(p.flag, "salesforce-delivery");
-  assert.equal(p.skills!.length, 6);
-  assert.ok(p.skills!.includes("delivery-salesforce-build"));
+  assert.equal(p.flag, "nouter-platform-skill");
+  assert.deepEqual(p.skills, ["nouter-platform"]);
   assert.ok(p.tagline.length <= 100);
   const ids = new Set(idx.entries.map((e) => e.id));
   for (const id of Object.values(idx.banner!)) assert.ok(ids.has(id), id);
@@ -116,7 +115,7 @@ test("el banner no puede nombrar un item que tenga flag: lo vería quien no lo p
     await writeFile(join(root, ".nouter/featured.json"), JSON.stringify(featured));
     return root;
   };
-  await falla(await con({ plugins: "plugin:delivery-salesforce" }), /flag/);
+  await falla(await con({ plugins: "plugin:nouter-platform" }), /flag/);
   await falla(await con({ skills: "skill:skill-creator" }, [{ ...item(), flag: "directory-nativos" }]), /flag/);
   assert.deepEqual(await validateRepo(await con({ skills: "skill:skill-creator" }, [item()])), []);
 });
@@ -150,27 +149,27 @@ test("un item suelto declara licenses junto a su licencia y el índice lo copia;
 test("un plugin declara licenses en x-nouter y el índice lo copia; sin licenses la clave no aparece", async () => {
   const root = await baseRepo();
   const mp = JSON.parse(await readFile(join(root, ".claude-plugin/marketplace.json"), "utf8"));
-  const p = mp.plugins.find((x: { name: string }) => x.name === "delivery-salesforce");
+  const p = mp.plugins.find((x: { name: string }) => x.name === "nouter-platform");
   const antes = await buildDirectory(root, "v1", () => "x");
-  assert.ok(!("licenses" in antes.entries.find((e) => e.id === "plugin:delivery-salesforce")!));
+  assert.ok(!("licenses" in antes.entries.find((e) => e.id === "plugin:nouter-platform")!));
   p["x-nouter"].licenses = ["OFL-1.1"];
   await writeFile(join(root, ".claude-plugin/marketplace.json"), JSON.stringify(mp, null, 2));
   await falla(root, /licenses|fuente/i);
-  await mkdir(join(root, "plugins/delivery-salesforce/fonts"), { recursive: true });
-  await writeFile(join(root, "plugins/delivery-salesforce/fonts/Alpha-Regular.ttf"), "");
-  await writeFile(join(root, "plugins/delivery-salesforce/fonts/Alpha-OFL.txt"), OFL);
+  await mkdir(join(root, "plugins/nouter-platform/fonts"), { recursive: true });
+  await writeFile(join(root, "plugins/nouter-platform/fonts/Alpha-Regular.ttf"), "");
+  await writeFile(join(root, "plugins/nouter-platform/fonts/Alpha-OFL.txt"), OFL);
   assert.deepEqual(await validateRepo(root), []);
   const idx = await buildDirectory(root, "v1", () => "x");
-  assert.deepEqual(idx.entries.find((e) => e.id === "plugin:delivery-salesforce")!.licenses, ["OFL-1.1"]);
+  assert.deepEqual(idx.entries.find((e) => e.id === "plugin:nouter-platform")!.licenses, ["OFL-1.1"]);
 });
 
 test("un SKILL.md idéntico en dos plugins (o en un plugin y una skill suelta) falla: el OS guarda una sola copia y un plugin llegaría sin esa skill", async () => {
   const root = await baseRepo();
   assert.deepEqual(await duplicateSkillErrors(root), []);
-  const skill = await readFile(join(root, "plugins/delivery-salesforce/skills/delivery-salesforce-build/SKILL.md"), "utf8");
+  const skill = await readFile(join(root, "plugins/nouter-platform/skills/nouter-platform/SKILL.md"), "utf8");
   await mkdir(join(root, "skills/copia"), { recursive: true });
   await writeFile(join(root, "skills/copia/SKILL.md"), skill);
-  assert.match((await duplicateSkillErrors(root)).join(), /skills\/copia.*plugins\/delivery-salesforce|plugins\/delivery-salesforce.*skills\/copia/);
+  assert.match((await duplicateSkillErrors(root)).join(), /skills\/copia.*plugins\/nouter-platform|plugins\/nouter-platform.*skills\/copia/);
   // Dentro de un mismo plugin no es asunto de este chequeo.
   await rm(join(root, "skills"), { recursive: true });
   assert.deepEqual(await duplicateSkillErrors(root), []);
