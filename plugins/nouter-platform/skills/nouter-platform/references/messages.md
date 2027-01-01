@@ -53,6 +53,15 @@ the route, and so do models that declare `messages_api`; a model of another prot
 `invalid_request_error` that names the `messages_api` field and carries no `error_code`. On a batch, the worker
 records that refusal as `wrong_protocol`.
 
+## Stop reasons and refusals
+
+`stop_reason` is the provider's string: `end_turn`, `max_tokens`, `stop_sequence`, `tool_use`, `pause_turn`, `refusal`,
+`model_context_window_exceeded` or `schema_enforcement_failed`. On models later than Claude 5.5, a response with
+structured outputs or strict tool calls can stop with `schema_enforcement_failed` when the output didn't match the
+schema: discard the response and don't run its tool calls. A refusal is a 200 response with `stop_reason: "refusal"`
+and a `stop_details` object (`type: "refusal"`, `category` and `explanation`), or `null` for every other stop reason;
+new categories can appear. In a stream, both arrive in the `delta` of the `message_delta` event.
+
 ## The speed
 
 `speed` is a first-level body field, `"standard"` (the default) or `"fast"`, as in the Anthropic API. The response's
@@ -156,14 +165,17 @@ metadata line shows `stop_reason=max_tokens`, and `--json` prints the raw respon
 `usage.cache_creation_input_tokens`. `messages count-tokens` has no `--max-tokens` and its request does not carry
 that field.
 
-`--tool` (repeatable), `--tool-choice`, `--thinking`, `--stop-sequence` (repeatable), `--output-config` and
-`--cache-control` travel as top-level flags and win over `--body`. `--stream` streams the answer: text deltas go to
-stdout (one newline per text block, like without streaming), the metadata line to stderr, and `--json` prints one
-event per line; a stream that ends without `message_stop` exits 1 because the response is incomplete. A `stream: true`
-in `--body` needs `--stream`.
+`--tool` (repeatable), `--tool-choice`, `--thinking`, `--stop-sequence` (repeatable), `--output-config`,
+`--cache-control`, `--metadata` and `--diagnostics` travel as top-level flags and win over `--body`. `--metadata`
+takes a JSON object. `--diagnostics` takes a JSON object with `previous_message_id` (`{"previous_message_id":null}`
+in the first turn) or `null` to turn diagnostics off. `--stream` streams the answer: text deltas go to stdout (one
+newline per text block, like without streaming), the metadata line to stderr, and `--json` prints one event per line;
+a stream that ends without `message_stop` exits 1 because the response is incomplete. A `stream: true` in `--body`
+needs `--stream`.
 
 Two divergences from the reference: `--message` takes strict JSON, not the unquoted example; and `--body <path|->`
-carries the fields without a flag (`metadata`…) mixed into the body, with the flags winning.
+carries the fields without a flag (`temperature`, `top_p`, `top_k`, `inference_geo`…) mixed into the body, with the
+flags winning.
 
 ## Message Batches
 

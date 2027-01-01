@@ -92,7 +92,9 @@ stdin has no path for the lockfile. A directory is walked recursively: `.yaml`, 
 and skill directories are loaded, unmatched files and `.git`/`node_modules` are skipped, and a referenced resource is
 applied before the resource that refers to it. Every document and variable is validated before the first write; if a
 server fails, the resources already applied keep their status, the lockfile is updated after each success, the rest
-are reported as `not applied` and the command exits 1. Run it again to finish.
+are reported as `not applied` and the command exits 1. Run it again to finish. In the result, each created or updated
+resource prints `+ <path>  created    <id>` or `~ <path>  updated    <id>`; unchanged resources keep their
+`unchanged` line.
 
 The plan is read-only. In a terminal it asks `(y)es / (n)o / (d)etails`; `--yes` confirms without asking. Without a
 terminal and without `--yes`, it prints the plan and exits 64 with `APPLY_CONFIRMATION_REQUIRED` and the exact command
@@ -162,8 +164,9 @@ clear (such as an agent's `model` or `_oma`), keeps its value and prints a warni
 default itself, for example `networking: { type: unrestricted }`; omitting it changes nothing.
 
 The engine limits answer 400 `invalid_request_error` with
-`error.details.error_code: "environment_limits_not_supported"` for an unsupported network, no network or a custom
-`_oma.sandbox_image`, also through `/openai`; package, host or package-manager problems do not carry that code. In
+`error.details.error_code: "environment_limits_not_supported"` for an unsupported network or no network, also through
+`/openai`; package, host or package-manager problems do not carry that code. `_oma.sandbox_image` was removed: sending
+it is a 400 naming the field. In
 `/v1/environments` a body without `networking` is stored as `limited` with `allowed_hosts: []`; through `/openai` the
 absence of `network` is sent as `unrestricted` and answers 400.
 
@@ -241,16 +244,14 @@ rejected. The API never returns the value: responses show `"***"`. Putting the s
 is the mistake this rule prevents.
 
 The `env` is not part of the version comparison. To rotate a token whose definition did not change, put the new value in
-the environment and run `apply` again with `--rotate-secrets`; it prints `updated` and never prints the value.
+the environment and run `apply` again with `--rotate-secrets`; it prints `~ <path>  updated    <id>` and never prints
+the value.
 
-## Agent versions and retention
+## Agent versions
 
 Every real change creates a new agent version; a run without changes leaves the agent as it was. A session pins the
-version it opened with (`agent.version`), and the history is in the versions route below. The platform settings live
-under `_oma`; `_oma.retention.session_days` is the retention of the agent's sessions, and `null` inherits the default.
-
-`_oma.retention` is administration: applying an agent with it needs `agents:admin`, which only an `admin` or `owner`
-login has. A `ci` key or a `developer` cannot write it, so that manifest is applied by a person with that session.
+version it opened with (`agent.version`), and the history is in the versions route below. `_oma.retention` no longer
+exists: sessions have no automatic expiry, and sending it gives 400 `invalid_body`; remove it from the agent file.
 
 ## Use a skill from an agent
 
@@ -589,15 +590,15 @@ that were passed. `create` answers **201** and is the only workspaces write that
 ```sh
 nouter-platform workspaces create --name ci --display-color '#112233' \
   --allowed-inference-geos global,us --default-inference-geo us \
-  --session-retention-days 30 --tag env=ci
+  --message-logs-retention-days 30 --tag env=ci
 nouter-platform workspaces update wrkspc_123 --name ci-2 --clear-message-logs-retention --clear-tags
 ```
 
 The fields are the name (1 to 255 characters), the display color (`#RRGGBB`), the inference residency
 (`--allowed-inference-geos`, where `unrestricted` goes alone, and `--default-inference-geo`), the data retention
-(`--session-retention-days` and `--message-logs-retention-days`, positive integers that the deployment caps) and the
-tags (`--tag key=value`, repeatable, and keys can't start with `anthropic`). The update adds the three clears:
-`--clear-session-retention` and `--clear-message-logs-retention` send `null` so the workspace inherits again, and
+(`--message-logs-retention-days`, a positive integer that the deployment caps) and the
+tags (`--tag key=value`, repeatable, and keys can't start with `anthropic`). The update adds the two clears:
+`--clear-message-logs-retention` sends `null` so the workspace inherits again, and
 `--clear-tags` sends `{}`. A clear and its value flag are mutually exclusive, and no clear exists for the name or the
 color because the contract does not accept `null` there. `workspace_geo` is not a flag: the contract only accepts
 `us` and it is immutable.
@@ -724,8 +725,9 @@ transaction; an accepted invitation gives 409 `member_invitation_already_accepte
 `member_invitation_not_resendable`, and an admin cannot resend owner or admin invitations.
 More than three creations or resends per hour for the same email (or one hundred per organization) answer 429
 `invitation_rate_limited` with `Retry-After`, which the command prints in seconds without retrying. `invites delete`
-revokes a pending invitation; it is not idempotent, and a 404 means the invitation does not exist, was already
-accepted or cannot be revoked by this credential.
+revokes a pending invitation; an accepted or expired one gives 400 `invitation_not_pending` with its message and keeps
+the row, and a 404 means the invitation does not exist, belongs to another organization or cannot be revoked by this
+credential (a role it cannot give).
 
 The IP allowlist is the network control of the organization. `ip-allowlist get` prints `Apply to admins`, `Updated`,
 the `ETag` and the `CIDR | DESCRIPTION` table; without a saved list it prints an empty one with `Updated: -`.
@@ -750,7 +752,7 @@ because the save is done. With `apply_to_admins` on and the caller's address lef
 address gets 403, including the reads: another owner or admin from an allowed address fixes it.
 
 The compliance descriptor is read-only and belongs to the organization. `compliance get` prints the workspace and
-inference geos, the default inference geo, the session, message-log and audit retention, the DPA URL, the legal text
+inference geos, the default inference geo, the message-log and audit retention, the DPA URL, the legal text
 version, the certifications and the `NAME | PURPOSE | LOCATION | DPA` table of subprocessors. `dpa_status` prints
 exactly as the server returns it (`signed` or `pending`), without translating or coloring it. The descriptor has no
 write: subprocessors and the DPA are changed by the deployment, not by the API.
@@ -809,9 +811,11 @@ A telemetry destination is an OTLP/HTTP collector of the organization. The flags
 | `delete` | `--yes`, `--json` |
 | `test` | `--json` |
 
-The organization session of `nouter-platform login --admin` (owner or admin, elevated for fifteen minutes) and an
-organization key with `telemetry:admin` administer destinations and their coverage; a workspace CLI session reads and
-a Workspace Admin edits its own workspace. `--workspaces` takes `all`, `include` or `exclude`; `include` and `exclude`
+Creating, updating, deleting and editing the coverage need the organization session of `nouter-platform login
+--admin` (owner or admin, elevated for fifteen minutes) or a federated token for a service account with the admin
+role; an Admin API key or an organization-scoped API key gets `403 telemetry_key_cannot_manage` there and is only
+accepted for `test` with `telemetry:admin`. A workspace CLI session of an owner, admin or developer reads, and a
+Workspace Admin edits its own workspace. `--workspaces` takes `all`, `include` or `exclude`; `include` and `exclude`
 take `--workspace-id` values, at most 100 per request and at most 1,000 on a destination's list, and `all` takes none.
 A `PATCH` that changes the type or sends `--workspace-id` while the stored list has more than 750 workspaces is
 refused; a large list is edited with the
@@ -878,7 +882,6 @@ The vault routes, with their scope:
 - A list the file sets is replaced whole; send `mcp_servers`, `tools` and `skills` in full. Removing a list that was
   set through apply clears it to `[]`.
 - Deleting a field set through apply clears it when the API allows; otherwise a warning says it keeps its value.
-- `_oma.retention` is `agents:admin`; a `ci` key cannot apply it.
 - Rotating a secret is explicit: set the new value and run `apply --rotate-secrets`. It also resends a deployment's
   `resources[].authorization_token`, which the API never returns.
 - Archiving an agent, environment, session, vault or deployment is idempotent: a second archive returns 200 with the

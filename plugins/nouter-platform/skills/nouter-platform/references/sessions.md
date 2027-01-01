@@ -304,8 +304,10 @@ not happen: run `sessions list` first.
 
 A CI regression suite that opens sessions and deletes them uses a service account with `sessions:admin`: that
 credential deletes without elevation and needs nothing else. A person's CLI session (`nps_`/`npo_`) confirms once
-with `nouter-platform elevate`; the step-up retries only with a TTY and a CLI session, so a non-interactive script
-uses the service account.
+with `nouter-platform elevate`: a command that asks for elevation on a remote machine or without a terminal offers the
+elevation itself through the device flow (it prints the URL and the pairing code and waits for the browser approval),
+while on a local interactive terminal it opens the browser; in CI without a terminal it does not offer the step-up,
+so a non-interactive script uses the service account.
 
 ```sh
 nouter-platform sessions delete <session-id> --yes
