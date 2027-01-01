@@ -269,6 +269,18 @@ consume the per-key bucket and no longer emits `RateLimit-*`, and its 429 is `co
 `anthropic-ratelimit-requests-*`. With the limit set to 0 it falls back to the per-key bucket. The values are the
 deployment's; this route only reads them.
 
+The response also has a top-level `model_groups` array: one entry per visible model group in the scope, in
+`/v1/models` order, without the `*` wildcard and without groups with no visible models; a visible model without a
+group gets its own entry whose `group.id` is the model id. Each entry carries the group, its visible models and
+aliases (ids before aliases), and `input_tokens_per_minute`, `output_tokens_per_minute` and `requests_per_minute`
+with the effective `limit`, `org_limit`, `source`, `error_code` and `peak_per_minute_24h` (the busiest minute of the
+last 24 hours). `data` ends with `files_requests_per_minute`, the per-organization Files limit and its 24-hour peak.
+The route follows the scope rule of `rate_limit_use`: an owner, admin or billing cookie without `workspace_id` reads
+the whole organization and with `workspace_id` that workspace; a member cookie accepts its own `workspace_id`; an
+organization API key or an Admin API key with `usage:read` reads the organization; `x-active-workspace` does not
+choose the scope; `api_key_requests_per_minute` entries only appear in workspace scope. A model disabled for the
+organization is left out of `models` like in `/v1/models`, and a group with every model disabled is not listed.
+
 ```ts
 const rateLimits = await client.platform.rateLimits.list();
 for (const entry of rateLimits.data) {
@@ -312,10 +324,13 @@ const groups = await client.platform.rateLimits.listOrganizationGroups({ group_t
 for (const entry of groups.data) console.log(entry.group.id, entry.models, entry.limits);
 ```
 
-The CLI reads the same response: `nouter-platform usage rate-limits` prints the organization's limits per minute and
-per day and one entry per API key, with the current count. The table has a `LIMITER` column between `TYPE` and `SCOPE`
-(only the workspace rows carry one, the rest show `-`) and prints `no limit` for a null `limit`; `--json` prints the
-whole object.
+The CLI reads the same response: `nouter-platform usage rate-limits` prints the request limits per minute and per day
+with their current counts, one row per model group and limiter (with the group's `display_name` or id as subject and
+`—` in `CURRENT`), the Files limit and one entry per API key. The table has a `LIMITER` column between `TYPE` and
+`SCOPE` (only the workspace and model-group rows carry one, the rest show `-`) and prints `no limit` for a null
+`limit`; an unknown `type` in `data` is skipped; `--json` prints the whole object. A workspace credential reads its
+workspace; an Admin API key or an organization-scoped API key with `usage:read` reads the organization; the
+`login --admin` session isn't accepted.
 
 A `429` is `rate_limit_error` and carries `Retry-After` in seconds. Wait that long instead of retrying in a loop; the
 spend limits are soft, so several requests already in flight can cross the limit. The codes depend on what tripped:
