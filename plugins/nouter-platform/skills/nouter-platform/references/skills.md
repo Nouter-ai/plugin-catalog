@@ -52,12 +52,12 @@ directory; later runs find it upward, or use `--lock-file <path>`. Before creati
 lists the `custom` skills of the organization, all pages, and compares each `display_name` with the `name` of the
 frontmatter:
 
-- No match: `created skill "name"` (`POST /v1/skills`).
+- No match: `+ <dir>  created    <skill-id>` (`POST /v1/skills`).
 - One match: if it is already tracked in the lockfile, download its latest version and compare paths and bytes. Equal:
-  `unchanged`, with no `POST`. Different: `updated skill "name" (version <id>)`
-  (`POST /v1/skills/{skillId}/versions`). The version is a string id, never a number. If it is not tracked, the plan
-  blocks with `APPLY_ADOPT_REQUIRED`; `--adopt` adds the file to the lockfile without uploading anything, and the next
-  run compares against the remote skill.
+  `unchanged`, with no `POST`. Different: `~ <dir>  updated    <skill-id>`
+  (`POST /v1/skills/{skillId}/versions`). The lockfile saves the new version id, a string, never a number. If it is
+  not tracked, the plan blocks with `APPLY_ADOPT_REQUIRED`; `--adopt` adds the file to the lockfile without uploading
+  anything, and the next run compares against the remote skill.
 - More than one: an adoption error that lists the ids and versions and writes nothing, because `display_name` is not
   unique and `apply` does not guess.
 

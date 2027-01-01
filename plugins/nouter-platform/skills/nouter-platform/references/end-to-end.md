@@ -46,9 +46,11 @@ nouter-platform usage limits set --profile admin --workspace-id <workspace-id> -
 
 `workspaces create` returns the `wrkspc_…`; `service-accounts create` returns the `svac_…`. The account role is
 explicit: `developer` or `admin`; there is no default. `usage limits set` with the organization session needs
-`--workspace-id` (without it the CLI exits 64 before the network) and elevates for fifteen minutes; on a VM confirm
-it with `nouter-platform elevate --profile admin --paste`. If the organization has `org_month`, the workspace cap
-must be lower; without it, the API accepts the amount.
+`--workspace-id` (without it the CLI exits 64 before the network) and elevates for fifteen minutes; on a VM the
+command offers the elevation itself through the device flow (approve it in any browser), or confirm it beforehand
+with `nouter-platform elevate --profile admin` (the device flow is the default on a remote session; `--paste`
+remains). If the organization has `org_month`, the workspace cap must be lower; without it, the API accepts the
+amount.
 
 ### Step 2: environment, agent and caps with the common login
 
@@ -137,7 +139,7 @@ is `none` (any other type fails the session with 400 `environment_not_allowed`),
 and the agent must not enable built-in tools: omit `agent_toolset_20260401` or leave it off (an enabled one gives 400
 `tool_class_not_allowed`). `requires_user_profile` makes a
 session without a profile fail with 400 `user_profile_required`. The model's card needs `pricing`
-(`model_pricing_required`). `_oma.retention` is administration: an `admin` or `owner` applies it, not the `ci` key.
+(`model_pricing_required`). `_oma.retention` no longer exists: remove it from the agent file.
 
 `url` is the site's MCP endpoint: the guide's example is the host `mcp.acme.example.test` and the path `/mcp` over
 `https`. The URL lives in the file and the bearer never does; `auth: "vault"` reads the token from the session vault. A

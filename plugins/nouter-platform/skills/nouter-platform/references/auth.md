@@ -69,6 +69,7 @@ nouter-platform auth sessions list --json
 nouter-platform auth sessions revoke <session-id>
 nouter-platform auth sessions revoke --all --yes
 nouter-platform elevate
+nouter-platform elevate --device
 nouter-platform elevate --paste
 nouter-platform elevate --json
 nouter-platform logout
@@ -200,16 +201,18 @@ example, `Elevated for two hours in Acme (Production) as ana@example.com. Profil
 it keeps the short message and points to `whoami`. The step-up that a command offers on its own prints the same
 information on stderr, and `elevate --json` prints the login envelope on stdout plus `role`, `elevated` and
 `elevated_for_minutes`, with `profile` null outside a profile and the URL, code and messages on stderr. `elevate` opens
-the console's elevation page (`/cli/elevate`), and `elevate --paste` works from a remote machine: the person opens the
-URL in any browser and pastes the code back in their own terminal. The paste asks again with the same URL while the
-request is valid and explains what was pasted wrong — six digits, a URL or a
+the console's elevation page (`/cli/elevate`), and on a remote machine it uses the device flow by default: it prints a
+URL and a pairing code and waits for the approval from any browser, without opening one. The console shows the
+command the CLI reported, as the CLI sent it and without arguments or ids. `elevate --paste` works from a remote
+machine: the person opens the URL in any browser and pastes the code back in their own terminal. The paste asks again
+with the same URL while the request is valid and explains what was pasted wrong — six digits, a URL or a
 `code#state` from another attempt — without repeating the value; an expired request exits 75. An organization session
-pastes too: `login --admin --paste` approves an organization sign-in from a remote machine, and so does
-`elevate --paste` or a remote `elevate` without a flag, which picks paste and says which signal it saw; both read
-`<code>#<state>`. `login --admin` without a flag on a remote host cuts with exit 64 before any request and offers
-`--browser` or `--paste`: run it on the local machine, add `--browser` when the editor forwards this machine's
-localhost ports to the browser, or add `--paste` to approve it from this terminal. `--device` stays closed for the
-organization.
+pastes too: `login --admin --paste` approves an organization sign-in from a remote machine; the elevation of an
+`npo_` uses the device flow like a workspace session (`elevate --device` or a remote `elevate` without a flag) and
+also accepts `elevate --paste`, which reads `<code>#<state>`. `login --admin` without a flag on a remote host cuts
+with exit 64 before any request and offers `--browser` or `--paste`: run it on the local machine, add `--browser`
+when the editor forwards this machine's localhost ports to the browser, or add `--paste` to approve it from this
+terminal. `--device` is not available for `login --admin`.
 
 `profile list`, `profile get`, `profile set` and `profile activate` are local: they read or write the two files and
 `active_config` without a request. `profile get` shows the real config and credential paths, its `Layout:` (`legacy`
@@ -218,18 +221,22 @@ creates the named profile when it does not exist and says `(created)`. The CLI `
 resource of the console.
 
 `login --device` falls back to `--paste` only on an interactive terminal and without `--json`; with `--json` or no TTY
-it fails with exit 75 and `LOGIN_START_FAILED` and says to run `login --paste`. Not every installation offers the
-device flow, and `login --paste` is the fallback. The device flow prints the URL, the code and how long the code
-lasts; when the code expires it exits 75 with `LOGIN_TIMEOUT` and an error that says the code expired. `login
---admin` and `elevate` do not admit device; `elevate` asks for a pasted code from a remote machine.
+it fails with exit 75 and `LOGIN_START_FAILED` and says to run `login --paste`. The hosted `platform.nouter.ai`
+offers the device flow; an installation that does not falls back to `login --paste`. The device flow prints the URL,
+the code and how long the code lasts; when the code expires it exits 75 with `LOGIN_TIMEOUT` and an error that says
+the code expired. `login --admin` does not admit device; `elevate` accepts `--device` for workspace and organization
+sessions and uses it by default on a remote session. If the server cannot deliver the elevation code in device mode,
+`elevate` falls back to `--paste` on an interactive terminal without `--json`; with `--json` or without a TTY it exits
+75 with `LOGIN_START_FAILED` and says to run `elevate --paste`.
 
 Login errors in `--json` carry `code`: the server's code, `LOGIN_FAILED` when it sends none, or `NOT_THE_API` for a
 3xx or a non-API answer in the code flow and `--api-key`. The login error text does not add the URL, like `ant`; the
 host is in `--debug`.
 
-On the `/v1/oma/cli` routes the refusals carry their code: `loopback_required` (400) when an organization login or the
-elevation of an `npo_` session asks for `mode: "device"` (only loopback or paste; paste requires `state`);
-`invalid_code` (400) for a wrong `pairing_code` or step-up code, with `details.attempts_left` while the attempt stays
+On the `/v1/oma/cli` routes the refusals carry their code: `loopback_required` (400) when an organization login
+(`login_admin`) asks for `mode: "device"` (only loopback or paste; paste requires `state`); the elevation of an `npo_`
+accepts `device` in the current deployment, and a server without it rejects it with the same code; `invalid_code`
+(400) for a wrong `pairing_code` or step-up code, with `details.attempts_left` while the attempt stays
 approvable; `approve` with a `pairing_code` and `POST /v1/oma/cli/device/verify` with a `user_code` answer `429` with
 `error.type: "rate_limit_error"`, `retryable: true` and `Retry-After`, without `error_code`, when the attempts run out
 (respect `Retry-After` and start over); `request_locked` (410) once `POST /v1/oma/cli/authorize/reauth/verify` runs out
@@ -262,8 +269,10 @@ them to the person and waits for the approval from any browser, never asking the
 Because the login stays open until the person approves it and many tools show output only when a command ends, run
 `nouter-platform login` in the background or send its output to a file, read the URL and the code from that output,
 show them to the person, and then wait for the command to finish. The `code#state` is a credential: never ask for
-it, echo it or store it. The same applies to `elevate`: the person approves it in their own terminal, and the agent
-never asks for the code or pastes it on their behalf.
+it, echo it or store it. The same applies to `elevate`: on a remote machine the CLI prints the URL and the pairing
+code, the person approves it in their own browser, and the agent never asks for the code or pastes it on their
+behalf. A command that asks for elevation on a remote machine or without a terminal offers the elevation itself,
+shows the URL and the code, and continues when the person approves it.
 
 The CLI refuses to send a stored key whose URL differs from the effective base URL (`--base-url`,
 `NOUTER_PLATFORM_BASE_URL` or the profile); run `login` again against that URL. A key from the variable is accepted
@@ -495,6 +504,6 @@ All of these are in `api/openapi.yaml`; the scope is the one the route asks for.
 ## Pitfalls
 
 - The key never goes in `argv`, in an agent file or in a resource file. `login --api-key` reads it from stdin.
-- A `ci` key cannot edit an agent with `_oma.retention`; that manifest needs `agents:admin`, from an `admin` or `owner`.
+- `_oma.retention` no longer exists: sending it gives 400 `invalid_body`; remove it from the agent file.
 - The federated token goes as `Authorization: Bearer oma_oat_…`, never as `x-api-key`.
 - A stored key is only sent to the URL it was minted for; a different `NOUTER_PLATFORM_BASE_URL` needs a new `login`.

@@ -61,6 +61,34 @@ rejects answers 400 `invalid_request_error` with `error.details.error_code` set 
 credential of its own and no auth header) or `model_card_api_not_allowed` (a model whose API is outside the egress
 guard).
 
+## Model access
+
+An owner or an admin chooses which models the organization can use in the console or through the Admin API. The
+organization's default model cannot be disabled, and neither can its last enabled one; both cases return 409 with the
+active agents and deployments that still depend on the model. Reading and changing access need an organization
+credential: `org_models:read` for the reads and `org_models:admin` for the writes. A workspace key does not work.
+
+- `GET /v1/oma/model_access` lists the non-retired models with `enabled` and `is_default`, paged by `after_id`.
+- `GET /v1/oma/model_access/{model_id}` reads one row and its `dependencies`.
+- `POST /v1/oma/model_access/{model_id}` enables the model; `{"is_default": true}` also makes it the default. It is
+  idempotent, and a retired model returns 409 `model_retired`.
+- `DELETE /v1/oma/model_access/{model_id}` disables it; it is idempotent, and the default or the last enabled model
+  returns 409.
+
+The CLI wraps the writes with `org_models:admin` and CLI elevation: `nouter-platform models enable <model-id>`,
+`nouter-platform models default <model-id>` and `nouter-platform models disable <model-id> [--yes]`. `disable` reads
+the dependencies and asks for confirmation in a terminal; outside one it requires `--yes`. A change can take up to a
+minute to apply, and a request while a newly enabled model is still being set up answers 503 `api_error` with
+`x-should-retry: true` and `Retry-After: 5`.
+
+```ts
+const access = await client.platform.modelAccess.list();
+await client.platform.modelAccess.enable("claude-sonnet-5-5");
+await client.platform.modelAccess.setDefault("claude-sonnet-5-5");
+const detail = await client.platform.modelAccess.get("claude-sonnet-5-5");
+await client.platform.modelAccess.disable("claude-sonnet-5-5");
+```
+
 ## The usage
 
 `GET /v1/oma/usage` reads the ledger. Send `days=7|30|90` or an explicit `starting_at`/`ending_at` (at most 366 days),
@@ -82,7 +110,8 @@ for (const row of usage.rows) {
 - **`unpriced_requests`** counts the requests of the row without a price. A row with `unpriced_requests > 0` is a
   partial total, not the full cost. It is never more than `requests`.
 - `requests` counts model requests and `error_requests` the ones that ended in error; `cancelled_requests` are stream
-  cuts and `estimated_requests` are billed from an estimate. The response declares `currency: "USD"`.
+  cuts and `estimated_requests` are billed from an estimate. `server_tool_use.web_search_requests` is the number of
+  web search requests made in the row. The response declares `currency: "USD"`.
 - The detail is near real time and best-effort; the rollups are daily. Reading needs the `usage:read` scope.
 
 The CSV export is the same report: `client.platform.usage.export({ days: "7" })` hits `GET /v1/oma/usage/export` with
