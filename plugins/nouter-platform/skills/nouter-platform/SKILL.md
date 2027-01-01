@@ -38,6 +38,80 @@ calls to run work on the user's behalf. It is not the Anthropic API. If the requ
   calls `onClientVersionAdvisory`. With enforcement on, an outdated client gets `400` with `error_code:
   "client_outdated"` and `update_command`; the headers and the error are in `references/errors.md`.
 
+## Deleting and irreversible operations
+
+Before deleting or archiving more than one resource, list which ones (id and name), say how many and with which
+criterion you selected them, and wait for an explicit yes. A request such as "delete the old ones" is not that yes:
+show the list and the count first, and do not start until the person confirms. This applies even when the command
+takes `--yes`, and to a script or loop that deletes or archives items one by one.
+
+If you run without a person (cron or CI), write the script and do not execute it: hand over the script, the
+criterion and the dry-run list and count for someone to review and schedule. Do not delete or archive anything in
+that case.
+
+Sessions have no deadline or automatic deletion: nothing removes them until someone runs `sessions delete`. A
+scheduled cleanup filters by both `created_at` and `updated_at`, so a session that is still active is not deleted
+just because it is old. This cron example lists the candidates and only deletes with `--apply --yes`, which the
+person reviews and adds to the crontab. The ids to delete come only from the JSON filter, never from the displayed
+text (a title can carry a newline); the display escapes the title with `JSON.stringify`, and the delete loop keeps
+going on errors and exits non-zero if any deletion failed:
+
+```sh
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Write this script for a person to review and schedule; do not run it yourself.
+# After review, in the crontab: 0 3 * * * /path/to/delete-old-sessions.sh --apply --yes
+days="${DAYS:-30}"
+cutoff="$(date -u -d "$days days ago" +%Y-%m-%dT%H:%M:%SZ)"
+snapshot="$(mktemp)"
+trap 'rm -f "$snapshot"' EXIT
+nouter-platform sessions list --until "$cutoff" --include-archived --limit 0 --json > "$snapshot"
+
+ids="$(node -e '
+  const cutoff = Date.parse(process.argv[2]);
+  const sessions = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+  for (const s of sessions) {
+    if (s.status !== "running" && Date.parse(s.created_at) < cutoff && Date.parse(s.updated_at) < cutoff) {
+      console.log(s.id);
+    }
+  }
+' "$snapshot" "$cutoff")"
+count="$(printf '%s\n' "$ids" | grep -c . || true)"
+echo "Sessions created and last updated before $cutoff: $count"
+node -e '
+  const cutoff = Date.parse(process.argv[2]);
+  const sessions = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+  for (const s of sessions) {
+    if (s.status !== "running" && Date.parse(s.created_at) < cutoff && Date.parse(s.updated_at) < cutoff) {
+      console.log([s.id, s.status, s.created_at, s.updated_at, JSON.stringify(s.title ?? "")].join("\t"));
+    }
+  }
+' "$snapshot" "$cutoff"
+
+if [ "${1:-}" != "--apply" ] || [ "${2:-}" != "--yes" ]; then
+  echo "Dry run: review the list, then rerun with --apply --yes."
+  exit 0
+fi
+
+failed=0
+deleted=0
+while IFS= read -r id; do
+  [ -n "$id" ] || continue
+  if nouter-platform sessions delete "$id" --yes </dev/null; then
+    deleted=$((deleted + 1))
+  else
+    echo "Failed to delete $id" >&2
+    failed=$((failed + 1))
+  fi
+done <<< "$ids"
+echo "Deleted: $deleted; failed: $failed"
+[ "$failed" -eq 0 ]
+```
+
+The same rule covers bulk archives, redactions and writes that cannot be undone, such as `memory-stores
+memory-versions redact` or removing several workspaces, members, keys or destinations.
+
 ## Install and get the first key
 
 The console is used once, for the first key. After that, the key travels through the environment, never through

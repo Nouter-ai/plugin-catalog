@@ -300,7 +300,9 @@ nouter-platform sessions connect <session-id> --verbose
 resources, initial events and memory-store links go with it. It asks for `--yes` and needs `sessions:admin`; a
 `running` session gets a 409 `session_running`. An archived session can be deleted, and a second delete gives a 404
 `Session <id> does not exist; it may already have been deleted.`. A network failure does not prove the delete did
-not happen: run `sessions list` first.
+not happen: run `sessions list` first. Before deleting or archiving more than one session, follow
+[Deleting and irreversible operations](../SKILL.md#deleting-and-irreversible-operations): list them, count them and
+wait for an explicit yes.
 
 A CI regression suite that opens sessions and deletes them uses a service account with `sessions:admin`: that
 credential deletes without elevation and needs nothing else. A person's CLI session (`nps_`/`npo_`) confirms once
