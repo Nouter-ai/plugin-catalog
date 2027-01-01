@@ -38,7 +38,7 @@ test("cada regla de un item suelto falla con su palabra", async () => {
   await falla(await conItems([{ ...item(), type: "blueprint", name: "bp", path: "skills/skill-creator" }]), /blueprint\.json|path/);
 });
 
-test("el armado: nouter-platform con sus categorías, su ruta, su added, su flag, su skill y el banner", async () => {
+test("el armado: nouter-platform con sus categorías, su ruta, su added, sin flag, su skill y el banner", async () => {
   const idx = await buildDirectory(realRoot, "v1", () => "2026-01-01T00:00:00Z");
   assert.equal(idx.repo, "plugin-catalog");
   assert.equal(idx.version, "v1");
@@ -50,7 +50,7 @@ test("el armado: nouter-platform con sus categorías, su ruta, su added, su flag
   assert.equal(p.added, "2026-01-01T00:00:00Z");
   assert.equal(p.publisher, "Nouter");
   assert.equal(p.verified, true);
-  assert.equal(p.flag, "nouter-platform-skill");
+  assert.equal(p.flag, undefined);
   assert.deepEqual(p.skills, ["nouter-platform"]);
   assert.ok(p.tagline.length <= 100);
   const ids = new Set(idx.entries.map((e) => e.id));
@@ -115,7 +115,16 @@ test("el banner no puede nombrar un item que tenga flag: lo vería quien no lo p
     await writeFile(join(root, ".nouter/featured.json"), JSON.stringify(featured));
     return root;
   };
-  await falla(await con({ plugins: "plugin:nouter-platform" }), /flag/);
+  const conPluginConFlag = async (featured: unknown) => {
+    const root = await conItems([]);
+    const mpPath = join(root, ".claude-plugin/marketplace.json");
+    const mp = JSON.parse(await readFile(mpPath, "utf8"));
+    mp.plugins.find((p: { name: string }) => p.name === "nouter-platform")["x-nouter"].flag = "salesforce-delivery";
+    await writeFile(mpPath, JSON.stringify(mp));
+    await writeFile(join(root, ".nouter/featured.json"), JSON.stringify(featured));
+    return root;
+  };
+  await falla(await conPluginConFlag({ plugins: "plugin:nouter-platform" }), /flag/);
   await falla(await con({ skills: "skill:skill-creator" }, [{ ...item(), flag: "directory-nativos" }]), /flag/);
   assert.deepEqual(await validateRepo(await con({ skills: "skill:skill-creator" }, [item()])), []);
 });
